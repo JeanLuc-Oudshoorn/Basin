@@ -1,35 +1,83 @@
 """The kinds of system the annealing generator draws.
 
-A system is a function (rng, rows) -> model: a list of nodes in causal order
+A system is a function (knobs) -> model: a list of nodes in causal order
 (name, structural equation, parents, parameters), the node that is recorded
 as the outcome, the nodes recorded as covariates, and how each recorded node
 is stored. The structure of a system varies from draw to draw (how many
 units, which optional influences, which channel is the target) and so do all
 parameters. The equations are those of annealing_generator.py.
 
-The systems and the ranges of their parameters are chosen so that the
-recorded channels resemble the benchmark series. They are set from summary
-statistics of those series (how coarse the readings are, how long the cycles,
-how much noise), never from recorded values.
+Every random choice goes through a named knob: a range or a chance written
+here as its default. `annealing_settings.json` can replace the range or the
+chance of a knob; that file is written by the tuning step of
+`src/13_dataset_similarity/annealing_realism.py`, which moves ranges until
+the system's channels are hard to tell from the benchmark series the system
+is the counterpart of (TARGETS). Ranges are set from how those series score
+on summary descriptors, never from recorded values.
 """
+
+import json
+from pathlib import Path
 
 import numpy as np
 
+SETTINGS_FILE = Path(__file__).with_name("annealing_settings.json")
+SETTINGS = (
+    json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+    if SETTINGS_FILE.exists()
+    else {}
+)
 
-def lu(rng, low, high):
-    """Log-uniform draw."""
-    return float(np.exp(rng.uniform(np.log(low), np.log(high))))
 
+class Knobs:
+    """Named random choices of one system; settings replace the defaults."""
 
-def chance(rng, probability):
-    return bool(rng.random() < probability)
+    def __init__(self, rng, system, settings=None, seen=None):
+        self.rng, self.system = rng, system
+        self.settings = (SETTINGS if settings is None else settings).get(system, {})
+        self.seen = seen  # Filled with (kind, default) per knob when given.
+
+    def _value(self, name, kind, default):
+        if self.seen is not None:
+            self.seen.setdefault(name, (kind, default))
+        return self.settings.get(name, default)
+
+    def lu(self, name, low, high):
+        """Log-uniform between the knob's bounds."""
+        low, high = self._value(name, "lu", [low, high])
+        return float(np.exp(self.rng.uniform(np.log(low), np.log(high))))
+
+    def u(self, name, low, high):
+        """Uniform between the knob's bounds."""
+        low, high = self._value(name, "u", [low, high])
+        return float(self.rng.uniform(low, high))
+
+    def n(self, name, low, high):
+        """A whole number between the knob's bounds, both included."""
+        low, high = self._value(name, "n", [low, high])
+        return int(self.rng.integers(int(round(low)), int(round(high)) + 1))
+
+    def p(self, name, probability):
+        """True with the knob's chance."""
+        return bool(self.rng.random() < self._value(name, "p", probability))
+
+    def memory(self, name, low, high):
+        """How much a disturbance remembers: 1 minus a log-uniform draw."""
+        return 1.0 - self.lu(name, low, high)
+
+    def pick(self, name, weights):
+        """One of the options, by the knob's weights."""
+        weights = self._value(name, "w", dict(weights))
+        options = list(weights)
+        chances = np.array([max(0.0, weights[o]) for o in options], dtype=float)
+        return options[int(self.rng.choice(len(options), p=chances / chances.sum()))]
 
 
 class Build:
     """Collects the nodes of one model in causal order."""
 
-    def __init__(self, rng):
-        self.rng, self.nodes, self.recording = rng, [], {}
+    def __init__(self, knobs):
+        self.k, self.rng, self.nodes, self.recording = knobs, knobs.rng, [], {}
 
     def add(self, name, equation, parents=(), **params):
         self.nodes.append(
@@ -42,17 +90,37 @@ class Build:
         )
         return name
 
-    def store(
-        self, name, *, levels=None, damping=None, deadband=None, hold=None, noise=None
-    ):
-        """How a recorded node is stored: resolution, response time and the like."""
+    def noise(self, name, scale, *, prefix="", defaults=None):
+        """A disturbance whose memory, tails and busy stretches are knobs."""
+        k = self.k
+        d = {
+            "white": 0.4,
+            "slow": (0.02, 0.6),
+            "tail": 0.0,
+            "busy": 0.0,
+            **(defaults or {}),
+        }
+        return self.add(
+            name,
+            "noise",
+            scale=scale,
+            memory=0.0
+            if k.p(prefix + "noise_white", d["white"])
+            else k.memory(prefix + "noise_memory", *d["slow"]),
+            tail=k.u(prefix + "noise_tail_weight", 2.5, 8)
+            if k.p(prefix + "noise_heavy_tails", d["tail"])
+            else 0.0,
+            busy=k.u(prefix + "noise_busy_depth", 0.4, 1.3)
+            if k.p(prefix + "noise_busy", d["busy"])
+            else 0.0,
+            busy_tau=k.lu(prefix + "noise_busy_tau", 10, 200),
+        )
+
+    def store(self, name, *, levels=None, damping=None, bend=None, hold=None):
+        """How a recorded node is stored: resolution, response time, a bent scale."""
         artifacts = self.recording.setdefault(name, [])
         if damping:
             artifacts.append({"kind": "damping", "tau": float(damping)})
-        if noise:
-            artifacts.append({"kind": "noise", "fraction": float(noise)})
-        if deadband:
-            artifacts.append({"kind": "deadband", "fraction": float(deadband)})
         if hold:
             artifacts.append({"kind": "hold", "every": int(hold)})
         if levels:
@@ -63,987 +131,1079 @@ class Build:
                     "phase": float(self.rng.uniform(0, 1)),
                 }
             )
+        if bend:
+            artifacts.append({"kind": "bend", "curve": float(bend)})
 
-    def model(self, outcome, others, max_visible=5):
+    def grid(self, name, low, high, *, chance=0.8, bend=0.0, prefix=""):
+        """Store a node at a drawn resolution, by the knobs of the system."""
+        k = self.k
+        if k.p(prefix + "stored_coarse", chance):
+            curve = (
+                k.u(prefix + "bend_size", -0.6, 0.6)
+                if k.p(prefix + "bent_scale", bend)
+                else None
+            )
+            self.store(name, levels=k.lu(prefix + "levels", low, high), bend=curve)
+
+    def model(self, outcome, others, most=5):
         """The model with `outcome` as the target and some other channels visible."""
         r = self.rng
         others = [name for name in others if name != outcome]
-        count = int(min(len(others), r.integers(0, max_visible + 1)))
-        visible = list(r.choice(others, size=count, replace=False)) if count else []
+        count = int(min(len(others), self.k.n("visible", 0, most)))
+        chosen = list(r.choice(others, size=count, replace=False)) if count else []
         recording = {
             name: spec
             for name, spec in self.recording.items()
-            if name in [outcome, *visible]
+            if name in [outcome, *chosen]
         }
         return {
             "nodes": self.nodes,
-            "outcome": outcome,
-            "visible": [str(name) for name in visible],
+            "outcome": str(outcome),
+            "visible": [str(name) for name in chosen],
             "recording": recording,
         }
 
 
-def profile(rng, *, plateau=0.5, knots=(3, 8), smoothing=(0.01, 0.2), quiet=True):
-    """Parameters of a day's shape: knots, slopes or plateaus."""
-    count = int(rng.integers(knots[0], knots[1] + 1))
-    values = rng.uniform(0.15, 1.0, count)
+def shape(k, prefix, *, plateau=0.5, knots=(3, 8), smoothing=(0.01, 0.2), quiet=True):
+    """Parameters of a repeating shape: knots joined by slopes or plateaus."""
+    r = k.rng
+    count = k.n(prefix + "_knots", *knots)
+    values = r.uniform(0.15, 1.0, count)
     if quiet:
-        values[int(rng.integers(count))] = rng.uniform(0.0, 0.2)
+        values[int(r.integers(count))] = k.u(prefix + "_quiet_level", 0.0, 0.2)
     return {
-        "positions": np.sort(rng.uniform(0, 1, count)).tolist(),
+        "positions": np.sort(r.uniform(0, 1, count)).tolist(),
         "values": values.tolist(),
-        "hold": chance(rng, plateau),
-        "smoothing": float(rng.uniform(*smoothing)),
+        "hold": k.p(prefix + "_plateaus", plateau),
+        "smoothing": k.u(prefix + "_smoothing", *smoothing),
     }
 
 
-def day_length(rng, weights):
-    lengths = list(weights)
-    chances = np.array([weights[k] for k in lengths], dtype=float)
-    return float(rng.choice(lengths, p=chances / chances.sum()))
+def clock(b, weights, name="clock"):
+    """A clock whose cycle is a day at one of the common sampling rates."""
+    period = float(b.k.pick("day_points", {str(p): w for p, w in weights.items()}))
+    return b.add(name, "clock", period=period, offset=float(b.rng.uniform(0, 1)))
 
 
-def metering(r, rows):
+def choose(b, channels):
+    return str(b.rng.choice(channels))
+
+
+def metering(k):
     """Electricity meters of customers on one grid: a shared calendar and weather."""
-    b = Build(r)
-    period = day_length(r, {96: 5, 24: 4, 48: 1, 7: 1, 144: 0.5})
-    b.add("clock", "clock", period=period, offset=float(r.uniform(0, 1)))
-    b.add("weather", "noise", scale=1.0, memory=float(1 - lu(r, 0.002, 0.05)))
-    week = {"week": 7, "rest_days": int(r.integers(0, 3)), "shift": int(r.integers(7))}
+    b = Build(k)
+    clock(b, {96: 5, 24: 4, 48: 1, 7: 1, 144: 0.5})
+    b.add("weather", "noise", scale=1.0, memory=k.memory("weather_memory", 0.002, 0.05))
+    week = {
+        "week": 7,
+        "rest_days": k.n("rest_days", 0, 2),
+        "shift": int(b.rng.integers(7)),
+    }
     meters = []
-    for k in range(int(r.integers(2, 6))):
-        shape = b.add(f"habit_{k}", "profile", ["clock"], **profile(r, plateau=0.6))
-        size = b.add(
-            f"day_{k}",
+    for i in range(k.n("meters", 2, 5)):
+        habit = b.add(
+            f"habit_{i}", "profile", ["clock"], **shape(k, "habit", plateau=0.6)
+        )
+        day = b.add(
+            f"day_{i}",
             "per_cycle",
             ["clock"],
             law="lognormal",
-            spread=lu(r, 0.03, 0.4),
-            memory=float(r.uniform(0, 0.8)),
-            rest_factor=float(r.uniform(0.2, 1.1)),
+            spread=k.lu("day_spread", 0.03, 0.4),
+            memory=k.u("day_memory", 0, 0.8),
+            rest_factor=k.u("rest_factor", 0.2, 1.1),
             **week,
         )
-        active = b.add(f"use_{k}", "product", [shape, size], gain=1.0)
-        jitter = b.add(
-            f"jitter_{k}",
-            "noise",
-            scale=lu(r, 0.02, 0.6),
-            memory=0.0 if chance(r, 0.5) else float(r.uniform(0.2, 0.9)),
-            tail=0.0 if chance(r, 0.5) else float(r.uniform(2.5, 6)),
+        use = b.add(f"use_{i}", "product", [habit, day], gain=1.0)
+        jitter = b.noise(
+            f"jitter_{i}",
+            k.lu("jitter", 0.02, 0.6),
+            defaults={"white": 0.5, "slow": (0.1, 0.8), "tail": 0.5},
         )
-        noisy = b.add(f"scatter_{k}", "product", [active, jitter], gain=1.0)
-        parts, weights = (
-            [active, noisy, "weather"],
-            [1.0, 1.0, float(r.uniform(-0.15, 0.15))],
-        )
-        if chance(r, 0.3):
+        scatter = b.add(f"scatter_{i}", "product", [use, jitter], gain=1.0)
+        parts = [use, scatter, "weather"]
+        weights = [1.0, 1.0, k.u("weather_weight", -0.15, 0.15)]
+        if k.p("bursts", 0.3):
             parts.append(
                 b.add(
-                    f"burst_{k}",
+                    f"burst_{i}",
                     "spikes",
-                    rate=lu(r, 0.002, 0.05),
-                    size=lu(r, 0.2, 1.5),
-                    tail=float(r.uniform(1.5, 4)),
+                    rate=k.lu("burst_rate", 0.002, 0.05),
+                    size=k.lu("burst_size", 0.2, 1.5),
+                    tail=k.u("burst_tail", 1.5, 4),
                 )
             )
             weights.append(1.0)
         raw = b.add(
-            f"demand_{k}",
+            f"demand_{i}",
             "sum",
             parts,
             weights=weights,
-            offset=float(r.uniform(0.02, 0.6)),
+            offset=k.u("base_load", 0.02, 0.6),
         )
-        meter = b.add(f"meter_{k}", "transform", [raw], kind="floor", threshold=0.0)
-        b.store(meter, levels=lu(r, 15, 600) if chance(r, 0.85) else None)
+        meter = b.add(f"meter_{i}", "transform", [raw], kind="floor", threshold=0.0)
+        b.grid(meter, 15, 600, chance=0.85)
         meters.append(meter)
-    return b.model(str(r.choice(meters)), meters + ["weather"])
+    return b.model(choose(b, meters), meters + ["weather"])
 
 
-def solar_site(r, rows):
-    """Panels under one sky: the sun's arc, clear and dull days, passing clouds."""
-    b = Build(r)
-    period = day_length(r, {24: 5, 144: 5, 96: 1, 48: 0.5, 288: 0.5})
-    b.add("clock", "clock", period=period, offset=float(r.uniform(0, 1)))
+def solar_site(k):
+    """Panels under one sky: the arc of the sun, clear and dull days, passing clouds."""
+    b = Build(k)
+    clock(b, {24: 5, 144: 5, 96: 1, 48: 0.5, 288: 0.5})
     b.add(
         "sun",
         "arc",
         ["clock"],
-        day_fraction=float(r.uniform(0.3, 0.6)),
-        power=float(r.uniform(0.6, 1.6)),
-        skew=float(r.uniform(-0.15, 0.15)),
+        day_fraction=k.u("day_fraction", 0.33, 0.45),
+        power=k.u("arc_power", 0.6, 1.6),
+        skew=k.u("arc_skew", -0.15, 0.15),
     )
     b.add(
         "sky",
         "per_cycle",
         ["clock"],
         law="beta",
-        a=float(r.uniform(1.5, 10)),
-        b=float(r.uniform(0.3, 2.0)),
+        a=k.u("clear_a", 1.5, 10),
+        b=k.u("clear_b", 0.3, 2.0),
     )
     b.add(
         "cloud",
         "noise",
-        scale=float(r.uniform(0.5, 3)),
-        memory=float(1 - lu(r, 0.01, 0.4)),
+        scale=k.u("cloud_swing", 0.5, 3),
+        memory=k.memory("cloud_memory", 0.01, 0.4),
     )
-    depth = float(r.uniform(0.0, 0.5))  # Half of what the thickest cloud takes away.
+    depth = k.u("cloud_depth", 0.0, 0.5) if k.p("clouds", 0.8) else 0.0
     b.add("shade", "transform", ["cloud"], kind="tanh", gain=depth, width=1.0)
     b.add("open", "sum", ["shade"], weights=[-1.0], offset=1.0 - depth)
     b.add("light", "product", ["sun", "sky", "open"], gain=1.0)
     panels = []
-    for k in range(int(r.integers(1, 6))):
-        raw = b.add(f"yield_{k}", "product", ["light"], gain=lu(r, 0.5, 2.0))
-        if chance(r, 0.25):
+    for i in range(k.n("panels", 1, 5)):
+        raw = b.add(
+            f"yield_{i}", "product", ["light"], gain=k.lu("panel_size", 0.5, 2.0)
+        )
+        if k.p("inverter_limit", 0.25):
             raw = b.add(
-                f"limit_{k}",
+                f"limit_{i}",
                 "transform",
                 [raw],
                 kind="clip",
                 low=0.0,
-                high=float(r.uniform(0.6, 1.5)),
+                high=k.u("limit_level", 0.6, 1.5),
             )
         panel = b.add(
-            f"panel_{k}",
+            f"panel_{i}",
             "transform",
             [raw],
             kind="floor",
-            threshold=float(r.uniform(0, 0.03)),
+            threshold=k.u("wake_level", 0, 0.03),
         )
-        b.store(panel, levels=lu(r, 30, 800))
+        b.grid(panel, 1000, 20000, chance=1.0)
         panels.append(panel)
-    return b.model(str(r.choice(panels)), panels + ["light"])
+    return b.model(choose(b, panels), panels + ["light"])
 
 
-def tablet_press(r, rows):
+def tablet_press(k):
     """A tablet press: forces per tablet around a setting, coarse readings."""
-    b = Build(r)
-    moves = chance(r, 0.4)
+    b = Build(k)
+    moves = k.p("setting_moves", 0.4)
     b.add(
         "setting",
         "steps",
-        dwell=lu(r, 80, 1500) if moves else 1e6,
+        dwell=k.lu("setting_dwell", 80, 1500) if moves else 1e6,
         dwell_spread=0.6,
         mode="walk",
-        size=lu(r, 0.3, 3),
+        size=k.lu("setting_step", 0.3, 3),
         size_spread=0.5,
     )
     b.add(
-        "powder", "noise", scale=lu(r, 0.05, 1.0), memory=float(1 - lu(r, 0.003, 0.2))
+        "powder",
+        "noise",
+        scale=k.lu("powder_swing", 0.05, 1.0),
+        memory=k.memory("powder_memory", 0.003, 0.2),
     )
     channels = []
-    for k in range(int(r.integers(2, 6))):
-        scatter = b.add(
-            f"scatter_{k}",
-            "noise",
-            scale=1.0,
-            memory=0.0 if chance(r, 0.7) else float(r.uniform(0.1, 0.7)),
-            tail=0.0 if chance(r, 0.6) else float(r.uniform(3, 8)),
+    for i in range(k.n("channels", 2, 5)):
+        scatter = b.noise(
+            f"scatter_{i}",
+            1.0,
+            defaults={"white": 0.7, "slow": (0.3, 0.9), "tail": 0.4},
         )
         force = b.add(
-            f"force_{k}",
+            f"force_{i}",
             "sum",
             ["setting", "powder", scatter],
-            weights=[float(r.uniform(0.3, 1.5)), float(r.uniform(0.2, 1.2)), 1.0],
-            offset=0.0,
-        )
-        b.store(force, levels=lu(r, 6, 60) if chance(r, 0.9) else None)
-        channels.append(force)
-    return b.model(str(r.choice(channels)), channels + ["setting"])
-
-
-def caster_line(r, rows):
-    """A casting line: settings that move in steps and ramps, sensors that follow."""
-    b = Build(r)
-    b.add(
-        "setting",
-        "steps",
-        dwell=lu(r, 15, 400),
-        dwell_spread=lu(r, 0.2, 1.0),
-        mode=str(r.choice(["walk", "counter", "recipe"], p=[0.45, 0.35, 0.2])),
-        levels=r.uniform(-2, 2, int(r.integers(2, 6))).tolist(),
-        size=1.0,
-        size_spread=lu(r, 0.1, 1.0),
-        ramp=0.0 if chance(r, 0.4) else float(r.uniform(0.1, 0.9)),
-    )
-    b.add(
-        "drift", "noise", scale=lu(r, 0.05, 1.5), memory=float(1 - lu(r, 0.002, 0.05))
-    )
-    channels = []
-    for k in range(int(r.integers(2, 7))):
-        tau = lu(r, 1, 40)
-        follow = b.add(
-            f"follow_{k}",
-            "response",
-            ["setting"],
-            tau_up=tau,
-            tau_down=tau * lu(r, 0.5, 2),
-        )
-        noise = b.add(
-            f"noise_{k}",
-            "noise",
-            scale=lu(r, 0.005, 0.6),
-            memory=0.0 if chance(r, 0.4) else float(1 - lu(r, 0.02, 0.6)),
-            busy=0.0 if chance(r, 0.6) else float(r.uniform(0.4, 1.2)),
-            busy_tau=lu(r, 10, 200),
-        )
-        sensor = b.add(
-            f"sensor_{k}",
-            "sum",
-            [follow, "drift", noise],
             weights=[
-                float(r.choice([-1, 1]) * lu(r, 0.3, 2)),
-                float(r.uniform(0, 1)),
+                k.u("setting_weight", 0.3, 1.5),
+                k.u("powder_weight", 0.2, 1.2),
                 1.0,
             ],
             offset=0.0,
         )
-        b.store(sensor, levels=lu(r, 30, 3000) if chance(r, 0.8) else None)
-        channels.append(sensor)
-    return b.model(str(r.choice(channels)), channels + ["setting"])
+        b.grid(force, 6, 60, chance=0.9)
+        channels.append(force)
+    return b.model(choose(b, channels), channels + ["setting"])
 
 
-SYSTEMS = {
-    "metering": metering,
-    "solar_site": solar_site,
-    "tablet_press": tablet_press,
-    "caster_line": caster_line,
-}
-
-
-def noise_node(b, name, scale, *, white=0.4, slow=(0.02, 0.6), tail=0.0, busy=0.0):
-    """A disturbance node with drawn memory."""
-    r = b.rng
-    return b.add(
-        name,
-        "noise",
-        scale=scale,
-        memory=0.0 if chance(r, white) else float(1 - lu(r, *slow)),
-        tail=tail,
-        busy=busy,
-        busy_tau=lu(r, 10, 200),
+def caster_line(k):
+    """A casting line: settings that move in steps and ramps, sensors that follow."""
+    b = Build(k)
+    b.add(
+        "setting",
+        "steps",
+        dwell=k.lu("dwell", 15, 400),
+        dwell_spread=k.lu("dwell_spread", 0.2, 1.0),
+        mode=k.pick("setting_kind", {"walk": 0.45, "counter": 0.35, "recipe": 0.2}),
+        levels=b.rng.uniform(-2, 2, k.n("recipe_levels", 2, 5)).tolist(),
+        size=1.0,
+        size_spread=k.lu("step_spread", 0.1, 1.0),
+        ramp=k.u("ramp_share", 0.1, 0.9) if k.p("ramps", 0.6) else 0.0,
     )
+    b.add(
+        "drift",
+        "noise",
+        scale=k.lu("drift_swing", 0.05, 1.5),
+        memory=k.memory("drift_memory", 0.002, 0.05),
+    )
+    channels = []
+    for i in range(k.n("sensors", 2, 6)):
+        tau = k.lu("lag", 1, 40)
+        follow = b.add(
+            f"follow_{i}",
+            "response",
+            ["setting"],
+            tau_up=tau,
+            tau_down=tau * k.lu("lag_asymmetry", 0.5, 2),
+        )
+        noise = b.noise(f"noise_{i}", k.lu("noise", 0.005, 0.6), defaults={"busy": 0.4})
+        sensor = b.add(
+            f"sensor_{i}",
+            "sum",
+            [follow, "drift", noise],
+            weights=[
+                float(b.rng.choice([-1, 1])) * k.lu("setting_weight", 0.3, 2),
+                k.u("drift_weight", 0, 1),
+                1.0,
+            ],
+            offset=0.0,
+        )
+        b.grid(sensor, 30, 3000, chance=0.8, bend=0.35)
+        channels.append(sensor)
+    return b.model(choose(b, channels), channels + ["setting"])
 
 
-def microgrid(r, rows):
+def microgrid(k):
     """A small grid: battery, generator and solar inverter power in whole units."""
-    b = Build(r)
+    b = Build(k)
     b.add(
         "dispatch",
         "steps",
-        dwell=lu(r, 20, 600),
-        dwell_spread=lu(r, 0.3, 1.0),
+        dwell=k.lu("dwell", 20, 600),
+        dwell_spread=k.lu("dwell_spread", 0.3, 1.0),
         mode="walk",
-        size=lu(r, 0.5, 3),
-        size_spread=lu(r, 0.2, 0.9),
+        size=k.lu("step", 0.5, 3),
+        size_spread=k.lu("step_spread", 0.2, 0.9),
     )
-    b.add("load", "noise", scale=lu(r, 0.3, 2.0), memory=float(1 - lu(r, 0.002, 0.1)))
+    b.add(
+        "load",
+        "noise",
+        scale=k.lu("load_swing", 0.3, 2.0),
+        memory=k.memory("load_memory", 0.002, 0.1),
+    )
     channels = []
-    for k in range(int(r.integers(2, 6))):
-        ripple = noise_node(b, f"ripple_{k}", lu(r, 0.1, 1.5), white=0.6)
+    for i in range(k.n("units", 2, 5)):
+        ripple = b.noise(
+            f"ripple_{i}", k.lu("ripple", 0.1, 1.5), defaults={"white": 0.6}
+        )
         power = b.add(
-            f"power_{k}",
+            f"power_{i}",
             "sum",
             ["dispatch", "load", ripple],
-            weights=[float(r.uniform(0, 1.5)), float(r.uniform(0, 1.5)), 1.0],
+            weights=[k.u("dispatch_weight", 0, 1.5), k.u("load_weight", 0, 1.5), 1.0],
             offset=0.0,
         )
-        b.store(power, levels=lu(r, 3, 40))
+        b.grid(power, 3, 40, chance=1.0)
         channels.append(power)
-    return b.model(str(r.choice(channels)), channels + ["dispatch"])
+    return b.model(choose(b, channels), channels + ["dispatch"])
 
 
-def oil_well(r, rows):
+def oil_well(k):
     """A producing well: slow pressures and temperatures, valves that step."""
-    b = Build(r)
-    b.add("reservoir", "noise", scale=1.0, memory=float(1 - lu(r, 0.0003, 0.01)))
+    b = Build(k)
+    b.add(
+        "reservoir",
+        "noise",
+        scale=1.0,
+        memory=k.memory("reservoir_memory", 0.0003, 0.01),
+    )
     b.add(
         "valve",
         "steps",
-        dwell=lu(r, 100, 2000),
+        dwell=k.lu("valve_dwell", 100, 2000),
         dwell_spread=0.7,
         mode="recipe",
-        levels=r.uniform(-1, 1, int(r.integers(2, 4))).tolist(),
+        levels=b.rng.uniform(-1, 1, k.n("valve_positions", 2, 3)).tolist(),
         size=1.0,
         size_spread=0.3,
     )
     channels = []
-    for k in range(int(r.integers(2, 7))):
-        tau = lu(r, 20, 600)
-        opened = b.add(f"flow_{k}", "response", ["valve"], tau_up=tau, tau_down=tau)
-        smooth = b.add(
-            f"body_{k}",
+    for i in range(k.n("gauges", 2, 6)):
+        tau = k.lu("valve_lag", 20, 600)
+        flow = b.add(f"flow_{i}", "response", ["valve"], tau_up=tau, tau_down=tau)
+        body = b.add(
+            f"body_{i}",
             "response",
             ["reservoir"],
-            tau_up=lu(r, 5, 200),
-            tau_down=lu(r, 5, 200),
+            tau_up=k.lu("body_lag", 5, 200),
+            tau_down=k.lu("body_lag", 5, 200),
         )
-        raw = b.add(
-            f"state_{k}",
-            "sum",
-            [smooth, opened],
-            weights=[1.0, float(r.uniform(-2, 2)) if chance(r, 0.5) else 0.0],
-            offset=0.0,
-        )
-        if chance(r, 0.45):
+        felt = k.u("valve_weight", -2, 2) if k.p("valve_felt", 0.5) else 0.0
+        raw = b.add(f"state_{i}", "sum", [body, flow], weights=[1.0, felt], offset=0.0)
+        if k.p("logged_rarely", 0.45):
             raw = b.add(
-                f"logged_{k}", "sample", [raw], every=int(lu(r, 8, 200)), join="line"
+                f"logged_{i}",
+                "sample",
+                [raw],
+                every=int(k.lu("log_interval", 8, 200)),
+                join=k.pick("log_join", {"line": 0.8, "hold": 0.2}),
             )
-        if chance(r, 0.3):
+        if k.p("hiss", 0.3):
+            hiss = b.noise(f"hiss_{i}", k.lu("hiss_size", 0.0005, 0.02))
             raw = b.add(
-                f"noisy_{k}",
-                "sum",
-                [raw, noise_node(b, f"hiss_{k}", lu(r, 0.0005, 0.02))],
-                weights=[1.0, 1.0],
-                offset=0.0,
+                f"noisy_{i}", "sum", [raw, hiss], weights=[1.0, 1.0], offset=0.0
             )
-        channel = b.add(f"gauge_{k}", "sum", [raw], weights=[1.0], offset=0.0)
-        b.store(channel, levels=lu(r, 200, 20000) if chance(r, 0.6) else None)
-        channels.append(channel)
-    if chance(r, 0.5):
+        gauge = b.add(f"gauge_{i}", "sum", [raw], weights=[1.0], offset=0.0)
+        b.grid(gauge, 200, 20000, chance=0.6)
+        channels.append(gauge)
+    if k.p("valve_recorded", 0.5):
         channels.append("valve")
-    return b.model(str(r.choice(channels)), channels)
+    return b.model(choose(b, channels), channels)
 
 
-def drilling_rig(r, rows):
+def drilling_rig(k):
     """A drilling rig: work that stops for connections, noisy downhole channels."""
-    b = Build(r)
+    b = Build(k)
     b.add(
-        "working", "state", on=lu(r, 30, 600), off=lu(r, 3, 80), jitter=lu(r, 0.2, 0.9)
+        "working",
+        "state",
+        on=k.lu("work_time", 30, 600),
+        off=k.lu("stop_time", 3, 80),
+        jitter=k.lu("time_jitter", 0.2, 0.9),
     )
-    b.add("depth", "noise", scale=1.0, memory=float(1 - lu(r, 0.001, 0.03)))
+    b.add("depth", "noise", scale=1.0, memory=k.memory("depth_memory", 0.001, 0.03))
     channels = []
-    for k in range(int(r.integers(2, 7))):
-        tau = lu(r, 0.5, 15)
+    for i in range(k.n("channels", 2, 6)):
+        tau = k.lu("engage_lag", 0.5, 15)
         engaged = b.add(
-            f"engaged_{k}",
+            f"engaged_{i}",
             "response",
             ["working"],
             tau_up=tau,
-            tau_down=tau * lu(r, 0.3, 3),
+            tau_down=tau * k.lu("release_ratio", 0.3, 3),
         )
-        texture = noise_node(
-            b,
-            f"texture_{k}",
-            lu(r, 0.05, 1.0),
-            white=0.4,
-            tail=0.0 if chance(r, 0.5) else float(r.uniform(2.5, 6)),
-            busy=0.0 if chance(r, 0.5) else float(r.uniform(0.4, 1.3)),
+        texture = b.noise(
+            f"texture_{i}",
+            k.lu("texture", 0.05, 1.0),
+            defaults={"tail": 0.5, "busy": 0.5},
         )
         level = b.add(
-            f"level_{k}",
+            f"level_{i}",
             "sum",
             ["depth", texture],
-            weights=[float(r.uniform(0, 1.5)), 1.0],
-            offset=float(r.uniform(1, 6)),
+            weights=[k.u("depth_weight", 0, 1.5), 1.0],
+            offset=k.u("working_level", 1, 6),
         )
-        coupled = chance(r, 0.6)
-        raw = b.add(
-            f"signal_{k}", "product", [level, engaged] if coupled else [level], gain=1.0
-        )
-        b.store(raw, levels=lu(r, 40, 5000) if chance(r, 0.6) else None)
+        parents = [level, engaged] if k.p("stops_felt", 0.6) else [level]
+        raw = b.add(f"signal_{i}", "product", parents, gain=1.0)
+        b.grid(raw, 40, 5000, chance=0.6)
         channels.append(raw)
-    return b.model(str(r.choice(channels)), channels + ["working"])
+    return b.model(choose(b, channels), channels + ["working"])
 
 
-def air_compressor(r, rows):
+def air_compressor(k):
     """A compressor that fills a reservoir: pressure in a band, motor on and off."""
-    b = Build(r)
+    b = Build(k)
     b.add(
         "demand",
         "noise",
-        scale=float(r.uniform(0.05, 0.4)),
-        memory=float(1 - lu(r, 0.005, 0.1)),
+        scale=k.u("demand_swing", 0.05, 0.4),
+        memory=k.memory("demand_memory", 0.005, 0.1),
     )
     b.add("draw", "sum", ["demand"], weights=[1.0], offset=1.0)
-    on, off = lu(r, 4, 120), lu(r, 8, 400)
+    on, off = k.lu("run_time", 4, 120), k.lu("rest_time", 8, 400)
     b.add(
         "reservoir",
         "relay",
         ["draw"],
         fill=1 / on + 1 / off,
         drain=1 / off,
-        leak=chance(r, 0.5),
-        band_jitter=float(r.uniform(0, 0.06)),
+        leak=k.p("leak", 0.5),
+        band_jitter=k.u("band_jitter", 0, 0.06),
     )
     channels = ["reservoir"]
-    b.store("reservoir", levels=lu(r, 40, 2000))
-    for k in range(int(r.integers(1, 5))):
-        kind = str(r.choice(["current", "pressure", "temperature"]))
+    b.grid("reservoir", 40, 2000, chance=1.0)
+    for i in range(k.n("channels", 1, 4)):
+        kind = k.pick("channel_kind", {"current": 1, "pressure": 1, "temperature": 1})
         if kind == "current":
-            ripple = noise_node(b, f"ripple_{k}", lu(r, 0.003, 0.08), white=0.7)
+            ripple = b.noise(
+                f"ripple_{i}", k.lu("ripple", 0.003, 0.08), defaults={"white": 0.7}
+            )
             drive = b.add(
-                f"drive_{k}",
+                f"drive_{i}",
                 "response",
                 ["reservoir.status"],
-                tau_up=lu(r, 0.3, 3),
-                tau_down=lu(r, 0.3, 3),
+                tau_up=k.lu("motor_lag", 0.3, 3),
+                tau_down=k.lu("motor_lag", 0.3, 3),
             )
             raw = b.add(
-                f"amps_{k}",
+                f"amps_{i}",
                 "sum",
                 [drive, ripple],
                 weights=[1.0, 1.0],
-                offset=float(r.uniform(0, 0.3)),
+                offset=k.u("idle_current", 0, 0.3),
             )
         elif kind == "pressure":
             follow = b.add(
-                f"line_{k}",
+                f"line_{i}",
                 "response",
                 ["reservoir.status"],
-                tau_up=lu(r, 0.5, 20),
-                tau_down=lu(r, 0.5, 60),
+                tau_up=k.lu("line_rise", 0.5, 20),
+                tau_down=k.lu("line_fall", 0.5, 60),
             )
             raw = b.add(
-                f"bar_{k}",
+                f"bar_{i}",
                 "sum",
                 [follow, "reservoir"],
-                weights=[1.0, float(r.uniform(0, 0.5))],
+                weights=[1.0, k.u("reservoir_weight", 0, 0.5)],
                 offset=0.0,
             )
         else:
             raw = b.add(
-                f"heat_{k}",
+                f"heat_{i}",
                 "response",
                 ["reservoir.status"],
-                tau_up=lu(r, 20, 400),
-                tau_down=lu(r, 20, 400),
+                tau_up=k.lu("heat_lag", 20, 400),
+                tau_down=k.lu("heat_lag", 20, 400),
             )
-        b.store(raw, levels=lu(r, 40, 2000))
+        b.grid(raw, 40, 2000, chance=1.0)
         channels.append(raw)
-    return b.model(str(r.choice(channels)), channels)
+    return b.model(choose(b, channels), channels)
 
 
-def periodic_telemetry(r, rows):
+def periodic_telemetry(k):
     """A unit with a steady rhythm: a waveform whose size and base level wander."""
-    b = Build(r)
-    period = lu(r, 8, 140)
-    b.add("clock", "clock", period=period, offset=float(r.uniform(0, 1)))
+    b = Build(k)
+    b.add(
+        "clock",
+        "clock",
+        period=k.lu("period", 8, 140),
+        offset=float(b.rng.uniform(0, 1)),
+    )
     b.add(
         "size",
         "per_cycle",
         ["clock"],
         law="lognormal",
-        spread=lu(r, 0.02, 0.4),
-        memory=float(r.uniform(0, 0.95)),
+        spread=k.lu("size_spread", 0.02, 0.4),
+        memory=k.u("size_memory", 0, 0.95),
     )
-    b.add("base", "noise", scale=lu(r, 0.02, 0.8), memory=float(1 - lu(r, 0.002, 0.05)))
+    b.add(
+        "base",
+        "noise",
+        scale=k.lu("base_swing", 0.02, 0.8),
+        memory=k.memory("base_memory", 0.002, 0.05),
+    )
     channels = []
-    for k in range(int(r.integers(1, 4))):
-        shape = b.add(
-            f"wave_{k}",
+    for i in range(k.n("pickups", 1, 3)):
+        wave = b.add(
+            f"wave_{i}",
             "profile",
             ["clock"],
-            **profile(
-                r, plateau=0.25, knots=(2, 7), smoothing=(0.02, 0.3), quiet=False
+            **shape(
+                k,
+                "wave",
+                plateau=0.25,
+                knots=(2, 7),
+                smoothing=(0.02, 0.3),
+                quiet=False,
             ),
         )
         beat = b.add(
-            f"beat_{k}", "product", [shape, "size"], gain=float(r.choice([-1, 1]))
+            f"beat_{i}", "product", [wave, "size"], gain=float(b.rng.choice([-1, 1]))
         )
-        hiss = noise_node(b, f"hiss_{k}", lu(r, 0.005, 0.25), white=0.5)
+        hiss = b.noise(f"hiss_{i}", k.lu("hiss", 0.005, 0.25), defaults={"white": 0.5})
         raw = b.add(
-            f"pickup_{k}",
+            f"pickup_{i}",
             "sum",
             [beat, "base", hiss],
             weights=[1.0, 1.0, 1.0],
             offset=0.0,
         )
-        b.store(
-            raw,
-            levels=lu(r, 100, 5000) if chance(r, 0.6) else None,
-            damping=lu(r, 0.5, 3) if chance(r, 0.4) else None,
-        )
+        if k.p("damped", 0.4):
+            b.store(raw, damping=k.lu("damping", 0.5, 3))
+        b.grid(raw, 100, 5000, chance=0.6)
         channels.append(raw)
-    return b.model(str(r.choice(channels)), channels)
+    return b.model(choose(b, channels), channels)
 
 
-def control_rig(r, rows):
+def control_rig(k):
     """A simulated control rig: smooth controlled variables, commands, rare upsets."""
-    b = Build(r)
+    b = Build(k)
     b.add(
         "command",
         "steps",
-        dwell=lu(r, 60, 1500),
+        dwell=k.lu("dwell", 60, 1500),
         dwell_spread=0.8,
         mode="walk",
-        size=lu(r, 0.3, 2),
+        size=k.lu("step", 0.3, 2),
         size_spread=0.6,
-        ramp=float(r.uniform(0, 1)) if chance(r, 0.6) else 0.0,
+        ramp=k.u("ramp_share", 0, 1) if k.p("ramps", 0.6) else 0.0,
     )
-    b.add("upset", "noise", scale=1.0, memory=float(1 - lu(r, 0.003, 0.05)))
+    b.add("upset", "noise", scale=1.0, memory=k.memory("upset_memory", 0.003, 0.05))
     channels = []
-    for k in range(int(r.integers(2, 7))):
-        tau = lu(r, 2, 80)
-        follow = b.add(f"follow_{k}", "response", ["command"], tau_up=tau, tau_down=tau)
+    for i in range(k.n("readings", 2, 6)):
+        tau = k.lu("lag", 2, 80)
+        follow = b.add(f"follow_{i}", "response", ["command"], tau_up=tau, tau_down=tau)
         slow = b.add(
-            f"slow_{k}",
+            f"slow_{i}",
             "response",
             ["upset"],
-            tau_up=lu(r, 1, 30),
-            tau_down=lu(r, 1, 30),
+            tau_up=k.lu("upset_lag", 1, 30),
+            tau_down=k.lu("upset_lag", 1, 30),
         )
-        parts, weights = [follow, slow], [float(r.uniform(0, 1.5)), 1.0]
-        if chance(r, 0.25):
+        parts, weights = [follow, slow], [k.u("command_weight", 0, 1.5), 1.0]
+        if k.p("kicks", 0.25):
             parts.append(
                 b.add(
-                    f"kick_{k}",
+                    f"kick_{i}",
                     "spikes",
-                    rate=lu(r, 0.002, 0.08),
-                    size=lu(r, 0.3, 3),
-                    tail=float(r.uniform(1.5, 4)),
-                    both=chance(r, 0.3),
-                    decay=0.0 if chance(r, 0.6) else lu(r, 1, 10),
+                    rate=k.lu("kick_rate", 0.002, 0.08),
+                    size=k.lu("kick_size", 0.3, 3),
+                    tail=k.u("kick_tail", 1.5, 4),
+                    both=k.p("kick_both_ways", 0.3),
+                    decay=k.lu("kick_decay", 1, 10)
+                    if k.p("kick_lingers", 0.4)
+                    else 0.0,
                 )
             )
             weights.append(1.0)
-        if chance(r, 0.5):
-            parts.append(noise_node(b, f"hiss_{k}", lu(r, 0.002, 0.1)))
+        if k.p("hiss", 0.5):
+            parts.append(b.noise(f"hiss_{i}", k.lu("hiss_size", 0.002, 0.1)))
             weights.append(1.0)
-        channel = b.add(f"reading_{k}", "sum", parts, weights=weights, offset=0.0)
-        channels.append(channel)
-    return b.model(str(r.choice(channels)), channels + ["command"])
+        channels.append(
+            b.add(f"reading_{i}", "sum", parts, weights=weights, offset=0.0)
+        )
+    return b.model(choose(b, channels), channels + ["command"])
 
 
-def service_telemetry(r, rows):
+def service_telemetry(k):
     """A software service: a load that shifts with releases, noise that follows it."""
-    b = Build(r)
+    b = Build(k)
     b.add(
         "release",
         "steps",
-        dwell=lu(r, 80, 2000),
+        dwell=k.lu("dwell", 80, 2000),
         dwell_spread=0.9,
         mode="walk",
-        size=lu(r, 0.5, 4),
+        size=k.lu("step", 0.5, 4),
         size_spread=0.7,
     )
-    b.add("traffic", "noise", scale=1.0, memory=float(1 - lu(r, 0.002, 0.1)))
+    b.add("traffic", "noise", scale=1.0, memory=k.memory("traffic_memory", 0.002, 0.1))
     channels = []
-    for k in range(int(r.integers(1, 5))):
-        hiss = noise_node(
-            b,
-            f"hiss_{k}",
-            lu(r, 0.02, 0.8),
-            white=0.5,
-            busy=0.0 if chance(r, 0.5) else float(r.uniform(0.4, 1.2)),
+    for i in range(k.n("metrics", 1, 4)):
+        hiss = b.noise(
+            f"hiss_{i}", k.lu("hiss", 0.02, 0.8), defaults={"white": 0.5, "busy": 0.5}
         )
-        parts, weights = (
-            ["release", "traffic", hiss],
-            [float(r.uniform(0, 1.5)), float(r.uniform(0, 1.5)), 1.0],
-        )
-        if chance(r, 0.3):
+        parts = ["release", "traffic", hiss]
+        weights = [k.u("release_weight", 0, 1.5), k.u("traffic_weight", 0, 1.5), 1.0]
+        if k.p("bursts", 0.3):
             parts.append(
                 b.add(
-                    f"burst_{k}",
+                    f"burst_{i}",
                     "spikes",
-                    rate=lu(r, 0.002, 0.03),
-                    size=lu(r, 1, 8),
-                    tail=float(r.uniform(1.5, 4)),
-                    decay=0.0 if chance(r, 0.5) else lu(r, 1, 20),
+                    rate=k.lu("burst_rate", 0.002, 0.03),
+                    size=k.lu("burst_size", 1, 8),
+                    tail=k.u("burst_tail", 1.5, 4),
+                    decay=k.lu("burst_decay", 1, 20)
+                    if k.p("burst_lingers", 0.5)
+                    else 0.0,
                 )
             )
             weights.append(1.0)
-        channel = b.add(f"metric_{k}", "sum", parts, weights=weights, offset=0.0)
-        channels.append(channel)
-    return b.model(str(r.choice(channels)), channels)
+        channels.append(b.add(f"metric_{i}", "sum", parts, weights=weights, offset=0.0))
+    return b.model(choose(b, channels), channels)
 
 
-def grid_area(r, rows):
+def grid_area(k):
     """A bidding area: load with a daily and weekly rhythm, solar, wind, price."""
-    b = Build(r)
-    period = day_length(r, {96: 5, 48: 4, 24: 2})
-    b.add("clock", "clock", period=period, offset=float(r.uniform(0, 1)))
+    b = Build(k)
+    clock(b, {96: 5, 48: 4, 24: 2})
     b.add(
         "habit",
         "profile",
         ["clock"],
-        **profile(r, plateau=0.1, knots=(3, 6), smoothing=(0.1, 0.3)),
+        **shape(k, "habit", plateau=0.1, knots=(3, 6), smoothing=(0.1, 0.3)),
     )
     b.add(
         "day",
         "per_cycle",
         ["clock"],
         law="lognormal",
-        spread=lu(r, 0.02, 0.15),
-        memory=float(r.uniform(0.3, 0.9)),
+        spread=k.lu("day_spread", 0.02, 0.15),
+        memory=k.u("day_memory", 0.3, 0.9),
         week=7,
-        rest_days=int(r.integers(0, 3)),
-        rest_factor=float(r.uniform(0.6, 0.95)),
-        shift=int(r.integers(7)),
+        rest_days=k.n("rest_days", 0, 2),
+        rest_factor=k.u("rest_factor", 0.6, 0.95),
+        shift=int(b.rng.integers(7)),
     )
     b.add(
-        "season", "noise", scale=lu(r, 0.03, 0.3), memory=float(1 - lu(r, 0.001, 0.01))
+        "season",
+        "noise",
+        scale=k.lu("season_swing", 0.03, 0.3),
+        memory=k.memory("season_memory", 0.001, 0.01),
     )
     b.add(
         "sun",
         "arc",
         ["clock"],
-        day_fraction=float(r.uniform(0.3, 0.65)),
-        power=float(r.uniform(0.8, 2.0)),
-        skew=float(r.uniform(-0.1, 0.1)),
+        day_fraction=k.u("day_fraction", 0.3, 0.65),
+        power=k.u("arc_power", 0.8, 2.0),
+        skew=k.u("arc_skew", -0.1, 0.1),
     )
     b.add(
         "sky",
         "per_cycle",
         ["clock"],
         law="beta",
-        a=float(r.uniform(1.5, 8)),
-        b=float(r.uniform(0.5, 3)),
+        a=k.u("clear_a", 1.5, 8),
+        b=k.u("clear_b", 0.5, 3),
     )
     b.add(
         "gusts",
         "noise",
-        scale=float(r.uniform(0.5, 1.2)),
-        memory=float(1 - lu(r, 0.003, 0.03)),
+        scale=k.u("gust_swing", 0.5, 1.2),
+        memory=k.memory("gust_memory", 0.003, 0.03),
     )
     b.add("wind", "transform", ["gusts"], kind="exp")
     channels = []
-    for k in range(int(r.integers(1, 4))):
+    for i in range(k.n("loads", 1, 3)):
         scatter = b.add(
-            f"scatter_{k}",
+            f"scatter_{i}",
             "noise",
-            scale=lu(r, 0.003, 0.04),
-            memory=float(1 - lu(r, 0.02, 0.5)),
+            scale=k.lu("scatter", 0.003, 0.04),
+            memory=k.memory("scatter_memory", 0.02, 0.5),
         )
-        demand = b.add(f"use_{k}", "product", ["habit", "day"], gain=1.0)
+        use = b.add(f"use_{i}", "product", ["habit", "day"], gain=1.0)
         load = b.add(
-            f"load_{k}",
+            f"load_{i}",
             "sum",
-            [demand, "season", scatter],
+            [use, "season", scatter],
             weights=[1.0, 1.0, 1.0],
-            offset=float(r.uniform(0.5, 2)),
+            offset=k.u("base_load", 0.5, 2),
         )
-        b.store(load, levels=lu(r, 500, 20000) if chance(r, 0.5) else None)
+        b.grid(load, 500, 20000, chance=0.5)
         channels.append(load)
-    for k in range(int(r.integers(0, 3))):
-        solar = b.add(f"solar_{k}", "product", ["sun", "sky"], gain=lu(r, 0.5, 2))
-        b.store(solar, levels=lu(r, 200, 5000) if chance(r, 0.6) else None)
-        channels.append(solar)
-    for k in range(int(r.integers(0, 3))):
-        turbine = b.add(
-            f"wind_{k}", "response", ["wind"], tau_up=lu(r, 1, 8), tau_down=lu(r, 1, 8)
+    for i in range(k.n("solar_fleets", 0, 2)):
+        solar = b.add(
+            f"solar_{i}", "product", ["sun", "sky"], gain=k.lu("fleet_size", 0.5, 2)
         )
-        b.store(turbine, levels=lu(r, 500, 20000) if chance(r, 0.5) else None)
+        b.grid(solar, 200, 5000, chance=0.6, prefix="solar_")
+        channels.append(solar)
+    for i in range(k.n("wind_fleets", 0, 2)):
+        turbine = b.add(
+            f"wind_{i}",
+            "response",
+            ["wind"],
+            tau_up=k.lu("wind_lag", 1, 8),
+            tau_down=k.lu("wind_lag", 1, 8),
+        )
+        b.grid(turbine, 500, 20000, chance=0.5, prefix="wind_")
         channels.append(turbine)
-    if chance(r, 0.5):
-        jumpy = b.add(
+    if k.p("price", 0.5):
+        bids = b.add(
             "bids",
             "noise",
-            scale=lu(r, 0.05, 0.4),
-            memory=float(1 - lu(r, 0.05, 0.6)),
-            tail=float(r.uniform(2.5, 6)),
+            scale=k.lu("bid_swing", 0.05, 0.4),
+            memory=k.memory("bid_memory", 0.05, 0.6),
+            tail=k.u("bid_tail", 2.5, 6),
         )
-        price = b.add(
-            "price",
-            "sum",
-            [channels[0], "wind", jumpy],
-            weights=[1.0, float(-r.uniform(0, 0.5)), 1.0],
-            offset=0.0,
+        channels.append(
+            b.add(
+                "price",
+                "sum",
+                [channels[0], "wind", bids],
+                weights=[1.0, -k.u("wind_on_price", 0, 0.5), 1.0],
+                offset=0.0,
+            )
         )
-        channels.append(price)
-    return b.model(str(r.choice(channels)), channels)
+    return b.model(choose(b, channels), channels)
 
 
-def building(r, rows):
+def building(k):
     """A building: room temperatures and humidity that follow the day, appliances."""
-    b = Build(r)
-    period = day_length(r, {144: 6, 24: 3, 96: 1})
-    b.add("clock", "clock", period=period, offset=float(r.uniform(0, 1)))
+    b = Build(k)
+    clock(b, {144: 6, 24: 3, 96: 1})
     b.add(
         "outside",
         "profile",
         ["clock"],
-        **profile(r, plateau=0.0, knots=(2, 4), smoothing=(0.2, 0.4)),
+        **shape(k, "outside", plateau=0.0, knots=(2, 4), smoothing=(0.2, 0.4)),
     )
-    b.add("front", "noise", scale=lu(r, 0.3, 2), memory=float(1 - lu(r, 0.001, 0.02)))
+    b.add(
+        "front",
+        "noise",
+        scale=k.lu("front_swing", 0.3, 2),
+        memory=k.memory("front_memory", 0.001, 0.02),
+    )
     b.add(
         "heating",
         "state",
-        on=lu(r, 10, 200),
-        off=lu(r, 10, 300),
-        jitter=lu(r, 0.2, 0.8),
+        on=k.lu("heating_on", 10, 200),
+        off=k.lu("heating_off", 10, 300),
+        jitter=k.lu("heating_jitter", 0.2, 0.8),
     )
     channels = []
-    for k in range(int(r.integers(2, 7))):
+    for i in range(k.n("rooms", 2, 6)):
+        heated = k.u("heating_weight", 0, 1.5) if k.p("heated", 0.5) else 0.0
         mix = b.add(
-            f"mix_{k}",
+            f"mix_{i}",
             "sum",
             ["outside", "front", "heating"],
-            weights=[
-                float(r.uniform(0, 2)),
-                1.0,
-                float(r.uniform(0, 1.5)) if chance(r, 0.5) else 0.0,
-            ],
+            weights=[k.u("outside_weight", 0, 2), 1.0, heated],
             offset=0.0,
         )
         room = b.add(
-            f"room_{k}", "response", [mix], tau_up=lu(r, 3, 120), tau_down=lu(r, 3, 120)
+            f"room_{i}",
+            "response",
+            [mix],
+            tau_up=k.lu("room_lag", 3, 120),
+            tau_down=k.lu("room_lag", 3, 120),
         )
-        b.store(room, levels=lu(r, 30, 1500))
+        b.grid(room, 30, 1500, chance=1.0)
         channels.append(room)
-    if chance(r, 0.6):
+    if k.p("appliances", 0.6):
         rate = b.add(
             "activity",
             "sum",
             ["outside"],
-            weights=[float(r.uniform(0.5, 3))],
-            offset=float(r.uniform(0.1, 1)),
+            weights=[k.u("activity_swing", 0.5, 3)],
+            offset=k.u("activity_base", 0.1, 1),
         )
         plugs = b.add(
             "appliances",
             "spikes",
             [rate],
-            rate=lu(r, 0.02, 0.2),
-            size=lu(r, 0.5, 3),
-            tail=float(r.uniform(1.2, 3)),
-            decay=lu(r, 0.5, 6),
+            rate=k.lu("plug_rate", 0.02, 0.2),
+            size=k.lu("plug_size", 0.5, 3),
+            tail=k.u("plug_tail", 1.2, 3),
+            decay=k.lu("plug_decay", 0.5, 6),
         )
-        b.store(plugs, levels=lu(r, 10, 80))
+        b.grid(plugs, 10, 80, chance=1.0, prefix="plug_")
         channels.append(plugs)
-    return b.model(str(r.choice(channels)), channels)
+    return b.model(choose(b, channels), channels)
 
 
-def water_network(r, rows):
+def water_network(k):
     """A water network: tanks filled by pumps that switch, demand that follows the day."""
-    b = Build(r)
-    period = day_length(r, {24: 8, 96: 1, 48: 1})
-    b.add("clock", "clock", period=period, offset=float(r.uniform(0, 1)))
+    b = Build(k)
+    clock(b, {24: 8, 96: 1, 48: 1})
     b.add(
         "habit",
         "profile",
         ["clock"],
-        **profile(r, plateau=0.2, knots=(3, 7), smoothing=(0.05, 0.25)),
+        **shape(k, "habit", plateau=0.2, knots=(3, 7), smoothing=(0.05, 0.25)),
     )
-    b.add("scatter", "noise", scale=lu(r, 0.02, 0.25), memory=float(r.uniform(0, 0.8)))
+    b.add(
+        "scatter",
+        "noise",
+        scale=k.lu("scatter", 0.02, 0.25),
+        memory=k.u("scatter_memory", 0, 0.8),
+    )
     b.add(
         "demand",
         "sum",
         ["habit", "scatter"],
-        weights=[float(r.uniform(0.5, 1.5)), 1.0],
-        offset=float(r.uniform(0.3, 1.0)),
+        weights=[k.u("habit_weight", 0.5, 1.5), 1.0],
+        offset=k.u("base_demand", 0.3, 1.0),
     )
     channels = ["demand"]
-    for k in range(int(r.integers(1, 5))):
-        on, off = lu(r, 2, 30), lu(r, 2, 40)
+    for i in range(k.n("tanks", 1, 4)):
+        on, off = k.lu("fill_time", 2, 30), k.lu("drain_time", 2, 40)
         tank = b.add(
-            f"tank_{k}",
+            f"tank_{i}",
             "relay",
             ["demand"],
             fill=1 / on + 1 / off,
             drain=1 / off,
             leak=False,
-            band_jitter=float(r.uniform(0, 0.1)),
+            band_jitter=k.u("band_jitter", 0, 0.1),
         )
-        ripple = noise_node(b, f"ripple_{k}", lu(r, 0.005, 0.1), white=0.6)
+        ripple = b.noise(
+            f"ripple_{i}", k.lu("ripple", 0.005, 0.1), defaults={"white": 0.6}
+        )
         head = b.add(
-            f"head_{k}",
+            f"head_{i}",
             "sum",
             [ripple, tank],
-            weights=[1.0, float(-r.uniform(0, 0.3))],
+            weights=[1.0, -k.u("head_loss", 0, 0.3)],
             offset=1.0,
         )
         pump = b.add(
-            f"pump_{k}", "product", [f"{tank}.status", head], gain=lu(r, 0.5, 3)
+            f"pump_{i}",
+            "product",
+            [f"{tank}.status", head],
+            gain=k.lu("pump_size", 0.5, 3),
         )
         pressure = b.add(
-            f"pressure_{k}",
+            f"pressure_{i}",
             "sum",
             [tank, f"{tank}.status", ripple],
-            weights=[float(r.uniform(0.3, 1.5)), float(r.uniform(0, 1)), 1.0],
+            weights=[
+                k.u("level_on_pressure", 0.3, 1.5),
+                k.u("pump_on_pressure", 0, 1),
+                1.0,
+            ],
             offset=0.0,
         )
         channels += [tank, pump, pressure]
-    return b.model(str(r.choice(channels)), channels)
+    return b.model(choose(b, channels), channels)
 
 
-def weather_station(r, rows):
+def weather_station(k):
     """Weather over a site: slow fronts, a daily swing, wind that gusts."""
-    b = Build(r)
-    period = day_length(r, {24: 4, 144: 3, 48: 1})
-    b.add("clock", "clock", period=period, offset=float(r.uniform(0, 1)))
+    b = Build(k)
+    clock(b, {24: 4, 144: 3, 48: 1})
     b.add(
         "day",
         "profile",
         ["clock"],
-        **profile(r, plateau=0.0, knots=(2, 3), smoothing=(0.25, 0.45), quiet=False),
+        **shape(
+            k, "day", plateau=0.0, knots=(2, 3), smoothing=(0.25, 0.45), quiet=False
+        ),
     )
-    b.add("front", "noise", scale=1.0, memory=float(1 - lu(r, 0.001, 0.02)))
+    b.add("front", "noise", scale=1.0, memory=k.memory("front_memory", 0.001, 0.02))
     channels = []
-    for k in range(int(r.integers(2, 7))):
+    for i in range(k.n("instruments", 2, 6)):
         local = b.add(
-            f"local_{k}",
+            f"local_{i}",
             "noise",
-            scale=lu(r, 0.1, 1.0),
-            memory=float(1 - lu(r, 0.005, 0.1)),
+            scale=k.lu("local_swing", 0.1, 1.0),
+            memory=k.memory("local_memory", 0.005, 0.1),
         )
+        swing = k.u("day_weight", 0, 1.5) if k.p("daily_swing", 0.5) else 0.0
         mix = b.add(
-            f"mix_{k}",
+            f"mix_{i}",
             "sum",
             ["front", local, "day"],
-            weights=[
-                float(r.uniform(-1.5, 1.5)),
-                1.0,
-                float(r.uniform(0, 1.5)) if chance(r, 0.5) else 0.0,
-            ],
+            weights=[k.u("front_weight", -1.5, 1.5), 1.0, swing],
             offset=0.0,
         )
-        smooth = b.add(
-            f"air_{k}", "response", [mix], tau_up=lu(r, 1, 12), tau_down=lu(r, 1, 12)
+        air = b.add(
+            f"air_{i}",
+            "response",
+            [mix],
+            tau_up=k.lu("lag", 1, 12),
+            tau_down=k.lu("lag", 1, 12),
         )
-        if chance(r, 0.3):
-            smooth = b.add(f"speed_{k}", "transform", [smooth], kind="exp")
-        b.store(smooth, levels=lu(r, 300, 20000) if chance(r, 0.4) else None)
-        channels.append(smooth)
-    return b.model(str(r.choice(channels)), channels)
+        if k.p("speed_like", 0.3):
+            air = b.add(f"speed_{i}", "transform", [air], kind="exp")
+        b.grid(air, 300, 20000, chance=0.4)
+        channels.append(air)
+    return b.model(choose(b, channels), channels)
 
 
-def service_counts(r, rows):
-    """Requests, rides, messages per interval: a daily rhythm, weather, bursts."""
-    b = Build(r)
-    period = day_length(r, {24: 6, 288: 2, 96: 1, 7: 1})
-    b.add("clock", "clock", period=period, offset=float(r.uniform(0, 1)))
+def service_counts(k):
+    """Requests, rides, messages per interval: a daily rhythm, a mood, bursts."""
+    b = Build(k)
+    clock(b, {24: 6, 288: 2, 96: 1, 7: 1})
     b.add(
         "habit",
         "profile",
         ["clock"],
-        **profile(r, plateau=0.2, knots=(3, 8), smoothing=(0.02, 0.2)),
+        **shape(k, "habit", plateau=0.2, knots=(3, 8), smoothing=(0.02, 0.2)),
     )
     b.add(
         "day",
         "per_cycle",
         ["clock"],
         law="lognormal",
-        spread=lu(r, 0.05, 0.5),
-        memory=float(r.uniform(0, 0.8)),
+        spread=k.lu("day_spread", 0.05, 0.5),
+        memory=k.u("day_memory", 0, 0.8),
         week=7,
-        rest_days=int(r.integers(0, 3)),
-        rest_factor=float(r.uniform(0.3, 1.2)),
-        shift=int(r.integers(7)),
+        rest_days=k.n("rest_days", 0, 2),
+        rest_factor=k.u("rest_factor", 0.3, 1.2),
+        shift=int(b.rng.integers(7)),
     )
-    b.add("mood", "noise", scale=lu(r, 0.1, 0.8), memory=float(1 - lu(r, 0.005, 0.2)))
+    b.add(
+        "mood",
+        "noise",
+        scale=k.lu("mood_swing", 0.1, 0.8),
+        memory=k.memory("mood_memory", 0.005, 0.2),
+    )
     b.add("lift", "transform", ["mood"], kind="exp")
     channels = []
-    for k in range(int(r.integers(1, 4))):
-        depth = float(r.uniform(0.3, 1.0))
-        base = b.add(f"base_{k}", "sum", ["habit"], weights=[depth], offset=1 - depth)
+    for i in range(k.n("counters", 1, 3)):
+        depth = k.u("habit_depth", 0.3, 1.0)
+        base = b.add(f"base_{i}", "sum", ["habit"], weights=[depth], offset=1 - depth)
         parts = [base, "day", "lift"]
-        if chance(r, 0.35):
+        if k.p("surges", 0.35):
             surge = b.add(
-                f"surge_{k}",
+                f"surge_{i}",
                 "spikes",
-                rate=lu(r, 0.002, 0.03),
-                size=lu(r, 2, 20),
-                tail=float(r.uniform(1.3, 3)),
-                decay=0.0 if chance(r, 0.5) else lu(r, 1, 10),
+                rate=k.lu("surge_rate", 0.002, 0.03),
+                size=k.lu("surge_size", 2, 20),
+                tail=k.u("surge_tail", 1.3, 3),
+                decay=k.lu("surge_decay", 1, 10) if k.p("surge_lingers", 0.5) else 0.0,
             )
-            parts.append(b.add(f"boost_{k}", "sum", [surge], weights=[1.0], offset=1.0))
-        rate = b.add(f"rate_{k}", "product", parts, gain=lu(r, 0.3, 300))
-        count = b.add(
-            f"count_{k}",
-            "counts",
-            [rate],
-            clumping=0.0 if chance(r, 0.5) else lu(r, 0.5, 20),
-            idle=0.0,
+            parts.append(b.add(f"boost_{i}", "sum", [surge], weights=[1.0], offset=1.0))
+        rate = b.add(f"rate_{i}", "product", parts, gain=k.lu("rate", 0.3, 300))
+        channels.append(
+            b.add(
+                f"count_{i}",
+                "counts",
+                [rate],
+                clumping=k.lu("clumping", 0.5, 20) if k.p("clumped", 0.5) else 0.0,
+                idle=0.0,
+            )
         )
-        channels.append(count)
-    if chance(r, 0.5):
-        b.store("mood", levels=lu(r, 20, 100))
+    if k.p("mood_recorded", 0.5):
+        b.grid("mood", 20, 100, chance=1.0, prefix="mood_")
         channels.append("mood")
-    return b.model(str(r.choice(channels)), channels)
+    return b.model(choose(b, channels), channels)
 
 
-def test_rig(r, rows):
+def test_rig(k):
     """A pump test rig: vibration, current, pressure and temperature at steady running."""
-    b = Build(r)
-    b.add("condition", "noise", scale=1.0, memory=float(1 - lu(r, 0.002, 0.05)))
+    b = Build(k)
+    b.add(
+        "condition",
+        "noise",
+        scale=1.0,
+        memory=k.memory("condition_memory", 0.002, 0.05),
+    )
     channels = []
-    for k in range(int(r.integers(3, 8))):
-        hiss = noise_node(
-            b,
-            f"hiss_{k}",
-            1.0,
-            white=0.5,
-            slow=(0.05, 0.8),
-            tail=0.0 if chance(r, 0.6) else float(r.uniform(3, 8)),
+    for i in range(k.n("sensors", 3, 7)):
+        hiss = b.noise(
+            f"hiss_{i}", 1.0, defaults={"white": 0.5, "slow": (0.05, 0.8), "tail": 0.4}
         )
-        channel = b.add(
-            f"sensor_{k}",
+        sensor = b.add(
+            f"sensor_{i}",
             "sum",
             ["condition", hiss],
-            weights=[float(r.uniform(0, 1.5)), 1.0],
+            weights=[k.u("condition_weight", 0, 1.5), 1.0],
             offset=0.0,
         )
-        b.store(channel, levels=lu(r, 10, 3000) if chance(r, 0.6) else None)
-        channels.append(channel)
-    return b.model(str(r.choice(channels)), channels)
+        b.grid(sensor, 10, 3000, chance=0.6)
+        channels.append(sensor)
+    return b.model(choose(b, channels), channels)
 
 
-def transformer(r, rows):
+def transformer(k):
     """A transformer: loads of its feeders by the hour, oil temperature that follows."""
-    b = Build(r)
-    period = day_length(r, {24: 8, 96: 2})
-    b.add("clock", "clock", period=period, offset=float(r.uniform(0, 1)))
+    b = Build(k)
+    clock(b, {24: 8, 96: 2})
     b.add(
-        "season", "noise", scale=lu(r, 0.2, 1.0), memory=float(1 - lu(r, 0.002, 0.02))
+        "season",
+        "noise",
+        scale=k.lu("season_swing", 0.2, 1.0),
+        memory=k.memory("season_memory", 0.002, 0.02),
     )
     feeders = []
-    for k in range(int(r.integers(2, 6))):
-        shape = b.add(f"habit_{k}", "profile", ["clock"], **profile(r, plateau=0.3))
+    for i in range(k.n("feeders", 2, 5)):
+        habit = b.add(
+            f"habit_{i}", "profile", ["clock"], **shape(k, "habit", plateau=0.3)
+        )
         day = b.add(
-            f"day_{k}",
+            f"day_{i}",
             "per_cycle",
             ["clock"],
             law="lognormal",
-            spread=lu(r, 0.05, 0.5),
-            memory=float(r.uniform(0, 0.7)),
+            spread=k.lu("day_spread", 0.05, 0.5),
+            memory=k.u("day_memory", 0, 0.7),
         )
-        jitter = noise_node(
-            b,
-            f"jitter_{k}",
-            lu(r, 0.1, 0.8),
-            white=0.6,
-            tail=0.0 if chance(r, 0.5) else float(r.uniform(2.5, 6)),
+        jitter = b.noise(
+            f"jitter_{i}",
+            k.lu("jitter", 0.1, 0.8),
+            defaults={"white": 0.6, "tail": 0.5},
         )
-        use = b.add(f"use_{k}", "product", [shape, day], gain=1.0)
+        use = b.add(f"use_{i}", "product", [habit, day], gain=1.0)
         feeder = b.add(
-            f"feeder_{k}",
+            f"feeder_{i}",
             "sum",
             [use, jitter, "season"],
-            weights=[float(r.uniform(0.3, 2)), 1.0, float(r.uniform(0, 1))],
+            weights=[k.u("habit_weight", 0.3, 2), 1.0, k.u("season_weight", 0, 1)],
             offset=0.0,
         )
-        b.store(feeder, levels=lu(r, 40, 600))
+        b.grid(feeder, 40, 600, chance=1.0)
         feeders.append(feeder)
     total = b.add("total", "sum", feeders, weights=[1.0] * len(feeders), offset=0.0)
-    oil = b.add("oil", "response", [total], tau_up=lu(r, 3, 60), tau_down=lu(r, 3, 60))
-    hiss = noise_node(b, "oil_hiss", lu(r, 0.02, 0.3), white=0.5)
+    oil = b.add(
+        "oil",
+        "response",
+        [total],
+        tau_up=k.lu("oil_lag", 3, 60),
+        tau_down=k.lu("oil_lag", 3, 60),
+    )
+    hiss = b.noise(
+        "oil_hiss", k.lu("oil_hiss", 0.02, 0.3), prefix="oil_", defaults={"white": 0.5}
+    )
     warm = b.add(
         "oil_temperature",
         "sum",
         [oil, hiss, "season"],
-        weights=[float(r.uniform(0.2, 1)), 1.0, 1.0],
+        weights=[k.u("load_on_oil", 0.2, 1), 1.0, 1.0],
         offset=0.0,
     )
-    b.store(warm, levels=lu(r, 100, 800))
-    return b.model(str(r.choice(feeders + [warm])), feeders + [warm])
+    b.grid(warm, 100, 800, chance=1.0, prefix="oil_")
+    return b.model(choose(b, feeders + [warm]), feeders + [warm])
 
 
-SYSTEMS.update(
-    microgrid=microgrid,
-    oil_well=oil_well,
-    drilling_rig=drilling_rig,
-    air_compressor=air_compressor,
-    periodic_telemetry=periodic_telemetry,
-    control_rig=control_rig,
-    service_telemetry=service_telemetry,
-    grid_area=grid_area,
-    building=building,
-    water_network=water_network,
-    weather_station=weather_station,
-    service_counts=service_counts,
-    test_rig=test_rig,
-    transformer=transformer,
-)
+SYSTEMS = {
+    "caster_line": caster_line,
+    "periodic_telemetry": periodic_telemetry,
+    "control_rig": control_rig,
+    "service_telemetry": service_telemetry,
+    "oil_well": oil_well,
+    "metering": metering,
+    "microgrid": microgrid,
+    "air_compressor": air_compressor,
+    "drilling_rig": drilling_rig,
+    "solar_site": solar_site,
+    "tablet_press": tablet_press,
+    "water_network": water_network,
+    "building": building,
+    "grid_area": grid_area,
+    "transformer": transformer,
+    "weather_station": weather_station,
+    "service_counts": service_counts,
+    "test_rig": test_rig,
+}
+# The benchmark datasets a system is the counterpart of: what its knobs are tuned against.
+TARGETS = {
+    "caster_line": ["caster"],
+    "periodic_telemetry": ["ucr"],
+    "control_rig": ["cats"],
+    "service_telemetry": ["cloud"],
+    "oil_well": ["3w"],
+    "metering": ["electricity"],
+    "microgrid": ["mds"],
+    "air_compressor": ["metropt3", "Metro_PT3_(AirCompressor)"],
+    "drilling_rig": ["neats"],
+    "solar_site": ["solar"],
+    "tablet_press": ["tablet_compression"],
+    "water_network": ["BATADAL_dataset03"],
+    "building": ["energydata_complete"],
+    "grid_area": ["time_series_15min_singleindex", "time_series_30min_singleindex"],
+    "transformer": ["ETTh1"],
+    "weather_station": ["Kelmarsh_era5"],
+    "service_counts": [
+        "ride_sharing_hour",
+        "Twitter_volume_AAPL",
+        "Twitter_volume_GOOG",
+        "elb_request_count_8c0756",
+    ],
+    "test_rig": ["anomaly-free"],
+}
 # Shares of the systems, in percent: about the share of the benchmark series
 # (operational benchmarks, IND-Eval and public datasets, each group counting
 # a third) that a system is the counterpart of.
@@ -1067,3 +1227,182 @@ SYSTEM_WEIGHTS = {
     "service_counts": 3.6,
     "test_rig": 2.2,
 }
+
+
+def orbit_thermal(k):
+    """A unit on an orbit: steady in the sun, a sharp dip in every eclipse."""
+    b = Build(k)
+    b.add(
+        "clock",
+        "clock",
+        period=k.lu("orbit", 80, 120),
+        offset=float(b.rng.uniform(0, 1)),
+    )
+    eclipse = k.u("eclipse_share", 0.12, 0.4)
+    b.add(
+        "sunlit",
+        "profile",
+        ["clock"],
+        positions=[0.0, eclipse],
+        values=[0.0, 1.0],
+        hold=True,
+        smoothing=k.u("edge", 0.01, 0.08),
+    )
+    b.add(
+        "size",
+        "per_cycle",
+        ["clock"],
+        law="lognormal",
+        spread=k.lu("size_spread", 0.005, 0.1),
+        memory=k.u("size_memory", 0, 0.9),
+    )
+    b.add(
+        "base",
+        "noise",
+        scale=k.lu("base_swing", 0.005, 0.15),
+        memory=k.memory("base_memory", 0.002, 0.05),
+    )
+    channels = []
+    for i in range(k.n("units", 1, 4)):
+        heat = b.add(f"heat_{i}", "product", ["sunlit", "size"], gain=1.0)
+        body = b.add(
+            f"body_{i}",
+            "response",
+            [heat],
+            tau_up=k.lu("warm_lag", 1, 12),
+            tau_down=k.lu("cool_lag", 1, 12),
+        )
+        hiss = b.noise(f"hiss_{i}", k.lu("hiss", 0.002, 0.08), defaults={"white": 0.5})
+        reading = b.add(
+            f"reading_{i}",
+            "sum",
+            [body, "base", hiss],
+            weights=[1.0, 1.0, 1.0],
+            offset=0.0,
+        )
+        b.grid(reading, 100, 5000, chance=0.5)
+        channels.append(reading)
+    return b.model(choose(b, channels), channels)
+
+
+def air_temperature(k):
+    """Air temperature by the hour: a daily swing whose size follows the weather."""
+    b = Build(k)
+    clock(b, {24: 9, 48: 1})
+    b.add(
+        "sun",
+        "arc",
+        ["clock"],
+        day_fraction=k.u("day_fraction", 0.45, 0.8),
+        power=k.u("arc_power", 0.8, 2.5),
+        skew=k.u("arc_skew", -0.3, 0.3),
+    )
+    b.add(
+        "swing",
+        "per_cycle",
+        ["clock"],
+        law="lognormal",
+        spread=k.lu("swing_spread", 0.1, 0.6),
+        memory=k.u("swing_memory", 0.3, 0.95),
+    )
+    b.add(
+        "front",
+        "noise",
+        scale=k.lu("front_swing", 0.1, 1.0),
+        memory=k.memory("front_memory", 0.003, 0.05),
+    )
+    channels = []
+    for i in range(k.n("stations", 1, 4)):
+        warm = b.add(
+            f"warm_{i}", "product", ["sun", "swing"], gain=k.lu("day_size", 0.5, 2)
+        )
+        air = b.add(
+            f"mass_{i}",
+            "response",
+            [warm],
+            tau_up=k.lu("warm_lag", 0.5, 4),
+            tau_down=k.lu("cool_lag", 0.5, 6),
+        )
+        hiss = b.noise(f"hiss_{i}", k.lu("hiss", 0.005, 0.15), defaults={"white": 0.5})
+        reading = b.add(
+            f"air_{i}",
+            "sum",
+            [air, "front", hiss],
+            weights=[1.0, k.u("front_weight", 0, 1.5), 1.0],
+            offset=0.0,
+        )
+        b.grid(reading, 100, 5000, chance=0.3)
+        channels.append(reading)
+    return b.model(choose(b, channels), channels)
+
+
+def site_demand(k):
+    """The power demand of one site: working days and rest days, a daily shape."""
+    b = Build(k)
+    clock(b, {24: 8, 96: 2})
+    b.add(
+        "habit",
+        "profile",
+        ["clock"],
+        **shape(k, "habit", plateau=0.3, knots=(3, 7), smoothing=(0.02, 0.2)),
+    )
+    b.add(
+        "day",
+        "per_cycle",
+        ["clock"],
+        law="lognormal",
+        spread=k.lu("day_spread", 0.02, 0.2),
+        memory=k.u("day_memory", 0, 0.8),
+        week=7,
+        rest_days=k.n("rest_days", 1, 2),
+        rest_factor=k.u("rest_factor", 0.1, 0.7),
+        shift=int(b.rng.integers(7)),
+    )
+    b.add(
+        "season",
+        "noise",
+        scale=k.lu("season_swing", 0.01, 0.2),
+        memory=k.memory("season_memory", 0.002, 0.03),
+    )
+    channels = []
+    for i in range(k.n("feeds", 1, 3)):
+        use = b.add(f"use_{i}", "product", ["habit", "day"], gain=k.lu("size", 0.5, 2))
+        jitter = b.noise(
+            f"jitter_{i}", k.lu("jitter", 0.005, 0.2), defaults={"white": 0.4}
+        )
+        feed = b.add(
+            f"feed_{i}",
+            "sum",
+            [use, "season", jitter],
+            weights=[1.0, 1.0, 1.0],
+            offset=k.u("base_load", 0.05, 0.6),
+        )
+        b.grid(feed, 100, 3000, chance=0.5)
+        channels.append(feed)
+    return b.model(choose(b, channels), channels)
+
+
+SYSTEMS.update(
+    orbit_thermal=orbit_thermal,
+    air_temperature=air_temperature,
+    site_demand=site_demand,
+)
+# A target can be narrowed to the recordings whose name contains a word: "ucr:MARS".
+TARGETS.update(
+    orbit_thermal=["ucr:MARS"],
+    air_temperature=["ucr:AirTemperature"],
+    site_demand=["ucr:PowerDemand"],
+    grid_area=[
+        "time_series_15min_singleindex",
+        "time_series_30min_singleindex",
+        "ucr:powerdemand",
+    ],
+)
+TARGETS.pop("periodic_telemetry")
+SYSTEM_WEIGHTS.update(
+    periodic_telemetry=1.0,
+    orbit_thermal=3.5,
+    air_temperature=4.1,
+    site_demand=2.5,
+    grid_area=10.4,
+)

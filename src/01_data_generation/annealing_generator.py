@@ -29,11 +29,11 @@ import pandas as pd
 from scipy.signal import lfilter
 
 try:
-    from .annealing_systems import SYSTEM_WEIGHTS, SYSTEMS
+    from .annealing_systems import SYSTEM_WEIGHTS, SYSTEMS, Knobs
     from .measurement_layer import _apply_artifacts
     from .operational_patterns import _profile_values
 except ImportError:
-    from annealing_systems import SYSTEM_WEIGHTS, SYSTEMS
+    from annealing_systems import SYSTEM_WEIGHTS, SYSTEMS, Knobs
     from measurement_layer import _apply_artifacts
     from operational_patterns import _profile_values
 
@@ -63,10 +63,9 @@ def eq_profile(p, parents, rng, n):
 def eq_arc(p, parents, rng, n):
     """Daylight: a rounded arc for part of the cycle, zero for the rest."""
     phase = parents[0] % 1.0
-    progress = np.clip(phase / p["day_fraction"], 0, 1) ** (1 + p["skew"])
-    return np.where(
-        phase < p["day_fraction"], np.sin(np.pi * progress) ** p["power"], 0.0
-    )
+    fraction, power = max(0.05, p["day_fraction"]), max(0.05, p["power"])
+    progress = np.clip(phase / fraction, 0, 1) ** max(0.2, 1 + p["skew"])
+    return np.where(phase < fraction, np.sin(np.pi * progress) ** power, 0.0)
 
 
 def eq_per_cycle(p, parents, rng, n):
@@ -75,7 +74,7 @@ def eq_per_cycle(p, parents, rng, n):
     cycle = cycle - cycle.min()
     count = int(cycle.max()) + 1
     if p["law"] == "beta":
-        sizes = rng.beta(p["a"], p["b"], count)
+        sizes = rng.beta(max(0.05, p["a"]), max(0.05, p["b"]), count)
     else:
         steps = rng.normal(0, p["spread"], count)
         if p.get("memory"):
@@ -90,7 +89,8 @@ def eq_per_cycle(p, parents, rng, n):
 def eq_noise(p, parents, rng, n):
     """An exogenous disturbance: its law, memory, and calm and busy stretches."""
     if p.get("tail"):
-        noise = rng.standard_t(p["tail"], n) / math.sqrt(p["tail"] / (p["tail"] - 2))
+        tail = max(2.2, p["tail"])
+        noise = rng.standard_t(tail, n) / math.sqrt(tail / (tail - 2))
         if p.get("memory"):
             memory = p["memory"]
             noise = lfilter([math.sqrt(1 - memory**2)], [1.0, -memory], noise)
@@ -185,7 +185,8 @@ def eq_transform(p, parents, rng, n):
 def eq_response(p, parents, rng, n):
     """A first-order answer to the parent, with its own speed up and down."""
     x = parents[0]
-    up, down = math.exp(-1 / p["tau_up"]), math.exp(-1 / p["tau_down"])
+    up = math.exp(-1 / max(1e-3, p["tau_up"]))
+    down = math.exp(-1 / max(1e-3, p["tau_down"]))
     if up == down:
         return lfilter([1 - up], [1.0, -up], x - x[0]) + x[0]
     value, current = np.empty(n), float(x[0])
@@ -200,7 +201,7 @@ def eq_spikes(p, parents, rng, n):
     """Rare events with a heavy-tailed size that die away."""
     chance = p["rate"] * (np.clip(parents[0], 0, None) if parents else 1.0)
     hits = rng.random(n) < chance
-    sizes = p["size"] * (rng.pareto(p["tail"], n) + 0.3)
+    sizes = p["size"] * (rng.pareto(max(0.3, p["tail"]), n) + 0.3)
     if p.get("both"):
         sizes = sizes * rng.choice([-1.0, 1.0], n)
     value = hits * sizes
@@ -288,6 +289,20 @@ def check_model(model):
             raise ValueError(f"Recorded node does not exist: {name}")
 
 
+def bent(series, curve):
+    """A reading converted to another unit by a curve: the steps are no longer equal.
+
+    Counts from a converter lie on an even grid; after a square-root or
+    thermocouple curve the grid is uneven. The curve never turns back.
+    """
+    low, high = np.percentile(series, [1, 99])
+    span = high - low
+    if span <= 0:
+        return series
+    position = (series - (low + high) / 2) / span
+    return series + curve * span * position**2
+
+
 def simulate(model):
     """The table of a model: time index, outcome, and the visible channels."""
     check_model(model)
@@ -310,9 +325,13 @@ def simulate(model):
     for position, (column, name) in enumerate(recorded):
         series = np.asarray(values[name], dtype=float)[WARMUP:]
         artifacts = model["recording"].get(name, [])
-        if artifacts:
+        known = [a for a in artifacts if a["kind"] != "bend"]
+        if known:
             rng = np.random.default_rng([model["seed"], 10_000 + position])
-            series = _apply_artifacts(series, artifacts, rng)
+            series = _apply_artifacts(series, known, rng)
+        for artifact in artifacts:
+            if artifact["kind"] == "bend":
+                series = bent(series, artifact["curve"])
         data[column] = series
     frame = pd.DataFrame(data)
     if not np.isfinite(frame.to_numpy()).all():
@@ -332,6 +351,7 @@ class AnnealingSCMGenerator:
         max_rows=2056,
         full_length_probability=0.5,
         system_weights=None,
+        settings=None,
         save_scm=False,
     ):
         self.output_dir = Path(output_dir)
@@ -347,6 +367,9 @@ class AnnealingSCMGenerator:
             raise ValueError("At least one system needs a positive weight")
         self.system_weights = weights
         self.save_scm = bool(save_scm)
+        # Ranges and chances that replace the defaults of annealing_systems.py;
+        # None takes those of annealing_settings.json.
+        self.settings = settings
 
     def sample_model(self, system=None):
         r = self.rng
@@ -357,7 +380,7 @@ class AnnealingSCMGenerator:
             names = list(self.system_weights)
             chances = np.array([self.system_weights[n] for n in names])
             system = str(r.choice(names, p=chances / chances.sum()))
-        model = SYSTEMS[system](r, rows)
+        model = SYSTEMS[system](Knobs(r, system, self.settings))
         model.update(
             version=1,
             generator="annealing",
