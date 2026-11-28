@@ -39,6 +39,56 @@ except ImportError:
     from operational_patterns import _profile_values
 
 WARMUP = 160  # Rows simulated before the table starts, so that filters have settled.
+# A share of the tables comes from the main generator, with nothing missing:
+# it is broad where the systems of this file are narrow.
+BROAD = "broad_process"
+FILTER_FOLDER = Path(__file__).with_name("annealing_filter")
+FILTER_POINTS = 512  # The acceptance test looks at the latest points of the outcome.
+
+
+class RealismFilter:
+    """The acceptance test: how much more like a benchmark series than like a draw.
+
+    A chain of classifiers (fitted by src/13_dataset_similarity/annealing_filter.py)
+    on the descriptors of the outcome. Each gives the odds that a series with
+    these descriptors is a benchmark series and not a generated one, given
+    the tables the classifiers before it let through; the product is the
+    weight of the table. A table is kept with a chance of weight / cap.
+    Nothing recorded is copied: a kept table is a table the generator drew.
+    """
+
+    def __init__(self, folder=FILTER_FOLDER):
+        import lightgbm
+
+        facts = json.loads((folder / "filter.json").read_text(encoding="utf-8"))
+        self.cap = float(facts["cap"])
+        self.boosters = [
+            lightgbm.Booster(model_file=str(folder / f"round_{index}.txt"))
+            for index in range(facts["rounds"])
+        ]
+
+    def weights(self, features):
+        result = np.ones(len(features))
+        for booster in self.boosters:
+            chance = np.clip(booster.predict(features), 1e-4, 1 - 1e-4)
+            result *= chance / (1 - chance)
+        return result
+
+
+def outcome_descriptors(frame):
+    """The descriptors of the latest points of the outcome of a table, or None."""
+    import sys
+
+    folder = str(Path(__file__).resolve().parents[1] / "13_dataset_similarity")
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    import series_features
+
+    values = frame["outcome"].to_numpy(dtype=np.float32)[-FILTER_POINTS:]
+    found = series_features.describe(values)
+    if found is None or len(values) < FILTER_POINTS:
+        return None
+    return np.array([[found[name] for name in series_features.FEATURES]])
 
 
 def _coloured(rng, length, memory):
@@ -76,6 +126,11 @@ def eq_per_cycle(p, parents, rng, n):
     count = int(cycle.max()) + 1
     if p["law"] == "beta":
         sizes = rng.beta(max(0.05, p["a"]), max(0.05, p["b"]), count)
+    elif p["law"] == "mixed":
+        # Good cycles that are alike, and poor ones that each differ.
+        good = rng.random(count) < p["clear"]
+        poor = rng.beta(max(0.05, p["a"]), max(0.05, p["b"]), count)
+        sizes = np.where(good, rng.uniform(min(p["clear_low"], 1.0), 1.0, count), poor)
     else:
         steps = rng.normal(0, p["spread"], count)
         if p.get("memory"):
@@ -360,6 +415,7 @@ class AnnealingSCMGenerator:
         system_weights=None,
         settings=None,
         save_scm=False,
+        realism_filter=None,
     ):
         self.output_dir = Path(output_dir)
         self.rng = np.random.default_rng(seed)
@@ -367,7 +423,7 @@ class AnnealingSCMGenerator:
         self.full_length_probability = float(full_length_probability)
         weights = dict(SYSTEM_WEIGHTS)
         for name, weight in (system_weights or {}).items():
-            if name not in SYSTEMS or weight < 0:
+            if (name not in SYSTEMS and name != BROAD) or weight < 0:
                 raise ValueError(f"Invalid system weight: {name}={weight}")
             weights[name] = float(weight)
         if sum(weights.values()) <= 0:
@@ -380,17 +436,44 @@ class AnnealingSCMGenerator:
         # Ranges and chances that replace the defaults of annealing_systems.py;
         # None takes those of annealing_settings.json.
         self.settings = settings
+        # The acceptance test: on when it has been fitted, unless switched off.
+        fitted = (FILTER_FOLDER / "filter.json").exists()
+        wanted = fitted if realism_filter is None else realism_filter
+        self.filter = RealismFilter() if wanted else None
+        self.attempts, self._main = 0, None
 
-    def sample_model(self, system=None):
+    def _broad_table(self):
+        """A table of the main generator, complete: nothing missing, no removed rows."""
+        if self._main is None:
+            import generate_operational_data as runner
+            from scm_generator import OperationalSCMGenerator
+
+            settings = dict(
+                runner.generator_settings(),
+                missingness_probability=0.0,
+                row_gap_probability=0.0,
+                coarse_copy_probability=0.0,
+                aggregate_copy_probability=0.0,
+                sign_inversion_probability=0.0,
+                min_rows=self.min_rows,
+            )
+            self._main = OperationalSCMGenerator(self.output_dir, **settings)
+        self._main.rng = self.rng
+        trend_free = bool(self.rng.random() < self._main.trend_free_fraction)
+        model, frame = self._main._sample_accepted_model(trend_free)
+        model["system"] = BROAD
+        return model, frame
+
+    def sample_model(self, system=None, draws=None):
         r = self.rng
         rows = self.max_rows
         if r.random() >= self.full_length_probability:
             rows = int(r.integers(self.min_rows, self.max_rows + 1))
         if system is None:
-            names = list(self.system_weights)
+            names = [n for n in self.system_weights if n != BROAD]
             chances = np.array([self.system_weights[n] for n in names])
             system = str(r.choice(names, p=chances / chances.sum()))
-        model = SYSTEMS[system](Knobs(r, system, self.settings))
+        model = SYSTEMS[system](Knobs(r, system, self.settings, draws=draws))
         model.update(
             version=1,
             generator="annealing",
@@ -401,15 +484,38 @@ class AnnealingSCMGenerator:
         model.setdefault("recording", {})
         return model
 
-    def _sample_accepted_model(self, trend_free=None, system=None):
-        """(model, table); a table whose outcome never moves is drawn again."""
-        for _ in range(50):
-            model = self.sample_model(system)
-            frame = simulate(model)
+    def _sample_accepted_model(self, trend_free=None, system=None, draws=None):
+        """(model, table); a table whose outcome never moves is drawn again.
+
+        `draws`, a list, receives every (knob, drawn value) of the kept model.
+        """
+        self.attempts = 0
+        for _ in range(50000):
+            self.attempts += 1
+            if draws is not None:
+                draws.clear()
+            if system is None:
+                names = list(self.system_weights)
+                chances = np.array([self.system_weights[n] for n in names])
+                chosen = str(self.rng.choice(names, p=chances / chances.sum()))
+            else:
+                chosen = system
+            if chosen == BROAD:
+                model, frame = self._broad_table()
+            else:
+                model = self.sample_model(chosen, draws)
+                frame = simulate(model)
             outcome = frame["outcome"].to_numpy()
-            if np.ptp(outcome) > 1e-5 * max(1.0, abs(float(np.median(outcome)))):
+            if np.ptp(outcome) <= 1e-5 * max(1.0, abs(float(np.median(outcome)))):
+                continue
+            if self.filter is None:
                 return model, frame
-        raise RuntimeError("Could not draw a table with a moving outcome")
+            features = outcome_descriptors(frame)
+            if features is None:
+                continue
+            if self.rng.random() < self.filter.weights(features)[0] / self.filter.cap:
+                return model, frame
+        raise RuntimeError("Could not draw a table that passes the acceptance test")
 
     def _write_table(self, model, frame, directory):
         directory.mkdir(exist_ok=False)

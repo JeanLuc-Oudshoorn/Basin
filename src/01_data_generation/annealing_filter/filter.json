@@ -1,0 +1,72 @@
+{
+ "rounds": 3,
+ "cap": 1.372482229477528,
+ "acceptance": 0.049999999999999996,
+ "always_kept_share": 0.010946635777396676,
+ "candidates": 199422,
+ "history": [
+  {
+   "round": 0,
+   "auc_before": 0.9632806865365356,
+   "effective_candidates": 21195.896077875
+  },
+  {
+   "round": 1,
+   "auc_before": 0.8692677028421186,
+   "effective_candidates": 3393.071762858865
+  },
+  {
+   "round": 2,
+   "auc_before": 0.7978071016079122,
+   "effective_candidates": 879.8972636627971
+  }
+ ],
+ "kept_by_system": {
+  "air_compressor": 0.0265,
+  "air_temperature": 0.018,
+  "broad_process": 0.1025,
+  "building": 0.0245,
+  "caster_line": 0.0535,
+  "control_rig": 0.0204,
+  "drilling_rig": 0.0394,
+  "grid_area": 0.0262,
+  "metering": 0.0542,
+  "microgrid": 0.0804,
+  "oil_well": 0.0318,
+  "orbit_thermal": 0.0209,
+  "periodic_telemetry": 0.027,
+  "service_counts": 0.0401,
+  "service_telemetry": 0.0118,
+  "site_demand": 0.0571,
+  "solar_site": 0.0287,
+  "tablet_press": 0.0471,
+  "test_rig": 0.022,
+  "transformer": 0.0475,
+  "water_network": 0.0247,
+  "weather_station": 0.0316
+ },
+ "share_of_kept": {
+  "air_compressor": 0.0185,
+  "air_temperature": 0.0116,
+  "broad_process": 0.4019,
+  "building": 0.0184,
+  "caster_line": 0.1172,
+  "control_rig": 0.0173,
+  "drilling_rig": 0.0359,
+  "grid_area": 0.044,
+  "metering": 0.0519,
+  "microgrid": 0.0696,
+  "oil_well": 0.0254,
+  "orbit_thermal": 0.0116,
+  "periodic_telemetry": 0.0043,
+  "service_counts": 0.0236,
+  "service_telemetry": 0.006,
+  "site_demand": 0.0228,
+  "solar_site": 0.0223,
+  "tablet_press": 0.0397,
+  "test_rig": 0.0077,
+  "transformer": 0.0192,
+  "water_network": 0.0181,
+  "weather_station": 0.0129
+ }
+}

@@ -11,6 +11,7 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / "src" / "01_data_generation")
 )
 from annealing_generator import (
+    BROAD,
     EQUATIONS,
     AnnealingSCMGenerator,
     bent,
@@ -141,7 +142,7 @@ class EquationTests(unittest.TestCase):
 
 class SystemTests(unittest.TestCase):
     def test_every_system_draws_a_valid_model_that_replays(self):
-        generator = AnnealingSCMGenerator("unused", seed=3)
+        generator = AnnealingSCMGenerator("unused", seed=3, realism_filter=False)
         for system in SYSTEMS:
             for _ in range(5):
                 model, frame = generator._sample_accepted_model(system=system)
@@ -153,7 +154,7 @@ class SystemTests(unittest.TestCase):
                 pd.testing.assert_frame_equal(frame, simulate(model))
 
     def test_systems_have_targets_and_shares(self):
-        self.assertEqual(set(SYSTEM_WEIGHTS), set(SYSTEMS))
+        self.assertEqual(set(SYSTEM_WEIGHTS), set(SYSTEMS) | {BROAD})
         self.assertTrue(set(TARGETS) <= set(SYSTEMS))
 
     def test_a_setting_replaces_the_default_of_a_knob(self):
@@ -171,7 +172,13 @@ class SystemTests(unittest.TestCase):
 
     def test_the_generator_writes_tables_like_the_main_one(self):
         with tempfile.TemporaryDirectory() as folder:
-            generator = AnnealingSCMGenerator(folder, seed=1, save_scm=True)
+            generator = AnnealingSCMGenerator(
+                folder,
+                seed=1,
+                save_scm=True,
+                realism_filter=False,
+                system_weights={BROAD: 0.0},
+            )
             paths = generator.generate(6)
             self.assertEqual(len(paths), 6)
             for path in paths:
@@ -186,12 +193,49 @@ class SystemTests(unittest.TestCase):
     def test_only_known_systems_can_be_weighted(self):
         with self.assertRaises(ValueError):
             AnnealingSCMGenerator("unused", system_weights={"no_such_system": 1.0})
+        nothing = dict.fromkeys(SYSTEM_WEIGHTS, 0.0)
         only = AnnealingSCMGenerator(
             "unused",
             seed=2,
-            system_weights={name: 0.0 for name in SYSTEMS} | {"metering": 1.0},
+            realism_filter=False,
+            system_weights=nothing | {"metering": 1.0},
         )
-        self.assertEqual(only.sample_model()["system"], "metering")
+        self.assertEqual(only._sample_accepted_model()[0]["system"], "metering")
+
+    def test_a_share_of_the_tables_comes_complete_from_the_main_generator(self):
+        nothing = dict.fromkeys(SYSTEM_WEIGHTS, 0.0)
+        broad = AnnealingSCMGenerator(
+            "unused",
+            seed=4,
+            realism_filter=False,
+            system_weights=nothing | {BROAD: 1.0},
+        )
+        for _ in range(4):
+            model, frame = broad._sample_accepted_model()
+            self.assertEqual(model["system"], BROAD)
+            self.assertFalse(frame.isna().any().any())
+            self.assertGreaterEqual(len(frame), 640)
+
+    def test_the_acceptance_test_keeps_tables_by_their_weight(self):
+        class KeepSmooth:
+            """Keeps a table when its outcome is smooth from point to point."""
+
+            cap = 1.0
+
+            def weights(self, features):
+                from series_features import FEATURES
+
+                return (features[:, FEATURES.index("diff_acf_1")] > 0.3).astype(float)
+
+        generator = AnnealingSCMGenerator("unused", seed=5, realism_filter=False)
+        generator.filter = KeepSmooth()
+        draws = 0
+        for _ in range(6):
+            _, frame = generator._sample_accepted_model()
+            change = np.diff(frame["outcome"].to_numpy()[-512:])
+            self.assertGreater(np.corrcoef(change[:-1], change[1:])[0, 1], 0.3)
+            draws += generator.attempts
+        self.assertGreater(draws, 6)  # Some draws were not kept.
 
 
 if __name__ == "__main__":

@@ -32,10 +32,16 @@ SETTINGS = (
 class Knobs:
     """Named random choices of one system; settings replace the defaults."""
 
-    def __init__(self, rng, system, settings=None, seen=None):
+    def __init__(self, rng, system, settings=None, seen=None, draws=None):
         self.rng, self.system = rng, system
         self.settings = (SETTINGS if settings is None else settings).get(system, {})
         self.seen = seen  # Filled with (kind, default) per knob when given.
+        self.draws = draws  # Filled with (knob, drawn value) when given.
+
+    def _drawn(self, name, value):
+        if self.draws is not None:
+            self.draws.append((name, value))
+        return value
 
     def _value(self, name, kind, default):
         if self.seen is not None:
@@ -45,21 +51,27 @@ class Knobs:
     def lu(self, name, low, high):
         """Log-uniform between the knob's bounds."""
         low, high = self._value(name, "lu", [low, high])
-        return float(np.exp(self.rng.uniform(np.log(low), np.log(high))))
+        return self._drawn(
+            name, float(np.exp(self.rng.uniform(np.log(low), np.log(high))))
+        )
 
     def u(self, name, low, high):
         """Uniform between the knob's bounds."""
         low, high = self._value(name, "u", [low, high])
-        return float(self.rng.uniform(low, high))
+        return self._drawn(name, float(self.rng.uniform(low, high)))
 
     def n(self, name, low, high):
         """A whole number between the knob's bounds, both included."""
         low, high = self._value(name, "n", [low, high])
-        return int(self.rng.integers(int(round(low)), int(round(high)) + 1))
+        return self._drawn(
+            name, int(self.rng.integers(int(round(low)), int(round(high)) + 1))
+        )
 
     def p(self, name, probability):
         """True with the knob's chance."""
-        return bool(self.rng.random() < self._value(name, "p", probability))
+        return self._drawn(
+            name, bool(self.rng.random() < self._value(name, "p", probability))
+        )
 
     def memory(self, name, low, high):
         """How much a disturbance remembers: 1 minus a log-uniform draw."""
@@ -70,7 +82,9 @@ class Knobs:
         weights = self._value(name, "w", dict(weights))
         options = list(weights)
         chances = np.array([max(0.0, weights[o]) for o in options], dtype=float)
-        return options[int(self.rng.choice(len(options), p=chances / chances.sum()))]
+        return self._drawn(
+            name, options[int(self.rng.choice(len(options), p=chances / chances.sum()))]
+        )
 
 
 class Build:
@@ -248,55 +262,58 @@ def metering(k):
 
 
 def solar_site(k):
-    """Panels under one sky: the arc of the sun, clear and dull days, passing clouds."""
+    """Panels under one sky: the arc of the sun, clear and dull days, an inverter limit."""
     b = Build(k)
-    clock(b, {24: 5, 144: 5, 96: 1, 48: 0.5, 288: 0.5})
+    clock(b, {24: 4, 144: 5, 96: 0.3, 48: 0.3, 288: 0.3})
     b.add(
         "sun",
         "arc",
         ["clock"],
         day_fraction=k.u("day_fraction", 0.33, 0.45),
-        power=k.u("arc_power", 0.6, 1.6),
+        power=k.u("arc_power", 0.4, 1.3),
         skew=k.u("arc_skew", -0.15, 0.15),
     )
+    # Most days are clear and alike; some are dull, each in its own way.
     b.add(
         "sky",
         "per_cycle",
         ["clock"],
-        law="beta",
-        a=k.u("clear_a", 1.5, 10),
-        b=k.u("clear_b", 0.3, 2.0),
+        law="mixed",
+        clear=k.u("clear_days", 0.5, 0.95),
+        clear_low=k.u("clear_low", 0.85, 1.0),
+        a=k.u("dull_a", 0.5, 3),
+        b=k.u("dull_b", 1.0, 5),
     )
     b.add(
         "cloud",
         "noise",
         scale=k.u("cloud_swing", 0.5, 3),
-        memory=k.memory("cloud_memory", 0.01, 0.4),
+        memory=k.memory("cloud_memory", 0.003, 0.15),
     )
-    depth = k.u("cloud_depth", 0.0, 0.5) if k.p("clouds", 0.8) else 0.0
+    depth = k.u("cloud_depth", 0.0, 0.4) if k.p("clouds", 0.5) else 0.0
     b.add("shade", "transform", ["cloud"], kind="tanh", gain=depth, width=1.0)
     b.add("open", "sum", ["shade"], weights=[-1.0], offset=1.0 - depth)
     b.add("light", "product", ["sun", "sky", "open"], gain=1.0)
     panels = []
     for i in range(k.n("panels", 1, 5)):
-        raw = b.add(
-            f"yield_{i}", "product", ["light"], gain=k.lu("panel_size", 0.5, 2.0)
-        )
-        if k.p("inverter_limit", 0.25):
+        size = k.lu("panel_size", 0.5, 2.0)
+        raw = b.add(f"yield_{i}", "product", ["light"], gain=size)
+        if k.p("inverter_limit", 0.6):
+            # The inverter is smaller than the panels: clear days are cut flat.
             raw = b.add(
                 f"limit_{i}",
                 "transform",
                 [raw],
                 kind="clip",
                 low=0.0,
-                high=k.u("limit_level", 0.6, 1.5),
+                high=size * k.u("limit_share", 0.45, 0.95),
             )
         panel = b.add(
             f"panel_{i}",
             "transform",
             [raw],
             kind="floor",
-            threshold=k.u("wake_level", 0, 0.03),
+            threshold=size * k.u("wake_level", 0, 0.03),
         )
         b.grid(panel, 1000, 20000, chance=1.0)
         panels.append(panel)
@@ -1406,3 +1423,7 @@ SYSTEM_WEIGHTS.update(
     site_demand=2.5,
     grid_area=10.4,
 )
+# Tables of the main generator (annealing_generator.BROAD): broad where the
+# systems above are narrow, so that the acceptance test has something to keep
+# for the benchmark series that no system is the counterpart of.
+SYSTEM_WEIGHTS["broad_process"] = 25.0

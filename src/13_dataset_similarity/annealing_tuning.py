@@ -1,24 +1,27 @@
 """Tune the knobs of the annealing generator's systems.
 
 A system of `src/01_data_generation/annealing_systems.py` draws every random
-choice through a named knob: a range or a chance. This step moves one knob at
-a time and keeps the move when the system's recorded channels become harder
-to tell from the benchmark series the system is the counterpart of
-(`TARGETS`). "Harder to tell" is the AUC of a LightGBM classifier on the 56
-descriptors, cross-validated, plus half the mean distance between the two
-distributions of each descriptor (Kolmogorov-Smirnov). The second part gives
-a direction while the classifier still tells every table apart. The same
-seeds are used before and after a move, so that the tables differ only by
-the knob.
+choice through a named knob: a range or a chance. This step fits those
+ranges and chances so that the system's recorded channels become hard to tell
+from the benchmark series the system is the counterpart of (`TARGETS`).
+
+One round: draw a few hundred tables with the current ranges and keep, for
+every table, the value each knob was drawn at. Train a classifier (LightGBM
+on the 56 descriptors, cross-validated) to tell the tables from the real
+series. The tables the classifier finds most like real ones are the elite;
+every range is moved towards the values the elite was drawn at, every chance
+towards how often the elite took it. Repeat. This is the cross-entropy
+method: no single table is fitted, the distribution the tables are drawn
+from is.
 
 What is fitted is the distribution a system draws its parameters from, to how
 the benchmark series score on summary descriptors. No recorded value enters
 a table: a table is still the simulation of a causal model drawn at random.
 
-    python src/13_dataset_similarity/annealing_tuning.py --systems solar_site,metering --minutes 10
-    python src/13_dataset_similarity/annealing_tuning.py --systems all --minutes 8
+    python src/13_dataset_similarity/annealing_tuning.py --systems solar_site,metering --minutes 5
+    python src/13_dataset_similarity/annealing_tuning.py --systems all --minutes 4
 
-The kept ranges are written to `annealing_settings.json` beside the systems.
+The fitted ranges are written to `annealing_settings.json` beside the systems.
 """
 
 import sys
@@ -40,20 +43,26 @@ GENERATION = ROOT / "src" / "01_data_generation"
 sys.path.insert(0, str(GENERATION))
 POINTS = generator_realism.POINTS
 log = generator_realism.log
+ELITE, BLEND = 0.3, 0.5  # Share of tables that steer a round; how far a round moves.
+FAILURES = (FloatingPointError, RuntimeError, ValueError, ZeroDivisionError)
 
 
 def draw_described(job):
-    """The descriptors of the tables of some seeds, for one system and its settings."""
+    """Descriptors and knob draws of the tables of some seeds, for one system."""
     seeds, system, settings = job
     from annealing_generator import AnnealingSCMGenerator
 
-    generator = AnnealingSCMGenerator(ROOT / "unused", settings={system: settings})
-    windows = []
+    generator = AnnealingSCMGenerator(
+        ROOT / "unused", settings={system: settings}, realism_filter=False
+    )
+    windows, drawn = [], []
     for seed in seeds:
         generator.rng = np.random.default_rng(seed)
-        _, frame = generator._sample_accepted_model(system=system)
+        draws = []
+        _, frame = generator._sample_accepted_model(system=system, draws=draws)
         windows.append(frame["outcome"].to_numpy(dtype=np.float32)[-POINTS:])
-    return series_features.describe_many(np.stack(windows))
+        drawn.append(list(draws))
+    return series_features.describe_many(np.stack(windows)), drawn
 
 
 def known_knobs(system, draws=300):
@@ -64,51 +73,6 @@ def known_knobs(system, draws=300):
     for _ in range(draws):
         SYSTEMS[system](Knobs(rng, system, settings={}, seen=seen))
     return seen
-
-
-def proposal(rng, kind, default, current):
-    """A moved range or chance for one knob, kept within sane limits of its default."""
-    if kind == "p":
-        logit = np.log(
-            np.clip(current, 0.02, 0.98) / (1 - np.clip(current, 0.02, 0.98))
-        )
-        return float(
-            np.clip(1 / (1 + np.exp(-(logit + rng.normal(0, 0.9)))), 0.01, 0.99)
-        )
-    if kind == "w":
-        moved = dict(current)
-        option = str(rng.choice(list(moved)))
-        moved[option] = float(max(0.02, moved[option] * np.exp(rng.normal(0, 0.8))))
-        return moved
-    low, high = current
-    base_low, base_high = default
-    if kind == "n":
-        low += int(rng.integers(-1, 2))
-        high += int(rng.integers(-1, 2))
-        floor = 1 if base_low >= 1 else 0
-        low = int(np.clip(low, floor, base_high + 3))
-        return [low, int(np.clip(high, low, base_high + 4))]
-    if kind == "lu":
-        shift, stretch = np.exp(rng.normal(0, 0.45)), np.exp(rng.normal(0, 0.35))
-        low, high = low * shift / stretch, high * shift * stretch
-        low = float(np.clip(low, base_low / 30, base_high * 30))
-        high = float(np.clip(high, low * 1.05, base_high * 30))
-        if base_high <= 1.0:  # Memories and shares stay below one.
-            high = min(high, 0.97)
-            low = min(low, high / 1.05)
-        return [low, high]
-    width = high - low
-    centre = (low + high) / 2 + rng.normal(0, 0.3 * (base_high - base_low))
-    width = max(1e-3, width * np.exp(rng.normal(0, 0.35)))
-    low, high = centre - width / 2, centre + width / 2
-    margin = 1.0 * (base_high - base_low)
-    floor, ceiling = base_low - margin, base_high + margin
-    if base_low >= 0:
-        floor = 0.0
-    if 0 <= base_low and base_high <= 1:
-        ceiling = 0.99
-    low = float(np.clip(low, floor, ceiling - 1e-3))
-    return [low, float(np.clip(high, low + 1e-3, ceiling))]
 
 
 def target_rows(index, targets):
@@ -123,49 +87,109 @@ def target_rows(index, targets):
     return chosen
 
 
+def limited(kind, default, low, high):
+    """A range kept within sane limits of its default, and never empty."""
+    base_low, base_high = default
+    if kind == "n":
+        floor = 1 if base_low >= 1 else 0
+        low = int(np.clip(round(low), floor, base_high + 3))
+        return [low, int(np.clip(round(high), low, base_high + 4))]
+    if kind == "lu":
+        low = float(np.clip(low, base_low / 30, base_high * 30))
+        high = float(np.clip(high, low * 1.15, base_high * 30 * 1.15))
+        if base_high <= 1.0:  # Memories and shares stay below one.
+            high = min(high, 0.97)
+            low = min(low, high / 1.15)
+        return [low, high]
+    margin = base_high - base_low
+    floor, ceiling = base_low - margin, base_high + margin
+    if base_low >= 0:
+        floor = 0.0
+    if 0 <= base_low and base_high <= 1:
+        ceiling = 0.99
+    width = max(0.03 * margin, 1e-4)
+    low = float(np.clip(low, floor, ceiling - width))
+    return [low, float(np.clip(high, low + width, ceiling))]
+
+
+def moved(kind, default, current, elite):
+    """A knob's range or chance, moved towards the values the elite tables drew."""
+    if kind == "p":
+        chance = (1 - BLEND) * current + BLEND * float(np.mean(elite))
+        return float(np.clip(chance, 0.02, 0.98))
+    if kind == "w":
+        total = sum(current.values())
+        return {
+            option: max(
+                0.01,
+                (1 - BLEND) * weight / total
+                + BLEND * float(np.mean([e == option for e in elite])),
+            )
+            for option, weight in current.items()
+        }
+    values = np.asarray(elite, dtype=float)
+    low, high = current
+    if kind == "lu":
+        wanted = np.exp(np.quantile(np.log(values), [0.08, 0.92]))
+        low = float(
+            np.exp((1 - BLEND) * np.log(low) + BLEND * np.log(wanted[0] / 1.05))
+        )
+        high = float(
+            np.exp((1 - BLEND) * np.log(high) + BLEND * np.log(wanted[1] * 1.05))
+        )
+    else:
+        wanted = np.quantile(values, [0.08, 0.92])
+        slack = 0.03 * (high - low) if kind == "u" else 0.0
+        low = (1 - BLEND) * low + BLEND * (wanted[0] - slack)
+        high = (1 - BLEND) * high + BLEND * (wanted[1] + slack)
+    return limited(kind, default, low, high)
+
+
 class Tuner:
     def __init__(self, system, pool, tables, workers, seed):
         from annealing_systems import SETTINGS, TARGETS
 
-        self.system, self.pool, self.workers = system, pool, workers
+        self.system, self.pool, self.workers, self.tables = (
+            system,
+            pool,
+            workers,
+            tables,
+        )
         self.names = list(series_features.FEATURES)
         index, features, _ = generator_realism.load_reference()
         inside = target_rows(index, TARGETS[system])
         inside = inside & features[self.names[0]].notna().to_numpy()
         self.real = features.loc[inside, self.names].to_numpy()
-        self.seeds = [
-            int(s) for s in np.random.default_rng(seed).integers(0, 2**63, tables)
-        ]
-        self.fresh = [
-            int(s) for s in np.random.default_rng(seed + 1).integers(0, 2**63, tables)
-        ]
+        self.rng = np.random.default_rng(seed)
+        check = np.random.default_rng(seed + 1).integers(0, 2**63, tables)
+        self.check = [int(s) for s in check]
         self.knobs = known_knobs(system)
         self.settings = dict(SETTINGS.get(system, {}))
 
-    def auc(self, settings, seeds=None):
-        from lightgbm import LGBMClassifier
-        from scipy.stats import ks_2samp
-        from sklearn.metrics import roc_auc_score
-        from sklearn.model_selection import StratifiedKFold
-
-        seeds = self.seeds if seeds is None else seeds
+    def sample(self, settings, seeds):
         size = max(1, len(seeds) // self.workers)
         jobs = [
             (seeds[i : i + size], self.system, settings)
             for i in range(0, len(seeds), size)
         ]
-        try:
-            own = np.concatenate(list(self.pool.map(draw_described, jobs)))
-        except (FloatingPointError, RuntimeError, ValueError, ZeroDivisionError):
-            return 1.0  # A setting that cannot be simulated is no improvement.
-        own = own[:, : len(self.names)]
-        own = own[np.isfinite(own[:, 0])]
+        parts = list(self.pool.map(draw_described, jobs))
+        own = np.concatenate([part[0] for part in parts])[:, : len(self.names)]
+        drawn = [draws for part in parts for draws in part[1]]
+        keep = np.isfinite(own[:, 0])
+        return own[keep], [d for d, k in zip(drawn, keep) if k]
+
+    def judge(self, own):
+        """(AUC, mean descriptor distance, chance of being real per generated table)."""
+        from lightgbm import LGBMClassifier
+        from scipy.stats import ks_2samp
+        from sklearn.metrics import roc_auc_score
+        from sklearn.model_selection import StratifiedKFold
+
         data = np.concatenate([self.real, own])
         label = np.arange(len(data)) < len(self.real)
         scores = np.zeros(len(data))
-        for train, test in StratifiedKFold(4, shuffle=True, random_state=0).split(
-            data, label
-        ):
+        folds = StratifiedKFold(4, shuffle=True, random_state=0)
+        for train, test in folds.split(data, label):
             model = LGBMClassifier(
                 n_estimators=120,
                 learning_rate=0.1,
@@ -184,54 +208,78 @@ class Tuner:
             ks_2samp(self.real[:, column], own[:, column]).statistic
             for column in range(own.shape[1])
         ]
-        self.last = (float(roc_auc_score(label, scores)), float(np.mean(gaps)))
-        return self.last[0] + 0.5 * self.last[1]
+        return float(roc_auc_score(label, scores)), float(np.mean(gaps)), scores[~label]
 
-    def run(self, minutes, gain=0.002):
-        rng = np.random.default_rng()
-        start = perf_counter()
-        before = self.auc(self.settings, self.fresh)
-        before_parts = self.last
-        best = self.auc(self.settings)
-        names = list(self.knobs)
-        tried = kept = 0
-        while perf_counter() - start < minutes * 60:
-            name = str(rng.choice(names))
+    def measure(self, settings):
+        """AUC and descriptor distance of settings, on the same tables every time."""
+        try:
+            own, _ = self.sample(settings, self.check)
+        except FAILURES:
+            return 1.0, 1.0
+        auc, gap, _ = self.judge(own)
+        return auc, gap
+
+    def step(self, settings):
+        """One round: new settings from the tables that look most real."""
+        seeds = [int(s) for s in self.rng.integers(0, 2**63, self.tables)]
+        own, drawn = self.sample(settings, seeds)
+        _, _, scores = self.judge(own)
+        elite = scores >= np.quantile(scores, 1 - ELITE)
+        values = {}
+        for chosen, draws in zip(elite, drawn):
+            if chosen:
+                for name, value in draws:
+                    values.setdefault(name, []).append(value)
+        fresh = dict(settings)
+        for name, found in values.items():
+            if name not in self.knobs or len(found) < 12:
+                continue
             kind, default = self.knobs[name]
-            current = self.settings.get(name, default)
-            moved = proposal(rng, kind, default, current)
-            trial = {**self.settings, name: moved}
-            value = self.auc(trial)
-            tried += 1
-            if value < best - gain:
-                self.settings, best, kept = trial, value, kept + 1
-        after = self.auc(self.settings, self.fresh)
+            fresh[name] = moved(kind, default, settings.get(name, default), found)
+        return fresh
+
+    def run(self, minutes):
+        start = perf_counter()
+        before = self.measure(self.settings)
+        best, best_value = self.settings, before[0] + 0.5 * before[1]
+        settings, rounds = self.settings, 0
+        while perf_counter() - start < minutes * 60:
+            try:
+                settings = self.step(settings)
+            except FAILURES:
+                settings = best  # A range that cannot be simulated: go back.
+                continue
+            rounds += 1
+            if rounds % 3 == 0:
+                auc, gap = self.measure(settings)
+                if auc + 0.5 * gap < best_value:
+                    best, best_value = settings, auc + 0.5 * gap
+        self.settings = best
+        after = self.measure(best)
         log(
-            f"{self.system}: {tried} moves tried, {kept} kept; on fresh tables AUC "
-            f"{before_parts[0]:.4f} -> {self.last[0]:.4f}, descriptor distance "
-            f"{before_parts[1]:.3f} -> {self.last[1]:.3f} ({len(self.real)} real series)"
+            f"{self.system}: {rounds} rounds; AUC {before[0]:.4f} -> {after[0]:.4f}, "
+            f"descriptor distance {before[1]:.3f} -> {after[1]:.3f} "
+            f"({len(self.real)} real series)"
         )
         return before, after
 
 
 def main():
-    from annealing_systems import SETTINGS_FILE
+    from annealing_systems import SETTINGS_FILE, TARGETS
 
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--systems", default="all")
-    parser.add_argument("--minutes", type=float, default=8.0)
+    parser.add_argument("--minutes", type=float, default=4.0)
     parser.add_argument("--tables", type=int, default=500)
     parser.add_argument("--workers", type=int, default=10)
     parser.add_argument("--seed", type=int, default=11)
     args = parser.parse_args()
-    from annealing_systems import TARGETS
-
     systems = list(TARGETS) if args.systems == "all" else args.systems.split(",")
     with ProcessPoolExecutor(args.workers) as pool:
         for system in systems:
             tuner = Tuner(system, pool, args.tables, args.workers, args.seed)
             before, after = tuner.run(args.minutes)
-            if after < before - 0.003:
+            if after[0] + 0.5 * after[1] < before[0] + 0.5 * before[1] - 0.003:
                 # Read again: another run may have written other systems meanwhile.
                 saved = (
                     json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
@@ -240,11 +288,13 @@ def main():
                 )
                 saved[system] = tuner.settings
                 SETTINGS_FILE.write_text(
-                    json.dumps(saved, indent=1, sort_keys=True), encoding="utf-8"
+                    json.dumps(saved, indent=1, sort_keys=True) + "\n",
+                    encoding="utf-8",
+                    newline="\n",
                 )
                 log(f"{system}: settings saved")
             else:
-                log(f"{system}: no gain on fresh tables; settings left as they were")
+                log(f"{system}: no gain; settings left as they were")
 
 
 if __name__ == "__main__":

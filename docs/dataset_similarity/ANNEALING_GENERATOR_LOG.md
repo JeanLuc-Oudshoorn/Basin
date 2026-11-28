@@ -60,6 +60,7 @@ For reference, under this protocol:
 | # | Change | Score | Descriptors | Embeddings | Operational | IND-Eval | Public | Result |
 |---|---|---|---|---|---|---|---|---|
 | 0 | First version: 18 kinds of system, shares after the benchmark mix | 0.9275 | 0.9508 | 0.9041 | 0.9448 | 0.9494 | 0.9069 | Starting point |
+| 1 | Named knobs with a tuning step, a share of main-generator tables, and an acceptance test (keeps 1 draw in 20) | 0.7300 | 0.6793 | 0.7807 | 0.7602 | 0.7760 | 0.6850 | Kept (-0.1975) |
 
 ### 0. First version
 
@@ -72,3 +73,21 @@ test rig. Written from what such systems are, before any tuning. The first
 version is told from the benchmark series more surely than the main generator
 is: each kind is narrow and not yet where its counterpart is. The main
 generator's 0.8819 is the mark to beat.
+
+### 1. Knobs, a broad share and an acceptance test
+
+The first version showed the limit of building systems by hand: each kind is narrow, and a classifier with 56 descriptors tells a narrow kind that is slightly off from its counterpart every time (0.97 to 1.00 per system against its own datasets). Three things were added.
+
+**Named knobs and a tuning step.** Every random choice of a system goes through a named knob (a range or a chance). `annealing_tuning.py` fits those ranges by the cross-entropy method: draw tables, let a classifier say which look most like the system's counterpart, move every range towards the values those tables were drawn at, repeat. The fitted ranges are in `annealing_settings.json`. It helps where the structure of a system is right (the tablet press: 0.970 to 0.957) and not where it is not (the solar site stayed at 1.00).
+
+**A share of tables from the main generator.** One draw in six is a complete table of the main generator (no missing values, no removed rows). It is broad where the systems are narrow.
+
+**An acceptance test.** The generator draws a table and then decides whether to keep it. The decision is rejection sampling with a learned ratio of densities (`annealing_filter.py`): 200,000 candidates were drawn and described; a classifier was trained to tell the benchmark series from them, and its odds say how much more often a series with these descriptors occurs among the benchmark series than among the candidates; the candidates were weighted by those odds and a second classifier trained against the weighted candidates, then a third. A table is kept with a chance proportional to the product of the three odds, so that one candidate in twenty is kept. Per round, the candidates were told from the benchmark series with an AUC of 0.963, then 0.869, then 0.798.
+
+A kept table is a table the generator drew: the simulation of a causal model, with nothing recorded in it. The test decides only which draws are kept. It has seen the descriptors of the benchmark series, not their values, and it can only shift the mix towards what the generator already makes: where no system makes anything like a benchmark series, there is nothing to keep.
+
+What is kept: 40% main-generator tables (one in ten of them passes), 12% casting line, 7% microgrid, 5% metering, and the rest spread over the other systems (one to five in a hundred pass).
+
+The score falls from 0.9275 to 0.7300: on the descriptors, which the test works on, to 0.679; on the embeddings, which it does not see, to 0.781. The benchmark series still recognised as real most surely are solar (0.89) and the UCR series (0.86): the generator makes too little that resembles them.
+
+This trial was scored on the candidates of the pool that the test keeps, weighed by classifiers that did not train on them, and redrawn from their seeds. Drawing through the generator itself gives the same distribution but costs twenty draws per kept table. As a check, 6,000 tables were drawn that way: 0.7368 (descriptors 0.6930, embeddings 0.7806), the same within what a smaller sample and the refitted classifiers explain.

@@ -40,22 +40,25 @@ REAL_GROUPS = ("operational", "ind_eval", "public")
 POINTS = generator_realism.POINTS
 log = generator_realism.log
 
-_GENERATOR = None
+_GENERATORS = {}
 
 
-def worker_generator():
-    global _GENERATOR
-    if _GENERATOR is None:
+def worker_generator(tested=True):
+    """The generator as it is used, or without its acceptance test."""
+    if tested not in _GENERATORS:
         sys.path.insert(0, str(GENERATION))
         from annealing_generator import AnnealingSCMGenerator
 
-        _GENERATOR = AnnealingSCMGenerator(OUTPUT / "unused")
-    return _GENERATOR
+        wanted = None if tested else False
+        _GENERATORS[tested] = AnnealingSCMGenerator(
+            OUTPUT / "unused", realism_filter=wanted
+        )
+    return _GENERATORS[tested]
 
 
-def sample_block(jobs, system=None):
+def sample_block(jobs, system=None, tested=True):
     """(latest points or None, facts) of the tables of some seeds."""
-    generator = worker_generator()
+    generator = worker_generator(tested)
     results = []
     for seed in jobs:
         generator.rng = np.random.default_rng(seed)
@@ -64,20 +67,25 @@ def sample_block(jobs, system=None):
         facts = {
             "seed": str(seed),
             "system": model["system"],
-            "outcome": model["outcome"],
+            "outcome": str(model["outcome"])
+            if isinstance(model["outcome"], str)
+            else "outcome",
             "rows": len(frame),
-            "covariates": len(model["visible"]),
+            "covariates": frame.shape[1] - 2,
+            "draws": generator.attempts,
         }
         results.append((values[-POINTS:] if len(values) >= POINTS else None, facts))
     return results
 
 
-def draw(tables, seed, workers, system=None):
+def draw(tables, seed, workers, system=None, tested=True):
     seeds = [int(s) for s in np.random.default_rng(seed).integers(0, 2**63, tables)]
     blocks = [seeds[start : start + 32] for start in range(0, tables, 32)]
     windows, facts = [], []
     with ProcessPoolExecutor(workers) as pool:
-        for block in pool.map(partial(sample_block, system=system), blocks):
+        for block in pool.map(
+            partial(sample_block, system=system, tested=tested), blocks
+        ):
             for values, fact in block:
                 if values is not None:
                     windows.append(values)
@@ -85,10 +93,28 @@ def draw(tables, seed, workers, system=None):
     return np.stack(windows), pd.DataFrame(facts)
 
 
+def redraw(seeds, workers):
+    """The tables of given seeds, drawn again without the acceptance test."""
+    blocks = [seeds[start : start + 32] for start in range(0, len(seeds), 32)]
+    windows, facts = [], []
+    with ProcessPoolExecutor(workers) as pool:
+        for block in pool.map(partial(sample_block, tested=False), blocks):
+            for values, fact in block:
+                windows.append(values)
+                facts.append(fact)
+    return np.stack(windows), pd.DataFrame(facts)
+
+
 def sample(args):
     folder = OUTPUT / "trials" / args.name
     folder.mkdir(parents=True, exist_ok=True)
-    windows, facts = draw(args.tables, args.seed, args.workers)
+    if args.kept:
+        # The candidates of the pool that the acceptance test keeps.
+        seeds = [int(s) for s in np.load(OUTPUT / "pool_kept.npy")]
+        chosen = np.random.default_rng(args.seed).permutation(len(seeds))[: args.tables]
+        windows, facts = redraw([seeds[i] for i in chosen], args.workers)
+    else:
+        windows, facts = draw(args.tables, args.seed, args.workers)
     np.save(folder / "windows.npy", windows)
     facts.to_parquet(folder / "tables.parquet", index=False)
     generator_realism.describe(windows, args.workers).to_parquet(
@@ -256,13 +282,18 @@ def tune(args):
 
     index, real_features, _ = generator_realism.load_reference()
     names = list(series_features.FEATURES)
-    wanted = args.datasets.split(",")
-    inside = (
-        index["dataset"].isin(wanted).to_numpy()
-        & real_features[names[0]].notna().to_numpy()
-    )
+    sys.path.insert(0, str(GENERATION))
+    import annealing_tuning
+    from annealing_systems import TARGETS
+
+    wanted = args.datasets.split(",") if args.datasets else TARGETS[args.system]
+    args.datasets = ",".join(wanted)
+    inside = annealing_tuning.target_rows(index, wanted)
+    inside = inside & real_features[names[0]].notna().to_numpy()
     real = real_features.loc[inside]
-    windows, facts = draw(args.tables, args.seed, args.workers, system=args.system)
+    windows, facts = draw(
+        args.tables, args.seed, args.workers, system=args.system, tested=False
+    )
     own = generator_realism.describe(windows, args.workers)
     keep = own[names[0]].notna().to_numpy()
     if args.outcome:
@@ -339,6 +370,11 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--workers", type=int, default=10)
     parser.add_argument("--system", default=None)
+    parser.add_argument(
+        "--kept",
+        action="store_true",
+        help="sample: redraw the pool candidates the acceptance test keeps",
+    )
     parser.add_argument("--datasets", default="")
     parser.add_argument(
         "--outcome",
