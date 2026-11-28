@@ -26,3 +26,22 @@ uv run python src/10_annealing/compare_holdout.py --experiment flat25_lr1e-5
 | `annealing_set.py` | drawing tables from the training generator in a chosen mix |
 | `table_categories.py` | the rules that define `flat` and `smooth` |
 | `annealing_start.py` | reading the start weights and handing them to the trainer |
+
+## Tables that imitate the benchmark data
+
+By default a set is drawn from the generator the training corpus was made
+with. A recipe can instead take its tables from the second generator
+(`src/01_data_generation/annealing_generator.py`), whose tables are built to
+be hard to tell from the benchmark series:
+
+```json
+"set": {"name": "benchmark_like_20k", "tables": 20000, "seed": 3,
+        "mix": {"standard": 1.0}, "generator": "benchmark_like"}
+```
+
+With `"mix": {"standard": 1.0}` every drawn table is kept. Such tables have no
+missing values and are 640 to 2,056 rows long. How that generator is built
+and tuned is in
+[docs/dataset_similarity/ANNEALING_GENERATOR_LOG.md](../../docs/dataset_similarity/ANNEALING_GENERATOR_LOG.md).
+After annealing on it, results on the benchmarks it imitates no longer
+measure how the model does on data it was not tuned for.

@@ -53,7 +53,11 @@ INDEPENDENT_TABLES = {
 _worker = None
 
 
-def make_generator(output, seed):
+def make_generator(output, seed, source="training"):
+    if source == "benchmark_like":
+        from annealing_generator import AnnealingSCMGenerator, settings_digest
+
+        return AnnealingSCMGenerator(output, seed=seed), settings_digest()
     from generate_operational_data import generator_settings
     from scm_generator import OperationalSCMGenerator
 
@@ -141,7 +145,9 @@ def build_set(
     date = datetime.now(timezone.utc).date().isoformat()
     tables_directory = directory / "generated" / date
     tables_directory.mkdir(parents=True)  # fails if the set folder already exists
-    generator, settings_digest = make_generator(directory / "generated", chosen["seed"])
+    generator, settings_digest = make_generator(
+        directory / "generated", chosen["seed"], chosen.get("generator", "training")
+    )
     run_id = hashlib.sha256(f"{chosen['name']}:{chosen['seed']}".encode()).hexdigest()[
         :12
     ]

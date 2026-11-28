@@ -18,6 +18,7 @@ It offers `_sample_accepted_model`, as the main generator does, so that the
 annealing stage can draw from it.
 """
 
+import hashlib
 import json
 import math
 import uuid
@@ -29,11 +30,11 @@ import pandas as pd
 from scipy.signal import lfilter
 
 try:
-    from .annealing_systems import SYSTEM_WEIGHTS, SYSTEMS, Knobs
+    from .annealing_systems import SETTINGS, SYSTEM_WEIGHTS, SYSTEMS, Knobs
     from .measurement_layer import _apply_artifacts
     from .operational_patterns import _profile_values
 except ImportError:
-    from annealing_systems import SYSTEM_WEIGHTS, SYSTEMS, Knobs
+    from annealing_systems import SETTINGS, SYSTEM_WEIGHTS, SYSTEMS, Knobs
     from measurement_layer import _apply_artifacts
     from operational_patterns import _profile_values
 
@@ -339,6 +340,12 @@ def simulate(model):
     return frame
 
 
+def settings_digest():
+    """A checksum of what decides the tables: the shares and the tuned knobs."""
+    content = {"version": 1, "weights": SYSTEM_WEIGHTS, "settings": SETTINGS}
+    return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+
+
 class AnnealingSCMGenerator:
     """Draws systems, simulates them, and writes tables like the main generator."""
 
@@ -367,6 +374,9 @@ class AnnealingSCMGenerator:
             raise ValueError("At least one system needs a positive weight")
         self.system_weights = weights
         self.save_scm = bool(save_scm)
+        # The annealing stage asks every generator which share of its tables
+        # has no trend; this one does not draw tables by that.
+        self.trend_free_fraction = 1.0
         # Ranges and chances that replace the defaults of annealing_systems.py;
         # None takes those of annealing_settings.json.
         self.settings = settings
@@ -401,6 +411,19 @@ class AnnealingSCMGenerator:
                 return model, frame
         raise RuntimeError("Could not draw a table with a moving outcome")
 
+    def _write_table(self, model, frame, directory):
+        directory.mkdir(exist_ok=False)
+        frame.to_parquet(
+            directory / "data.parquet",
+            engine="pyarrow",
+            index=False,
+            compression="zstd",
+        )
+        if self.save_scm:
+            (directory / "scm.json").write_text(
+                json.dumps(model, indent=2, allow_nan=False), encoding="utf-8"
+            )
+
     def generate(self, num_tables=100):
         folder = self.output_dir / date.today().isoformat()
         folder.mkdir(parents=True, exist_ok=True)
@@ -408,13 +431,6 @@ class AnnealingSCMGenerator:
         for index in range(num_tables):
             model, frame = self._sample_accepted_model()
             directory = folder / f"table_{run}_{index:06d}"
-            directory.mkdir()
-            frame.to_parquet(
-                directory / "data.parquet", index=False, compression="zstd"
-            )
-            if self.save_scm:
-                (directory / "scm.json").write_text(
-                    json.dumps(model, indent=2, allow_nan=False), encoding="utf-8"
-                )
+            self._write_table(model, frame, directory)
             paths.append(directory)
         return paths

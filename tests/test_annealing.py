@@ -211,6 +211,27 @@ class AnnealingSetTests(unittest.TestCase):
         options.setdefault("progress", lambda message: None)
         return annealing_set.build_set(chosen, base, **options), base
 
+    def test_a_set_can_come_from_the_benchmark_like_generator(self):
+        plain = experiments.validate_recipe(recipe())
+        # A recipe that does not name a generator is defined as it always was.
+        self.assertNotIn("generator", plain["set"])
+        wanted = dict(recipe()["set"], name="like", generator="benchmark_like")
+        wanted["mix"] = {"standard": 1.0}
+        chosen = experiments.validate_recipe(recipe(set=wanted))
+        self.assertEqual(chosen["set"]["generator"], "benchmark_like")
+        with self.assertRaises(ValueError):
+            experiments.validate_recipe(recipe(set=dict(wanted, generator="other")))
+        with TemporaryRoot() as root:
+            summary, _ = self.build(root, chosen)
+            tables = pd.read_parquet(
+                experiments.set_directory("like") / "tables.parquet"
+            )
+            self.assertEqual(summary["tables"], 16)
+            self.assertEqual(tables.sha256.nunique(), 16)
+            frame = pd.read_parquet(root / tables.source.iloc[0])
+            self.assertEqual(list(frame.columns[:2]), ["time_index", "outcome"])
+            self.assertFalse(frame.isna().any().any())
+
     def test_set_has_the_requested_mix_of_fresh_tables(self):
         chosen = experiments.validate_recipe(recipe())
         with TemporaryRoot() as root:

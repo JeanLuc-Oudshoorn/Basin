@@ -55,6 +55,11 @@ REPLACED = {"scheduler"}
 RESERVED = {"resume"}
 
 
+# Where the tables of a set come from: the generator the training corpus was
+# made with, or the one that imitates the benchmark data (annealing_generator.py).
+GENERATORS = ("training", "benchmark_like")
+
+
 def _name(value, what):
     if not isinstance(value, str) or not NAME.fullmatch(value):
         raise ValueError(
@@ -108,10 +113,13 @@ def validate_recipe(recipe):
     chosen = recipe.get("set")
     if not isinstance(chosen, dict):
         raise ValueError("The recipe needs a 'set' object")
-    unknown = set(chosen) - {"name", "tables", "seed", "mix", "categories"}
+    unknown = set(chosen) - {"name", "tables", "seed", "mix", "categories", "generator"}
     if unknown:
         raise ValueError(f"Unknown set fields: {sorted(unknown)}")
     tables, seed, mix = chosen.get("tables"), chosen.get("seed"), chosen.get("mix")
+    source = chosen.get("generator", GENERATORS[0])
+    if source not in GENERATORS:
+        raise ValueError(f"set.generator must be one of {', '.join(GENERATORS)}")
     if isinstance(tables, bool) or not isinstance(tables, int) or tables < 10:
         raise ValueError("set.tables must be an integer of at least 10")
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
@@ -157,6 +165,9 @@ def validate_recipe(recipe):
             "seed": seed,
             "mix": {category: float(share) for category, share in mix.items()},
             "categories": thresholds,
+            # Named only when it is not the training generator, so that the
+            # definition of the sets made before this choice existed is unchanged.
+            **({} if source == GENERATORS[0] else {"generator": source}),
         },
         "start": {
             "checkpoint": start.get("checkpoint"),
