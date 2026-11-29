@@ -65,6 +65,7 @@ For reference, under this protocol:
 | 3 | Refine: ranges, chances and the mix of systems moved towards what the acceptance test keeps | 0.7194 | 0.6686 | 0.7703 | 0.7370 | 0.7750 | 0.6750 | Kept (-0.0106) |
 | 4 | Acceptance test also sees a sketch of the series (spectrum, autocorrelation, histograms) | 0.7316 | 0.6958 | 0.7675 | 0.7461 | 0.7883 | 0.6983 | Discarded (+0.0122) |
 | 5 | Second acceptance stage on the Chronos-2 embedding and the descriptors (first stage keeps 1 in 8, second 4 in 10) | 0.6662 | 0.6834 | 0.6491 | 0.6871 | 0.7389 | 0.6062 | Kept (-0.0532) |
+| 6 | Refine from the candidates both stages keep; solar with smoothly passing cloud, shadows, and the inverter limit before the ripple | 0.6591 | 0.6744 | 0.6438 | 0.6649 | 0.7351 | 0.6102 | Kept (-0.0071) |
 
 ### 0. First version
 
@@ -145,3 +146,17 @@ Measured on the way:
 With the embedding alone the descriptors got worse, because the first stage is now wider; letting the second stage see the descriptors again takes that back. Three rounds are used. Kept: 0.7194 to 0.6662.
 
 What this costs: the generator needs the Chronos-2 model when it draws (on a processor by default; `embedding_stage=False` switches the stage off), and a kept table takes about 1.5 s of one processor core: some 20 draws and two or three embeddings.
+
+**Drawing through the generator.** The scores above are measured on candidates of the pool, each weighed by classifiers that did not train on it. The generator itself was first given one classifier per round, trained on the whole pool. 3,000 tables drawn that way scored 0.6826, against 0.650 for 3,000 of the pool's kept candidates (three parts of 3,000: 0.6507, 0.6486, 0.6511; a smaller sample always scores lower than a larger one, so only equal sizes compare). The two sets could not be told from each other (AUC 0.51), yet one was easier to tell from the benchmarks. The reason: one classifier makes the same mistakes on every table it lets through, and a second classifier can learn them; in the pool, four classifiers each weigh a quarter. The generator now does what the fit does: every round stores its four classifiers, and a table is weighed by one of them, drawn at random. 3,000 tables drawn through the generator then score 0.6646 (descriptors 0.6771, embeddings 0.6520).
+
+### 6. Refine again, and solar a second time
+
+Two things at once, both continuing earlier trials.
+
+**Refine again**, now from the candidates that pass both stages (493 ranges and chances; the main-generator share of the draws goes from 30% to 40%).
+
+**Solar, a second pass.** The ten-minute plants were told mostly by how the output moves from one reading to the next: cloud that changes at every reading leaves a jagged trace, and the real one is smooth with a few sharp edges. Now broken cloud passes smoothly (a first-order response on the disturbance), single clouds cast shadows that fall at once and lift at once, the sun's height drifts slowly with the season, and the inverter limit comes before the small ripple of the output and not after it, so that a clear noon is flat but not a ruler line. Of the ten-minute solar draws, 17% now pass the first stage, more than of any other kind (it was 4%).
+
+Score 0.6662 to 0.6591. Kept.
+
+Found on the way and repaired for the next trials: the step that moves a range towards the elite narrowed every range a little even when the elite was spread like the draws (by 5% per round). Over the seventy rounds of a per-system tuning run that collapses a range to a point, which is what had happened to the orbit, air temperature and site demand systems in trial 2. The update now leaves a range alone unless the elite is narrower than the draws.

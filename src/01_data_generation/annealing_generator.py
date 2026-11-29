@@ -495,6 +495,26 @@ def settings_digest():
     return digest.hexdigest()
 
 
+# The knobs of the main-generator share, and the main generator's setting each one is.
+BROAD_SETTINGS = {
+    "plant": "plant_weights",
+    "has_plant": "plant_probability",
+    "trend_free": "trend_free_fraction",
+    "noise_profile": "noise_profile_weights",
+}
+
+
+def broad_knobs():
+    """(kind, default) of every knob of the main-generator share, as for a system."""
+    import generate_operational_data as runner
+
+    defaults = runner.generator_settings()
+    return {
+        knob: ("w" if isinstance(defaults[setting], dict) else "p", defaults[setting])
+        for knob, setting in BROAD_SETTINGS.items()
+    }
+
+
 class AnnealingSCMGenerator:
     """Draws systems, simulates them, and writes tables like the main generator."""
 
@@ -542,12 +562,20 @@ class AnnealingSCMGenerator:
         )
         self.attempts, self._main = 0, None
 
-    def _broad_table(self):
-        """A table of the main generator, complete: nothing missing, no removed rows."""
+    def _broad_table(self, draws=None):
+        """A table of the main generator, complete: nothing missing, no removed rows.
+
+        Which kinds of table it draws most can be set like the knobs of a
+        system (`broad_knobs`): the families of unit and pattern, how often a
+        table has one, the share without a trend, the noise profiles.
+        """
         if self._main is None:
             import generate_operational_data as runner
             from scm_generator import OperationalSCMGenerator
 
+            chosen = (SETTINGS if self.settings is None else self.settings).get(
+                BROAD, {}
+            )
             settings = dict(
                 runner.generator_settings(),
                 missingness_probability=0.0,
@@ -557,11 +585,22 @@ class AnnealingSCMGenerator:
                 sign_inversion_probability=0.0,
                 min_rows=self.min_rows,
             )
+            for knob, setting in BROAD_SETTINGS.items():
+                if knob in chosen:
+                    settings[setting] = chosen[knob]
             self._main = OperationalSCMGenerator(self.output_dir, **settings)
         self._main.rng = self.rng
         trend_free = bool(self.rng.random() < self._main.trend_free_fraction)
         model, frame = self._main._sample_accepted_model(trend_free)
         model["system"] = BROAD
+        if draws is not None:
+            family = model.get("plant", {}).get("family")
+            draws += [("trend_free", trend_free), ("has_plant", family is not None)]
+            if family is not None:
+                draws.append(("plant", str(family)))
+            profile = model.get("noise_profile", {}).get("name")
+            if profile is not None:
+                draws.append(("noise_profile", str(profile)))
         return model, frame
 
     def sample_model(self, system=None, draws=None):
@@ -601,7 +640,7 @@ class AnnealingSCMGenerator:
             else:
                 chosen = system
             if chosen == BROAD:
-                model, frame = self._broad_table()
+                model, frame = self._broad_table(draws)
             else:
                 model = self.sample_model(chosen, draws)
                 frame = simulate(model)

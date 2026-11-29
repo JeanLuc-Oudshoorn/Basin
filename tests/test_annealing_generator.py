@@ -216,6 +216,28 @@ class SystemTests(unittest.TestCase):
             self.assertFalse(frame.isna().any().any())
             self.assertGreaterEqual(len(frame), 640)
 
+    def test_the_main_generator_share_has_knobs(self):
+        from annealing_generator import broad_knobs
+
+        knobs = broad_knobs()
+        self.assertEqual(knobs["has_plant"][0], "p")
+        self.assertEqual(knobs["plant"][0], "w")
+        only = {family: 0.0 for family in knobs["plant"][1]} | {"daily_load": 1.0}
+        nothing = dict.fromkeys(SYSTEM_WEIGHTS, 0.0)
+        broad = AnnealingSCMGenerator(
+            "unused",
+            seed=9,
+            realism_filter=False,
+            system_weights=nothing | {BROAD: 1.0},
+            settings={BROAD: {"plant": only, "has_plant": 1.0, "trend_free": 1.0}},
+        )
+        for _ in range(3):
+            draws = []
+            model, _ = broad._sample_accepted_model(draws=draws)
+            self.assertEqual(model["plant"]["family"], "daily_load")
+            self.assertIn(("plant", "daily_load"), draws)
+            self.assertIn(("trend_free", True), draws)
+
     def test_the_second_stage_keeps_tables_by_their_embedding(self):
         class EveryOther:
             """Lets every table through the first stage and every other one through the second."""

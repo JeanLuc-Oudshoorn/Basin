@@ -1175,7 +1175,7 @@ def transformer(k):
     return b.model(choose(b, feeders + [warm]), feeders + [warm])
 
 
-def _solar(k, period, day, levels, arc, ripple, memory):
+def _solar(k, period, day, levels, arc, ripple, memory, smooth, shadow):
     """Plants under one sky: the sun's arc, clear and dull days, broken cloud on dull days."""
     b = Build(k)
     b.add("clock", "clock", period=float(period), offset=float(b.rng.uniform(0, 1)))
@@ -1199,16 +1199,19 @@ def _solar(k, period, day, levels, arc, ripple, memory):
         b=k.u("dull_b", 0.7, 2.5),
         spell=k.u("spell_memory", 0.0, 0.9),
     )
-    # Broken cloud: fast chatter that comes in stretches, deepest on dull days.
+    # Broken cloud drifts over: it comes in stretches, is deepest on dull days,
+    # and passes smoothly, not from one reading to the next.
     b.add(
         "cloud",
         "noise",
-        scale=k.lu("cloud_swing", 0.3, 2.0),
+        scale=k.lu("cloud_swing", 0.5, 6.0),
         memory=k.u("cloud_memory", *memory),
         busy=k.u("cloud_stretches", 0.3, 1.8),
         busy_tau=k.lu("cloud_stretch_length", period / 12, period),
     )
-    b.add("flicker", "transform", ["cloud"], kind="tanh", gain=1.0, width=1.0)
+    passing = k.lu("cloud_passing", *smooth)
+    b.add("drift", "response", ["cloud"], tau_up=passing, tau_down=passing)
+    b.add("flicker", "transform", ["drift"], kind="tanh", gain=1.0, width=1.0)
     b.add("dullness", "sum", ["sky"], weights=[-1.0], offset=1.0)
     b.add(
         "veil",
@@ -1223,7 +1226,27 @@ def _solar(k, period, day, levels, arc, ripple, memory):
         weights=[1.0, k.lu("clear_day_chatter", 0.002, 0.08)],
         offset=1.0,
     )
-    b.add("light", "product", ["sun", "sky", "open"], gain=1.0)
+    parts = ["sun", "sky", "open"]
+    if k.p("shadows", 0.7):
+        # Single clouds: the output drops at once, stays down a while, and is back.
+        b.add(
+            "shadow",
+            "state",
+            on=k.lu("shadow_length", *shadow[:2]),
+            off=k.lu("shadow_gap", *shadow[2:]),
+            jitter=0.7,
+        )
+        depth = k.u("shadow_depth", 0.05, 0.8)
+        parts.append(b.add("cover", "sum", ["shadow"], weights=[-depth], offset=1.0))
+    # The season: the sun stands a little higher or lower as the weeks pass.
+    b.add(
+        "season",
+        "noise",
+        scale=k.lu("season_swing", 0.01, 0.25),
+        memory=k.memory("season_memory", 0.0005, 0.01),
+    )
+    parts.append(b.add("height", "sum", ["season"], weights=[1.0], offset=1.0))
+    b.add("light", "product", parts, gain=1.0)
     plants = []
     for i in range(k.n("plants", 1, 4)):
         size = k.lu("plant_size", 0.5, 2.0)
@@ -1233,9 +1256,11 @@ def _solar(k, period, day, levels, arc, ripple, memory):
             scale=k.lu("ripple", *ripple),
             memory=k.u("ripple_memory", *memory),
         )
-        local = b.add(f"local_{i}", "sum", [haze], weights=[1.0], offset=1.0)
-        raw = b.add(f"yield_{i}", "product", ["light", local], gain=size)
-        if k.p("inverter_limit", 0.3):
+        thin = k.lu("ripple_passing", *smooth)
+        soft = b.add(f"soft_{i}", "response", [haze], tau_up=thin, tau_down=thin)
+        local = b.add(f"local_{i}", "sum", [soft], weights=[1.0], offset=1.0)
+        raw = b.add(f"yield_{i}", "product", ["light"], gain=size)
+        if k.p("inverter_limit", 0.85):
             # The inverter is smaller than the panels: clear days are cut flat.
             raw = b.add(
                 f"limit_{i}",
@@ -1243,8 +1268,10 @@ def _solar(k, period, day, levels, arc, ripple, memory):
                 [raw],
                 kind="clip",
                 low=0.0,
-                high=size * k.u("limit_share", 0.6, 0.98),
+                high=size * k.u("limit_share", 0.5, 0.95),
             )
+        # What the plant delivers wavers a little around what the inverter passes.
+        raw = b.add(f"output_{i}", "product", [raw, local], gain=1.0)
         plant = b.add(
             f"plant_{i}",
             "transform",
@@ -1260,14 +1287,30 @@ def _solar(k, period, day, levels, arc, ripple, memory):
 def solar_fine(k):
     """Solar plants read every ten minutes: three and a half days in a window."""
     return _solar(
-        k, 144, (0.35, 0.42), (300, 900), (0.4, 2.0), (0.003, 0.05), (0.3, 0.97)
+        k,
+        144,
+        (0.35, 0.42),
+        (300, 900),
+        (0.4, 2.0),
+        (0.01, 0.4),
+        (0.3, 0.97),
+        (1.0, 10.0),
+        (1.0, 12.0, 6.0, 150.0),
     )
 
 
 def solar_hourly(k):
     """Solar plants by the hour: ten lit hours a day, three weeks in a window."""
     return _solar(
-        k, 24, (0.39, 0.46), (1800, 6500), (0.5, 1.6), (0.005, 0.15), (0.0, 0.8)
+        k,
+        24,
+        (0.385, 0.43),
+        (1800, 6500),
+        (0.5, 1.6),
+        (0.01, 0.4),
+        (0.0, 0.8),
+        (0.15, 1.5),
+        (1.0, 2.5, 3.0, 40.0),
     )
 
 

@@ -331,7 +331,7 @@ def refine(args):
     """Move the ranges of every system, and the mix of systems, towards the kept candidates."""
     sys.path.insert(0, str(GENERATION))
     import annealing_tuning
-    from annealing_generator import BROAD
+    from annealing_generator import BROAD, broad_knobs
     from annealing_systems import SETTINGS_FILE, SYSTEM_WEIGHTS
 
     systems = np.load(OUTPUT / "pool.npz")["systems"]
@@ -345,11 +345,13 @@ def refine(args):
     )
     rng = np.random.default_rng(args.seed)
     moved = 0
-    for system in sorted(set(systems) - {BROAD}):
+    for system in sorted(set(systems)):
         rows = np.flatnonzero(systems == system)
         if counting(kept[rows]) < args.enough:
             continue
-        knobs = annealing_tuning.known_knobs(system)
+        knobs = (
+            broad_knobs() if system == BROAD else annealing_tuning.known_knobs(system)
+        )
         values = {}
         for row in rows:
             for name, value in drawn[row]:

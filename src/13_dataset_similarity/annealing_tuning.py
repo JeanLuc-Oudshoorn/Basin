@@ -130,18 +130,17 @@ def moved(kind, default, current, elite):
     values = np.asarray(elite, dtype=float)
     low, high = current
     if kind == "lu":
-        wanted = np.exp(np.quantile(np.log(values), [0.08, 0.92]))
-        low = float(
-            np.exp((1 - BLEND) * np.log(low) + BLEND * np.log(wanted[0] / 1.05))
-        )
-        high = float(
-            np.exp((1 - BLEND) * np.log(high) + BLEND * np.log(wanted[1] * 1.05))
-        )
-    else:
-        wanted = np.quantile(values, [0.08, 0.92])
-        slack = 0.03 * (high - low) if kind == "u" else 0.0
-        low = (1 - BLEND) * low + BLEND * (wanted[0] - slack)
-        high = (1 - BLEND) * high + BLEND * (wanted[1] + slack)
+        values, low, high = np.log(values), np.log(low), np.log(high)
+    # The range the elite would fill if it were spread evenly over it: its 8%
+    # and 92% quantiles, carried outwards by what lies beyond them. An elite
+    # spread like the draws then leaves the range where it is; a range only
+    # narrows where the elite does.
+    inner = np.quantile(values, [0.08, 0.92])
+    reach = (inner[1] - inner[0]) * 0.08 / 0.84
+    low = (1 - BLEND) * low + BLEND * (inner[0] - reach)
+    high = (1 - BLEND) * high + BLEND * (inner[1] + reach)
+    if kind == "lu":
+        low, high = float(np.exp(low)), float(np.exp(high))
     return limited(kind, default, low, high)
 
 
