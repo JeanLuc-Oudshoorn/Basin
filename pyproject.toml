@@ -42,6 +42,8 @@ explicit = true
 data = ["numpy", "scipy", "pandas", "matplotlib", "pyarrow", "networkx"]
 validation = ["prophet>=1.1.5,<2", "numpy", "pandas", "pyarrow"]
 benchmarks = ["timestral", "h2ofm==0.43.1"]
+# Stage 14: reading the NASA downloads (HDF5 MATLAB files) and the Prophet baseline.
+nasa = ["h5py>=3", "prophet>=1.1.5,<2"]
 # Optional copy of training checkpoints in Azure Blob Storage (training.checkpoint_upload).
 cloud = ["azure-storage-blob>=12.19,<13"]
 
