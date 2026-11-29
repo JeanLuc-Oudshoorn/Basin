@@ -152,6 +152,43 @@ whether the change moved the synthetic series towards the benchmarks, before
 any training. Use the same number of tables when comparing two generators:
 more synthetic series lie closer together, which tightens the limit.
 
+## The annealing generator
+
+A second generator (`src/01_data_generation/annealing_generator.py`) makes
+tables that are meant to be hard to tell from the benchmark series. Three
+tools of this stage build and judge it; what they found is in
+[docs/dataset_similarity/ANNEALING_GENERATOR_LOG.md](../../docs/dataset_similarity/ANNEALING_GENERATOR_LOG.md).
+
+| Tool | What it does |
+|---|---|
+| `annealing_realism.py` | Draws a sample (`sample`) and scores it (`score`): one classifier tells the generated series from the three benchmark groups taken together, on the descriptors and on the Chronos-2 embeddings. `tune` looks at one kind of system against its counterpart datasets. |
+| `annealing_filter.py` | Fits the generator's acceptance test: `pool` draws candidates, `fit` and `second` fit the two stages, `refine` moves the generator's ranges and mix towards what the test keeps. |
+| `annealing_tuning.py` | Fits the ranges of one kind of system against its counterpart datasets. |
+
+One round of work on the generator:
+
+```bash
+python src/13_dataset_similarity/annealing_filter.py pool --tables 200000
+python src/13_dataset_similarity/annealing_filter.py fit
+python src/13_dataset_similarity/annealing_realism.py sample --kept --name round --tables 80000
+python src/13_dataset_similarity/series_embeddings.py --device cuda \
+    --windows results/model/annealing_generator/trials/round/windows.npy \
+    --output results/model/annealing_generator/trials/round/embeddings.npy
+python src/13_dataset_similarity/annealing_filter.py second --name round
+python src/13_dataset_similarity/annealing_realism.py score --name round_second
+python src/13_dataset_similarity/annealing_filter.py refine
+```
+
+`score` prints the score (the mean of the two AUCs; lower is better), the
+score per benchmark group, how easily each kind of system is told, and which
+benchmark datasets are still recognised. After `refine` the pool has to be
+drawn again: the fitted test belongs to the ranges the pool was drawn with.
+
+The pool and the trials are written to `results/model/annealing_generator/`;
+the fitted test (`annealing_filter/`) and the ranges
+(`annealing_settings.json`) are stored beside the generator, because the
+generator reads them when it draws.
+
 ## Settings
 
 All settings have defaults (`DEFAULTS` in `similarity_data.py`); a

@@ -757,6 +757,29 @@ is a historical assessment with proposed extensions, some subsequently
 implemented. The generator offers broad mechanism coverage, not a guarantee
 that every real-world cyber-physical dataset is represented.
 
+### A second generator for annealing data
+
+`annealing_generator.py` is a separate, narrow generator for the annealing
+phase. Its aim is the opposite of the generator described above: series that
+are hard to tell from the benchmark data, not broad coverage.
+
+Its tables are simulated causal models too. They come from kinds of system
+written as counterparts of the benchmark sources (`annealing_systems.py`),
+with a share of complete tables of the main generator, and every drawn table
+passes an acceptance test or is drawn again. The test keeps a table with a
+chance in proportion to how much more often a series like its target occurs
+among the benchmark series than among the generator's draws, first by the
+descriptors of stage 13 and then by a Chronos-2 embedding. About one draw in
+twenty is kept.
+
+Data from this generator is for annealing only and is not mixed into the
+training corpus. After annealing on it, the benchmarks it imitates no longer
+measure how the model does on data it was not tuned for. How it was built,
+what was tried and how its tables score is in the
+[annealing generator log](dataset_similarity/ANNEALING_GENERATOR_LOG.md); the
+tools that fit and judge it are described in
+`src/13_dataset_similarity/README.md`.
+
 ## Data admission screening
 
 `configs/config.json` currently sets **`validation.enabled=false`** to skip

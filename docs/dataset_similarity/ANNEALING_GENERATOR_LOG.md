@@ -69,6 +69,7 @@ For reference, under this protocol:
 | 7 | Another split between the stages (first keeps 1 in 4, second 1 in 5; also 1 in 12.5 and 5 in 8) | 0.6745 | 0.7126 | 0.6364 | 0.6876 | 0.7632 | 0.6115 | Discarded (+0.0154) |
 | 8 | Tight groups tuned again with the repaired update; refine with knobs for the main-generator share, which is held at 30% of the draws | 0.6614 | 0.6742 | 0.6487 | 0.6745 | 0.7366 | 0.5997 | No gain, carried into 9 (+0.0023) |
 | 9 | Refine by full weights; main-generator share up to 45%; a casting line that holds its settings | 0.6478 | 0.6580 | 0.6377 | 0.6528 | 0.7252 | 0.5959 | Kept (-0.0113) |
+| 10 | Refine again; meters, air compressor and grid area tuned against their counterparts | 0.6438 | 0.6528 | 0.6348 | 0.6524 | 0.7216 | 0.5850 | Kept (-0.0040) |
 
 ### 0. First version
 
@@ -182,9 +183,9 @@ Three things, after the repair of the range update (see trial 6):
 
 - The orbit, air temperature and site demand systems went back to their default ranges and were tuned again, with the solar systems, each for three minutes against its counterpart. With the repaired update the tuning finds something: ten-minute solar goes from 0.993 to 0.968 against its counterpart (descriptor distance 0.18 to 0.11), the others move less (orbit 1.000 to 0.998, air temperature 1.000 to 0.998, site demand and hourly solar stay near 1.0).
 - Refine, for the first time also on the knobs of the main-generator share (which families of unit and pattern, how often a table has one, noise profiles, the share without a trend).
-- The main-generator share of the draws is held at 30%: one of its tables takes some twenty times as long to draw as a system's, and at 40% a pool took half as long again.
+- The main-generator share of the draws is held at 30%: one of its tables takes some twenty times as long to draw as a system's (a pool of 200,000 takes 20 minutes at 30% and 24 at 43%).
 
-Solar is recognised less (the classifier gives a real solar series a 0.72 chance of being real, from 0.84) and so is UCR (0.79 from 0.82), and the pool is drawn in two thirds of the time. But the score is 0.6614 against 0.6591: no gain. Carried into trial 9, where the 30% limit was given up again.
+Solar is recognised less (the classifier gives a real solar series a 0.72 chance of being real, from 0.84) and so is UCR (0.79 from 0.82). But the score is 0.6614 against 0.6591: no gain. Carried into trial 9, where the 30% limit was given up again.
 
 ### 9. What refine aims at, and a steadier casting line
 
@@ -193,3 +194,9 @@ Solar is recognised less (the classifier gives a real solar series a 0.72 chance
 **The casting line** is the largest benchmark source (a seventh of the weight), and its kept tables were too slow and too smooth: their settings moved every 15 to 400 points, so that a window showed mostly steps and ramps, where the real channels are flows, pressures and levels held at a setting, with noise around it and now and then a move. Settings are now held for up to 6,000 points, the influence of the setting on a sensor can be as small as the noise, and the slow common drift is there in half the tables only.
 
 Score 0.6591 to 0.6478 (descriptors 0.6744 to 0.6580, embeddings 0.6438 to 0.6377). After the first stage the weights of the pool are worth 1,337 equal candidates, against 329 in trial 6: the generator draws more of what the test wants. Kept, with the changes of trial 8.
+
+### 10. A third refine
+
+Refine once more from the pool of trial 9 (395 ranges and chances; the main-generator share reaches its limit of 45% of the draws), and three systems tuned against counterparts that were still recognised: the electricity meters (0.980 to 0.972 against the electricity data, descriptor distance 0.19 to 0.16), the air compressor (0.999, distance 0.25 to 0.20) and the grid area (0.992, distance 0.20 to 0.16).
+
+Score 0.6478 to 0.6438. Kept. The steps are getting smaller: what is left is mostly the tight groups of near-identical benchmark series (UCR, solar, the compressor, electricity), where the generator draws too little that is close enough for the test to keep.

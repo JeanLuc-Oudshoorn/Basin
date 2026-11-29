@@ -43,5 +43,22 @@ With `"mix": {"standard": 1.0}` every drawn table is kept. Such tables have no
 missing values and are 640 to 2,056 rows long. How that generator is built
 and tuned is in
 [docs/dataset_similarity/ANNEALING_GENERATOR_LOG.md](../../docs/dataset_similarity/ANNEALING_GENERATOR_LOG.md).
+
+Such a set takes longer to draw than one from the training generator. The
+generator keeps about one table in twenty that it draws, and for the tables
+that pass its first check it computes a Chronos-2 embedding. On a six-core
+machine with ten workers 3,000 tables took 23 minutes; 20,000 take about two
+and a half hours. It needs:
+
+- the Chronos-2 model of the holdout stage (`holdout.chronos` in the
+  configuration), or a folder with the model named by
+  `BASIN_ANNEALING_EMBEDDING_MODEL`;
+- nothing else by default: the embeddings are computed on a processor.
+  `BASIN_ANNEALING_EMBEDDING_DEVICE=cuda` computes them on the graphics card,
+  once per worker process; do not set it while a training run uses the card.
+
+`BASIN_ANNEALING_ACCEPTANCE=off` draws without the check: every table the
+generator draws is kept. That is twenty times as fast, and the tables are
+then much easier to tell from the benchmark data.
 After annealing on it, results on the benchmarks it imitates no longer
 measure how the model does on data it was not tuned for.

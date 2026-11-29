@@ -11,11 +11,17 @@ embeddings: 1.0 means always told apart, 0.5 means not at all.
     python src/13_dataset_similarity/annealing_realism.py sample --name trial
     python src/13_dataset_similarity/series_embeddings.py --windows ... --output ...
     python src/13_dataset_similarity/annealing_realism.py score --name trial
-    python src/13_dataset_similarity/annealing_realism.py tune --system solar_site --datasets solar
+    python src/13_dataset_similarity/annealing_realism.py tune --system solar_fine
+
+`sample` draws through the generator, acceptance test and all, which takes
+some twenty draws per table. `sample --kept` instead redraws the candidates
+of the pool that the first stage of the test keeps (annealing_filter.py); the
+second stage then makes a trial of those that pass it as well.
 
 `tune` is the quick look while building one kind of system: a few hundred
-tables of that system against one or more real datasets, descriptors only,
-with the descriptors that tell them apart.
+tables of that system, without the acceptance test, against its counterpart
+datasets (or `--datasets`), descriptors only, with the descriptors that tell
+them apart.
 """
 
 import sys
