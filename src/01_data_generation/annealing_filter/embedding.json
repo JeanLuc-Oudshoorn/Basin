@@ -1,25 +1,25 @@
 {
  "rounds": 3,
  "folds": 4,
- "cap": 0.5805379672782761,
+ "cap": 0.6295600801793707,
  "acceptance": 0.4,
- "always_kept_share": 0.1395293179098524,
- "candidates": 25070,
+ "always_kept_share": 0.1357815897559797,
+ "candidates": 24834,
  "history": [
   {
    "round": 0,
-   "auc_before": 0.861212219580339,
-   "effective_candidates": 13925.3174471254
+   "auc_before": 0.8578366540133596,
+   "effective_candidates": 14429.908397402238
   },
   {
    "round": 1,
-   "auc_before": 0.7787863263603108,
-   "effective_candidates": 6340.041664342426
+   "auc_before": 0.7756804693723678,
+   "effective_candidates": 8071.660949884665
   },
   {
    "round": 2,
-   "auc_before": 0.7202176004147353,
-   "effective_candidates": 2412.9219118502897
+   "auc_before": 0.7183921150762708,
+   "effective_candidates": 3441.089858084142
   }
  ]
 }

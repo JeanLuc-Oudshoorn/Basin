@@ -216,6 +216,30 @@ class SystemTests(unittest.TestCase):
             self.assertFalse(frame.isna().any().any())
             self.assertGreaterEqual(len(frame), 640)
 
+    def test_the_fitted_acceptance_test_can_be_switched_off(self):
+        from unittest.mock import patch
+
+        with patch.dict("os.environ", {"BASIN_ANNEALING_ACCEPTANCE": "off"}):
+            self.assertIsNone(AnnealingSCMGenerator("unused", seed=1).filter)
+
+    def test_a_fitted_stage_weighs_by_one_classifier_per_round(self):
+        from annealing_generator import RealismFilter
+
+        class Fixed:
+            def __init__(self, chance):
+                self.chance = chance
+
+            def predict(self, features):
+                return np.full(len(features), self.chance)
+
+        rounds = [[Fixed(0.5), Fixed(0.8)], [Fixed(0.5)]]
+        rng = np.random.default_rng(0)
+        seen = {
+            round(float(RealismFilter._odds(rounds, np.zeros((1, 3)), rng)[0]), 6)
+            for _ in range(40)
+        }
+        self.assertEqual(seen, {1.0, 4.0})  # Odds of 0.5 or 0.8, times the odds of 0.5.
+
     def test_the_main_generator_share_has_knobs(self):
         from annealing_generator import broad_knobs
 

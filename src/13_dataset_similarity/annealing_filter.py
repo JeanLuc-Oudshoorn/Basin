@@ -254,7 +254,11 @@ def fit(args):
     # them: a trial redraws exactly these tables from their seeds.
     passed = np.random.default_rng(args.seed).random(len(kept)) < kept
     np.save(OUTPUT / "pool_kept.npy", saved["seeds"][passed])
-    np.save(OUTPUT / "pool_weights.npy", kept)
+    # For refine: how much every candidate is wanted, in units of the cap.
+    # Above 1 a candidate is always kept and still too rare: the generator
+    # should draw more like it.
+    np.save(OUTPUT / "pool_ratio.npy", product / cap)
+    np.save(OUTPUT / "pool_weights.npy", np.minimum(product / cap, args.clip))
     log(
         f"fit: {facts['rounds']} rounds, {facts['acceptance']:.1%} of the candidates kept"
     )
@@ -305,16 +309,20 @@ def second(args):
         pd.read_parquet(source / name)[passed].reset_index(drop=True).to_parquet(
             target / name
         )
-    # For refine: the chance of every pool candidate to pass both stages. A
-    # candidate has an embedding only if the first stage's draw kept it.
+    # For refine: how much every pool candidate is wanted after both stages,
+    # in units of the caps. A candidate has an embedding only if the first
+    # stage's draw kept it; one that was always kept there counts for its
+    # full weight, so that what is wanted is not cut off at what was kept.
     seeds = np.load(source / "seeds.npy")
     pool_seeds = np.load(OUTPUT / "pool.npz")["seeds"]
+    first = np.load(OUTPUT / "pool_ratio.npy")
     position = {int(seed): row for row, seed in enumerate(pool_seeds)}
-    both_stages, chances = np.zeros(len(pool_seeds)), np.zeros(len(vectors))
-    chances[usable] = kept
-    for seed, value in zip(seeds, chances):
-        both_stages[position[int(seed)]] = value
-    np.save(OUTPUT / "pool_weights.npy", both_stages)
+    wanted, ratio = np.zeros(len(pool_seeds)), np.zeros(len(vectors))
+    ratio[usable] = product / cap
+    for seed, value in zip(seeds, ratio):
+        row = position[int(seed)]
+        wanted[row] = max(1.0, first[row]) * value
+    np.save(OUTPUT / "pool_weights.npy", np.minimum(wanted, args.clip))
     log(
         f"second: {facts['rounds']} rounds, {facts['acceptance']:.1%} of the kept candidates "
         f"kept again: {int(passed.sum()):,} tables in trial {target.name}"
@@ -328,7 +336,12 @@ def counting(weights):
 
 
 def refine(args):
-    """Move the ranges of every system, and the mix of systems, towards the kept candidates."""
+    """Move the ranges of every system, and the mix of systems, towards what is wanted.
+
+    A candidate counts for its weight in units of the cap, also above 1: a
+    candidate that is always kept stands for tables the generator draws too
+    rarely, and the ranges and the mix move towards those most.
+    """
     sys.path.insert(0, str(GENERATION))
     import annealing_tuning
     from annealing_generator import BROAD, broad_knobs
@@ -376,7 +389,13 @@ def refine(args):
     mix = {}
     for system, weight in SYSTEM_WEIGHTS.items():
         share = float(kept[systems == system].sum() / kept.sum())
-        mix[system] = round(100 * max(0.002, 0.5 * weight / total + 0.5 * share), 3)
+        mix[system] = max(0.002, 0.5 * weight / total + 0.5 * share)
+    # A table of the main generator takes some twenty times as long to draw
+    # as a system's: its share of the draws is held at `--broad-share`.
+    others = sum(share for system, share in mix.items() if system != BROAD)
+    mix[BROAD] = min(mix[BROAD], others * args.broad_share / (1 - args.broad_share))
+    whole = sum(mix.values())
+    mix = {system: round(100 * share / whole, 3) for system, share in mix.items()}
     settings["system_weights"] = mix
     SETTINGS_FILE.write_text(
         json.dumps(settings, indent=1, sort_keys=True) + "\n",
@@ -410,6 +429,18 @@ def main():
         type=float,
         default=40.0,
         help="refine: kept candidates a system or knob needs before it is moved",
+    )
+    parser.add_argument(
+        "--clip",
+        type=float,
+        default=20.0,
+        help="the most one candidate counts for in refine, in units of the cap",
+    )
+    parser.add_argument(
+        "--broad-share",
+        type=float,
+        default=0.3,
+        help="refine: the largest share of the draws the main generator may get",
     )
     args = parser.parse_args()
     if args.acceptance is None:

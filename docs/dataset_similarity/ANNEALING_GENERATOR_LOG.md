@@ -66,6 +66,9 @@ For reference, under this protocol:
 | 4 | Acceptance test also sees a sketch of the series (spectrum, autocorrelation, histograms) | 0.7316 | 0.6958 | 0.7675 | 0.7461 | 0.7883 | 0.6983 | Discarded (+0.0122) |
 | 5 | Second acceptance stage on the Chronos-2 embedding and the descriptors (first stage keeps 1 in 8, second 4 in 10) | 0.6662 | 0.6834 | 0.6491 | 0.6871 | 0.7389 | 0.6062 | Kept (-0.0532) |
 | 6 | Refine from the candidates both stages keep; solar with smoothly passing cloud, shadows, and the inverter limit before the ripple | 0.6591 | 0.6744 | 0.6438 | 0.6649 | 0.7351 | 0.6102 | Kept (-0.0071) |
+| 7 | Another split between the stages (first keeps 1 in 4, second 1 in 5; also 1 in 12.5 and 5 in 8) | 0.6745 | 0.7126 | 0.6364 | 0.6876 | 0.7632 | 0.6115 | Discarded (+0.0154) |
+| 8 | Tight groups tuned again with the repaired update; refine with knobs for the main-generator share, which is held at 30% of the draws | 0.6614 | 0.6742 | 0.6487 | 0.6745 | 0.7366 | 0.5997 | No gain, carried into 9 (+0.0023) |
+| 9 | Refine by full weights; main-generator share up to 45%; a casting line that holds its settings | 0.6478 | 0.6580 | 0.6377 | 0.6528 | 0.7252 | 0.5959 | Kept (-0.0113) |
 
 ### 0. First version
 
@@ -160,3 +163,33 @@ Two things at once, both continuing earlier trials.
 Score 0.6662 to 0.6591. Kept.
 
 Found on the way and repaired for the next trials: the step that moves a range towards the elite narrowed every range a little even when the elite was spread like the draws (by 5% per round). Over the seventy rounds of a per-system tuning run that collapses a range to a point, which is what had happened to the orbit, air temperature and site demand systems in trial 2. The update now leaves a range alone unless the elite is narrower than the draws.
+
+### 7. How the two stages share the work
+
+The two stages share the work: the first keeps 1 draw in 8 by the descriptors, the second 4 in 10 of those by embedding and descriptors. On the pool of trial 6 the split was moved both ways, the product staying at 1 in 20:
+
+| First stage keeps | Second stage keeps | Score | Descriptors | Embeddings |
+|---|---|---|---|---|
+| 1 in 12.5 | 5 in 8 | 0.6734 | 0.6602 | 0.6866 |
+| 1 in 8 | 4 in 10 | 0.6591 | 0.6744 | 0.6438 |
+| 1 in 4 | 1 in 5 | 0.6745 | 0.7126 | 0.6364 |
+
+A stricter first stage matches the descriptors better and leaves the second too little to choose from; a wider one hands the descriptors to a stage that has 768 other numbers to look at. The split stays as it was. Discarded.
+
+### 8. Tuning that no longer collapses, and a cheaper pool
+
+Three things, after the repair of the range update (see trial 6):
+
+- The orbit, air temperature and site demand systems went back to their default ranges and were tuned again, with the solar systems, each for three minutes against its counterpart. With the repaired update the tuning finds something: ten-minute solar goes from 0.993 to 0.968 against its counterpart (descriptor distance 0.18 to 0.11), the others move less (orbit 1.000 to 0.998, air temperature 1.000 to 0.998, site demand and hourly solar stay near 1.0).
+- Refine, for the first time also on the knobs of the main-generator share (which families of unit and pattern, how often a table has one, noise profiles, the share without a trend).
+- The main-generator share of the draws is held at 30%: one of its tables takes some twenty times as long to draw as a system's, and at 40% a pool took half as long again.
+
+Solar is recognised less (the classifier gives a real solar series a 0.72 chance of being real, from 0.84) and so is UCR (0.79 from 0.82), and the pool is drawn in two thirds of the time. But the score is 0.6614 against 0.6591: no gain. Carried into trial 9, where the 30% limit was given up again.
+
+### 9. What refine aims at, and a steadier casting line
+
+**What refine aims at.** Until now a candidate counted in refine for its chance of being kept, which is at most 1. But a candidate whose weight is far above the cap is not just kept: it stands for tables the generator draws too rarely. Refine now counts every candidate for its full weight in units of the cap (up to 20), across both stages. By that measure the main generator's tables are wanted most: 56% of the weight on 30% of the draws. Its share of the draws was let go to 45% (it settled at 43%).
+
+**The casting line** is the largest benchmark source (a seventh of the weight), and its kept tables were too slow and too smooth: their settings moved every 15 to 400 points, so that a window showed mostly steps and ramps, where the real channels are flows, pressures and levels held at a setting, with noise around it and now and then a move. Settings are now held for up to 6,000 points, the influence of the setting on a sensor can be as small as the noise, and the slow common drift is there in half the tables only.
+
+Score 0.6591 to 0.6478 (descriptors 0.6744 to 0.6580, embeddings 0.6438 to 0.6377). After the first stage the weights of the pool are worth 1,337 equal candidates, against 329 in trial 6: the generator draws more of what the test wants. Kept, with the changes of trial 8.

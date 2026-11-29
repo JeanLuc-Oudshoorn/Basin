@@ -6,7 +6,15 @@ structural causal model: a DAG whose nodes are clocks, latent drivers,
 operating states and measured channels, each with a structural equation from
 the library below and parameters drawn at random. The kinds of system
 (annealing_systems.py) are chosen and tuned so that the measured channels
-are hard to tell from the series of the benchmarks Basin is scored on.
+are hard to tell from the series of the benchmarks Basin is scored on. A
+share of the draws are complete tables of the main generator.
+
+A drawn table is kept or drawn again by an acceptance test (RealismFilter):
+two chains of classifiers, fitted by src/13_dataset_similarity/
+annealing_filter.py and stored in annealing_filter/, that estimate how much
+more often a series like the table's target occurs among the benchmark series
+than among the draws. About one draw in twenty is kept. The second stage
+needs the Chronos-2 model of the holdout stage.
 
 Nothing recorded enters a table. A model is a plain dictionary that can be
 saved and replayed: `simulate(model)` gives the same table again.
@@ -21,6 +29,7 @@ annealing stage can draw from it.
 import hashlib
 import json
 import math
+import os
 import uuid
 from datetime import date
 from pathlib import Path
@@ -125,8 +134,6 @@ class RealismFilter:
         """
         embeddings = _similarity_module("series_embeddings")
         if self._model is None:
-            import os
-
             import torch
             from chronos import Chronos2Pipeline
 
@@ -531,7 +538,7 @@ class AnnealingSCMGenerator:
         save_scm=False,
         realism_filter=None,
         embedding_stage=None,
-        embedding_device="cpu",
+        embedding_device=None,
     ):
         self.output_dir = Path(output_dir)
         self.rng = np.random.default_rng(seed)
@@ -553,12 +560,19 @@ class AnnealingSCMGenerator:
         # None takes those of annealing_settings.json.
         self.settings = settings
         # The acceptance test: on when it has been fitted, unless switched off.
+        # BASIN_ANNEALING_ACCEPTANCE=off draws without it, for tests and for
+        # looking at what the generator makes before the test chooses.
         fitted = (FILTER_FOLDER / "filter.json").exists()
+        if os.environ.get("BASIN_ANNEALING_ACCEPTANCE", "on") == "off":
+            fitted = False
         wanted = fitted if realism_filter is None else realism_filter
+        # Where the second stage computes embeddings: a processor unless the
+        # caller or BASIN_ANNEALING_EMBEDDING_DEVICE says "cuda".
+        device = embedding_device or os.environ.get(
+            "BASIN_ANNEALING_EMBEDDING_DEVICE", "cpu"
+        )
         self.filter = (
-            RealismFilter(embeddings=embedding_stage, device=embedding_device)
-            if wanted
-            else None
+            RealismFilter(embeddings=embedding_stage, device=device) if wanted else None
         )
         self.attempts, self._main = 0, None
 

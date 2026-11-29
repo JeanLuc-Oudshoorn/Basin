@@ -363,12 +363,17 @@ def tablet_press(k):
 
 
 def caster_line(k):
-    """A casting line: settings that move in steps and ramps, sensors that follow."""
+    """A casting line: settings held for long, moved in steps and ramps; sensors that follow.
+
+    Most channels of such a line are flows, pressures and levels held at a
+    setting: what a window shows is the noise around it, and now and then
+    the move to another setting.
+    """
     b = Build(k)
     b.add(
         "setting",
         "steps",
-        dwell=k.lu("dwell", 15, 400),
+        dwell=k.lu("dwell", 15, 6000),
         dwell_spread=k.lu("dwell_spread", 0.2, 1.0),
         mode=k.pick("setting_kind", {"walk": 0.45, "counter": 0.35, "recipe": 0.2}),
         levels=b.rng.uniform(-2, 2, k.n("recipe_levels", 2, 5)).tolist(),
@@ -392,14 +397,14 @@ def caster_line(k):
             tau_up=tau,
             tau_down=tau * k.lu("lag_asymmetry", 0.5, 2),
         )
-        noise = b.noise(f"noise_{i}", k.lu("noise", 0.005, 0.6), defaults={"busy": 0.4})
+        noise = b.noise(f"noise_{i}", k.lu("noise", 0.005, 1.5), defaults={"busy": 0.4})
         sensor = b.add(
             f"sensor_{i}",
             "sum",
             [follow, "drift", noise],
             weights=[
-                float(b.rng.choice([-1, 1])) * k.lu("setting_weight", 0.3, 2),
-                k.u("drift_weight", 0, 1),
+                float(b.rng.choice([-1, 1])) * k.lu("setting_weight", 0.03, 2),
+                k.u("drift_weight", 0, 1) if k.p("drifts", 0.5) else 0.0,
                 1.0,
             ],
             offset=0.0,

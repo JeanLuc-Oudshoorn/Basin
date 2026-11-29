@@ -221,7 +221,9 @@ class AnnealingSetTests(unittest.TestCase):
         self.assertEqual(chosen["set"]["generator"], "benchmark_like")
         with self.assertRaises(ValueError):
             experiments.validate_recipe(recipe(set=dict(wanted, generator="other")))
-        with TemporaryRoot() as root:
+        # Without the acceptance test: it is fitted data, and needs Chronos-2.
+        switched_off = patch.dict("os.environ", {"BASIN_ANNEALING_ACCEPTANCE": "off"})
+        with TemporaryRoot() as root, switched_off:
             summary, _ = self.build(root, chosen)
             tables = pd.read_parquet(
                 experiments.set_directory("like") / "tables.parquet"
