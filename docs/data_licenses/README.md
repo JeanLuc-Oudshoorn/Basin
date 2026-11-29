@@ -1,0 +1,254 @@
+# Real datasets: may we train on them?
+
+Checked on 2026-11-29. This report covers the real (recorded or simulated by
+others) datasets that Basin used as benchmarks until now and that may become
+training data: six sources in `data/00_public`, the eight sources of IND-Eval
+that stage 12 downloads, and the Micromill caster data of stage 11.
+
+For each source it says what the licence is, whether training on it is
+allowed, what the licence asks in return, and which column the source itself
+marks as the one to predict. The credit lines to publish are in
+[ATTRIBUTIONS.md](ATTRIBUTIONS.md).
+
+This is a reading of the published licence texts, not legal advice. Before a
+commercial release of a model trained on this data, have the two sources marked
+"with care" below looked at by someone qualified.
+
+## Summary
+
+Fifteen of the sixteen sources can be used for training. Twelve of those ask
+for credit, three ask for nothing. One of the fifteen (ETT) comes with a limit
+on what may be published afterwards. One source (SKAB) has a licence written
+for software, whose effect on a trained model is unclear; it is the only one
+this report advises leaving out.
+
+| Source | Where | Licence | Train on it? | Credit required? |
+|---|---|---|---|---|
+| MetroPT-3 air compressor | `data/00_public`, IND-Eval | CC BY 4.0 | Yes | Yes |
+| Kelmarsh ERA5 | `data/00_public` | CC BY 4.0 | Yes | Yes |
+| ETTh1, ETTh2, ETTm1, ETTm2 | `data/00_public` | CC BY-ND 4.0 | Yes, with care | Yes |
+| BATADAL 03 and 04 | `data/00_public` | CC BY 4.0 (stated on the website) | Yes | Yes |
+| SKAB | `data/00_public` | GPL 3.0 (GitHub), AGPL 3.0 (Kaggle) | Advised against | Yes |
+| Tennessee Eastman (Rieth et al.) | `data/00_public` | Public domain dedication | Yes | No (citation is polite) |
+| 3W oil wells | IND-Eval | CC BY 4.0 | Yes | Yes |
+| Electricity (370 meters) | IND-Eval | CC BY 4.0 | Yes | Yes |
+| Mesa del Sol microgrid | IND-Eval | CC0 1.0 | Yes | No (citation requested) |
+| NEATS drilling | IND-Eval | CC BY 4.0 | Yes | Yes |
+| PRONTO multiphase flow | IND-Eval | CC BY 4.0 | Yes | Yes |
+| Solar (NREL) | IND-Eval | US government work, no copyright in the US | Yes | No (citation requested) |
+| Tablet compression | IND-Eval | CC BY 4.0 | Yes | Yes |
+| Micromill continuous caster | stage 11 | CC BY 4.0 | Yes | Yes |
+| IND-Eval as a compilation | stage 12 | Apache 2.0 | Yes | Yes (keep the notice) |
+
+"Electricity" and "Solar" count once each; MetroPT-3 is the same recording in
+both places.
+
+## What the licences mean for training
+
+**CC BY 4.0** allows any use, including commercial use and changing the data,
+as long as credit is given. Training is a use. The credit duty applies when
+the data, or a changed copy of it, is shared. Whether a trained model counts
+as a changed copy of its training data is not settled in law. The cautious
+and cheap course is to credit every source in the model card and in the
+repository, which [ATTRIBUTIONS.md](ATTRIBUTIONS.md) does. If Basin's prepared
+training tables are ever published, they must carry the same credits and say
+that the data was changed.
+
+**CC0 and public domain** (Mesa del Sol, Tennessee Eastman, NREL Solar) ask
+for nothing. The depositors ask to be cited, and the Tennessee Eastman terms
+forbid suggesting that its authors endorse your work.
+
+**CC BY-ND 4.0** (ETT) allows any use, also commercial, but forbids sharing
+changed versions of the data. Training on it inside the project is allowed.
+Two consequences:
+
+- Do not publish anything cut, resampled or normalised from ETT: no prepared
+  tables, no patches, no windows. Keeping them on the project's own disks and
+  the project's own Azure storage is not publishing.
+- Whether a model trained on the data is itself a "changed version" is the
+  same unsettled question as above, and here the answer matters more, because
+  a changed version may not be shared at all. Most people read a forecasting
+  model as not being a copy of its training series, and ETT is trained on
+  widely. IND-Eval's authors read the licence the same way: they do not ship
+  ETT or anything made from it, and state that local use is unrestricted.
+
+**GPL 3.0 and AGPL 3.0** (SKAB) are software licences. The GitHub repository
+states GPL 3.0 and the Kaggle copy states AGPL 3.0, so the source itself is
+not consistent. Both allow any private use, so training is not forbidden. The
+risk is afterwards: both require that works "based on" the licensed material
+be released under the same licence when distributed, and nobody can say with
+confidence whether a model trained on GPL data is such a work. If it were,
+Basin's published weights would have to be GPL. SKAB is about 1 MB out of
+many gigabytes, so leaving it out costs nothing. The alternative is to ask
+the authors (Iurii Katser, Skoltech) for written permission.
+
+## Notes per source
+
+### `data/00_public`
+
+**MetroPT-3** (`Metro_PT3_(AirCompressor).csv`). UCI Machine Learning
+Repository, dataset 791. The page states CC BY 4.0, "sharing and adaptation
+for any purpose".
+
+**Kelmarsh** (`Kelmarsh_era5.csv`). This file is not turbine sensor data. It
+is weather reanalysis (ERA5: wind, temperature, pressure, air density, hourly
+since 2000) for the location of the wind farm, one of the files in the Zenodo
+record "Kelmarsh wind farm data" by Cubico Sustainable Investments, released
+as CC BY 4.0. The underlying ERA5 data is from the Copernicus Climate Change
+Service, which also permits any use with credit. The turbine SCADA data in
+the same Zenodo record has the same licence and is not in the repository.
+
+**ETT** (`ETTh1.csv`, `ETTh2.csv`, `ETTm1.csv`, `ETTm2.csv`). The repository
+zhouhaoyi/ETDataset carries the CC BY-ND 4.0 licence text. See above.
+
+**BATADAL** (`BATADAL_dataset03.csv`, `BATADAL_dataset04.csv`). Simulated
+data of a water network, made for a competition. There is no licence file
+with the data. The page the files are downloaded from (batadal.net) states at
+the bottom "This work is licensed under a Creative Commons Attribution 4.0
+International License", next to "© BATADAL team. All rights reserved", and
+asks that the competition paper be cited. This report reads the CC BY
+statement as covering the datasets. It is less explicit than the others.
+
+**SKAB** (`SKAB_anomaly-free.csv`, `SKAB_valve_1.csv`, `SKAB_valve_2.csv`).
+See above.
+
+**Tennessee Eastman** (`tennessee_eastman_process.zip`). The Kaggle copy by
+Sergei Averkiev is a copy of the Harvard Dataverse deposit by Rieth, Amsel,
+Tran and Cook (2017). Kaggle lists the licence as "Other (specified in
+description)", and the description repeats the Dataverse user agreement: the
+work is dedicated to the public domain, and may be copied, modified and
+distributed "for any lawful purpose, without asking permission". The data is
+simulated.
+
+### IND-Eval (stage 12)
+
+IND-Eval as a whole is Apache 2.0 (Cognite). Each source keeps its own
+licence. The licences below are from IND-Eval's own notice per source
+(`raw/<source>/LICENSE` at release v0.1.3) and were checked against the
+original publisher where the last column says so.
+
+| Source | Licence | Checked at the publisher |
+|---|---|---|
+| 3W | CC BY 4.0 for the data | Yes, petrobras/3W on GitHub |
+| Electricity | CC BY 4.0 | No (UCI dataset 321) |
+| Mesa del Sol | CC0 1.0 | Yes, Dryad |
+| MetroPT-3 | CC BY 4.0 | Yes, UCI |
+| NEATS | CC BY 4.0 | Partly, see below |
+| PRONTO | CC BY 4.0 | Yes, Zenodo |
+| Solar | US government work | No |
+| Tablet compression | CC BY 4.0 | Yes, figshare |
+
+- **3W.** IND-Eval's notice says Apache 2.0. Petrobras's own repository says
+  the code is Apache 2.0 and the data files are CC BY 4.0. Both allow
+  training; credit Petrobras either way.
+- **NEATS.** The Australian regulator's website licenses its material as
+  CC BY 4.0 "save for content supplied by third parties". The drilling
+  records were originally submitted by the well operators and are published
+  by the regulator. IND-Eval treats them as CC BY 4.0 and redistributes them.
+  This is the one IND-Eval source with a small remaining doubt.
+- **Solar.** The values are simulated plant output, not measurements.
+- **What is on disk** is IND-Eval's evaluation windows (a history and the
+  values that follow), not the full original recordings. The originals are
+  much longer and would have to be downloaded from the publishers for
+  training at scale.
+- **ETT** is a ninth IND-Eval source. It is not in the download, because its
+  licence does not let IND-Eval redistribute it.
+
+### Stage 11
+
+**Micromill continuous caster** (`benchmarks/micromill-caster`). Carnegie
+Mellon University, KiltHub. Both the README shipped with the data and the
+KiltHub record state CC BY 4.0.
+
+Stage 11 also uses the CATS dataset and the UCR anomaly archive. They were
+not part of this check.
+
+## Which column is the target
+
+"Target" here means a column the source itself designates as the one to
+predict. Many of these datasets were published for fault or attack detection
+and designate labels, not a forecasting target. Label columns say when
+something was wrong; they are not sensor readings and should be used neither
+as a target nor as a covariate.
+
+### `data/00_public` and stage 11
+
+| Source | Designated target | Label columns (not sensors) | Other columns |
+|---|---|---|---|
+| MetroPT-3 | None in the file. IND-Eval forecasts `TP2`, `TP3`, `H1`, `Motor_current`, `Oil_temperature` | None in the file; the four air-leak periods are listed in the paper | 10 further columns, 8 of them on/off signals (`COMP`, `DV_eletric`, `Towers`, `MPG`, `LPS`, `Pressure_switch`, `Oil_level`, `Caudal_impulses`) |
+| Kelmarsh ERA5 | None | None | 7 weather columns. `windspeed_ms`, `winddirection_deg` and `rho_kgm-3` are computed from the other four |
+| ETT | `OT` (oil temperature), named as the target by the authors | None | 6 load columns (`HUFL`, `HULL`, `MUFL`, `MULL`, `LUFL`, `LULL`) |
+| BATADAL | None | `ATT_FLAG` (attack; in dataset 04 the value -999 means unlabelled) | 7 tank levels `L_*`, 12 flows `F_*`, 12 pressures `P_*`, 12 on/off states `S_*` |
+| SKAB | None | `anomaly`, `changepoint` (valve files only) | 8 sensors |
+| Tennessee Eastman | None | `faultNumber`; `simulationRun` and `sample` are identifiers | 41 measurements `xmeas_1`–`xmeas_41` and 11 controller outputs `xmv_1`–`xmv_11` |
+| Micromill caster | None | None | 22 sensors and `Time (s)` |
+
+Remarks for building datasets:
+
+- **ETT** is the only one of these with a designated forecasting target.
+- **Tennessee Eastman**: the 11 `xmv` columns are what the controllers set,
+  so they are the natural covariates; the 41 `xmeas` columns are what the
+  plant does in response. The column names were not read from the archive
+  for this report (it is 1.4 GB of R data); they are as the source describes
+  them.
+- **Micromill caster**: the README names no target. `Pyrometer reading (K)`,
+  the strand surface temperature after cooling, is the outcome the other
+  sensors lead to, and `Mold level (mm)` is the controlled quantity. Casting
+  speed and the water flows are operator or controller settings.
+- **BATADAL and SKAB** (if used): drop the label columns, and for BATADAL
+  consider leaving out the hours under attack, since the sensor values there
+  are partly falsified.
+
+### IND-Eval
+
+IND-Eval marks every channel with a role. Read from the downloaded files:
+
+| Source | Targets | Covariates |
+|---|---|---|
+| 3W | Every channel that survives cleaning, per well: pressures `P-TPT`, `P-PDG`, `P-MON-CKP`, `P-JUS-CKP`, `P-JUS-CKGL`, temperatures `T-TPT`, `T-PDG`, `T-JUS-CKP`, `T-MON-CKP`, gas-lift flow `QGL` | None |
+| Electricity | `consumption_kw`, each meter a series of its own | None |
+| Mesa del Sol | All 15 channels (power, voltage, frequency, temperature) | None |
+| MetroPT-3 | `TP3`, `TP2`, `Motor_current`, `Oil_temperature`, `H1` | None |
+| NEATS | Up to 12 drilling channels per well (`STANDPIPE_PRESSURE`, `HOOKLOAD`, `SURFACE_TORQUE`, `FLOW_OUT`, `SURFACE_WOB`, `MUD_DENSITY_IN`, `MUD_DENSITY_OUT`, `ECD`, `DOWNHOLE_ANNULAR_PRESSURE`, `SURFACE_RPM`, `BIT_DEPTH`, `ROP`) | None |
+| PRONTO | 12 process responses (`Riser outlet P`, `Mixture zone P`, `Gas flow (top sep)`, `Liquid flow (top sep)`, `P topsep`, `P_3phase`, `Air P`, `Air T`, `Water T`, `Water Density`, `Water level`, `Water coalescer`) | `Air In`, `Water In`, `Air Valve`: set by the operator, known in advance |
+| Solar | `power_mw`, each plant a series of its own | None |
+| Tablet compression | `main_comp`, `tbl_fill`, `SREL`, `stiffness`, `ejection` | None. `tbl_speed` and `fom` exist in the original data and are not in IND-Eval's files |
+
+PRONTO is the only IND-Eval source with covariates. Everywhere else every
+channel is a target, so "one target, the rest covariates" has to be chosen
+by us; the source gives no preference.
+
+## What was checked and how
+
+- Licence fields were read from the publishers' own records: GitHub (ETT,
+  SKAB, 3W), Zenodo (Kelmarsh, PRONTO), Dryad (Mesa del Sol), figshare and
+  KiltHub (tablet compression, caster), Harvard Dataverse and Kaggle
+  (Tennessee Eastman, SKAB), the UCI page (MetroPT-3), batadal.net and
+  nopta.gov.au.
+- Not checked at the publisher: Electricity (UCI 321) and NREL Solar. Their
+  licences are as IND-Eval states them.
+- Column names were read from the files in `data/00_public`,
+  `benchmarks/micromill-caster` and `benchmarks/IND-Eval/data`, except for
+  Tennessee Eastman.
+- The other files in `data/00_public` (energy, ride sharing, cloud metrics,
+  the small classic series and others) are not covered.
+- Licences can change. The check is of the versions online on 2026-11-29,
+  not necessarily of the versions that were downloaded earlier.
+
+## Sources
+
+- MetroPT-3: <https://archive.ics.uci.edu/dataset/791/metropt+3+dataset>
+- Kelmarsh: <https://doi.org/10.5281/zenodo.7212475>
+- ETT: <https://github.com/zhouhaoyi/ETDataset>
+- BATADAL: <https://www.batadal.net/data.html>
+- SKAB: <https://github.com/waico/SKAB>,
+  <https://www.kaggle.com/datasets/yuriykatser/skoltech-anomaly-benchmark-skab>
+- Tennessee Eastman: <https://doi.org/10.7910/DVN/6C3JR1>,
+  <https://www.kaggle.com/datasets/averkij/tennessee-eastman-process-simulation-dataset>
+- IND-Eval: <https://huggingface.co/datasets/cognitedata/IND-Eval>
+- 3W: <https://github.com/petrobras/3W>
+- Mesa del Sol: <https://doi.org/10.5061/dryad.fqz612jzb>
+- NEATS: <https://public.neats.nopta.gov.au>, <https://www.nopta.gov.au/copyright.html>
+- PRONTO: <https://doi.org/10.5281/zenodo.1341583>
+- Tablet compression: <https://doi.org/10.6084/m9.figshare.c.5645578.v1>
+- Micromill caster: <https://doi.org/10.1184/R1/33432847.v1>
