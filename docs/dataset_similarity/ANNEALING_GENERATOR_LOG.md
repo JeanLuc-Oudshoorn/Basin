@@ -26,6 +26,12 @@ for IND-Eval and 0.59 for the public datasets (first version: 0.94, 0.95,
 0.91). The score is the mean of two AUCs on about 10,000 tables; how it is
 measured is in "How a trial is judged" below.
 
+![Fifteen benchmark series and fifteen tables of the annealing generator](annealing_generator_examples.png)
+
+Fifteen benchmark series (top) and fifteen targets of tables drawn through
+the generator as it now is (bottom), both picked at random; the latest 512
+points of each.
+
 **What made the difference**
 
 | Step | Score |
