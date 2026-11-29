@@ -8,7 +8,7 @@ should be as hard as possible to tell from the series of the benchmarks
 
 ## Summary
 
-Eleven trials. Shown one generated series and one benchmark series, a
+Twelve trials. Shown one generated series and one benchmark series, a
 classifier now picks the benchmark series about 65 times in 100 (0.64 on the
 measure used throughout this log, about 0.66 for tables as the generator
 hands them out; point 5 below). A coin picks it 50 times; against the main
@@ -39,7 +39,8 @@ measured is in "How a trial is judged" below.
 Writing systems by hand did little on its own: each was narrow and a little
 off, and a classifier with 56 descriptors notices. Choosing among the draws
 did most. Not kept: a wider view for the test (trial 4), another split of
-the work between its stages (trial 7), a fourth round of refining (trial 11).
+the work between its stages (trial 7), a fourth round of refining (trial 11),
+a stricter second stage (trial 12).
 
 **What is left**
 
@@ -75,7 +76,8 @@ Of the kept tables 56% are tables of the main generator, 10% casting lines,
    0.6360, embeddings 0.6323); 3,000 of the pool's kept candidates score
    0.6214. So read the pool scores as about 0.01 too low: for 10,000 tables
    drawn through the generator about 0.66 is to be expected. That was not
-   measured; it would take an hour and a quarter.
+   measured; it would take an hour and a quarter. A stricter test widens
+   this gap (trial 12).
 6. **Ranges and test belong together.** The fitted test
    (`annealing_filter/`) corrects what the generator draws with the ranges of
    `annealing_settings.json`. After changing a system or a range, the pool
@@ -154,7 +156,7 @@ From trial 1 on, the 10,000 tables are the candidates of a pool of 200,000
 draws that the acceptance test keeps, each weighed by classifiers that did
 not train on it. Drawing 10,000 tables through the generator itself gives the
 same kind of table but takes twenty draws for each; that is done as a check
-(trials 1 and 5, and at the end). The number of tables matters: a classifier
+(trials 1, 5 and 12, and for the summary). The number of tables matters: a classifier
 with fewer generated tables to learn from tells them less well, so 3,000
 tables score about 0.02 lower than 10,000 of the same kind. Only trials of
 the same size compare.
@@ -182,6 +184,7 @@ For reference, under this protocol:
 | 9 | Refine by full weights; main-generator share up to 45%; a casting line that holds its settings | 0.6478 | 0.6580 | 0.6377 | 0.6528 | 0.7252 | 0.5959 | Kept (-0.0113) |
 | 10 | Refine again; meters, air compressor and grid area tuned against their counterparts | 0.6438 | 0.6528 | 0.6348 | 0.6524 | 0.7216 | 0.5850 | Kept (-0.0040) |
 | 11 | Refine a fourth time; weather station, building and oil well tuned | 0.6458 | 0.6563 | 0.6353 | 0.6607 | 0.7269 | 0.5780 | Discarded (+0.0020) |
+| 12 | A stricter second stage (keeps 2 in 10), drawn through the generator, 1,500 tables | 0.6010 | 0.6114 | 0.5907 | 0.6307 | 0.6657 | 0.5444 | Discarded (-0.0052 against 0.6062 at this size, for twice the draws; not comparable with the rows above) |
 
 ### 0. First version
 
@@ -320,3 +323,27 @@ The same again: refine from the pool of trial 10 (394 ranges and chances) and th
 Score 0.6438 to 0.6458: no gain, within what two pools of one generator differ by. The generator draws ever more of what the test wants (after the first stage the pool's weights are worth 1,952 equal candidates, against 793), but the kept tables are not harder to tell. Discarded: ranges, mix and the fitted test are those of trial 10 again.
 
 This is where refining and tuning stop paying. What is left needs systems that are closer to the tight groups of benchmark series, which is work on their structure, one system at a time.
+
+### 12. A stricter second stage
+
+The second stage keeps 4 in 10 of what the first lets through. Keeping fewer is a matter of one number (its cap), with no refitting. On the kept candidates of trial 10's pool, at equal numbers of tables:
+
+| Second stage keeps | Tables | Score | Descriptors | Embeddings |
+|---|---|---|---|---|
+| 4 in 10 | 4,900 | 0.6309 | 0.6382 | 0.6236 |
+| 2 in 10 | 4,933 | 0.6158 | 0.6397 | 0.5919 |
+| 4 in 10 | 2,450 | 0.6206 | 0.6218 | 0.6194 |
+| 1 in 10 | 2,501 | 0.5957 | 0.6247 | 0.5666 |
+
+That looks like a clear gain for twice or four times the draws. Drawn through the generator it is not:
+
+| 1,500 tables | Score | Descriptors | Embeddings |
+|---|---|---|---|
+| Through the generator, second stage keeps 4 in 10 | 0.6062 | 0.6006 | 0.6118 |
+| Through the generator, second stage keeps 2 in 10 | 0.6010 | 0.6114 | 0.5907 |
+| Pool's kept candidates, 4 in 10 | 0.5997 | 0.5993 | 0.6001 |
+| Pool's kept candidates, 2 in 10 | 0.5843 | 0.6028 | 0.5658 |
+
+Through the generator the stricter stage gains 0.005, for 42 draws per kept table instead of 21 (1,500 tables took 22 minutes): the embeddings are matched better and the descriptors worse. With so few tables 0.005 is no more than two samples may differ by (parts of 3,000 tables of one sample differ by 0.003). The stricter the choice among the pool's candidates, the more the pool flatters it: the gap between pool and generator grows from 0.007 to 0.017. Discarded, and the option removed.
+
+The lesson for reading this log: comparisons between trials are fair, because all are measured the same way on a pool, but the last word on how good the tables are is a sample drawn through the generator.
