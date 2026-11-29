@@ -66,6 +66,8 @@ def main():
                 key: summary[key]
                 for key in (
                     "tables",
+                    "generated_tables",
+                    "real_tables",
                     "tables_by_category",
                     "drawn_tables",
                     "natural_share",

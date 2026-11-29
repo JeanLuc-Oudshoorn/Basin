@@ -179,6 +179,11 @@ checksum of the weights.
   second, **`set.acceptance`** is `full` (default) or `descriptors`: how much
   of that generator's acceptance test runs, which decides how long drawing
   takes and how close the tables come. See the README of `src/10_annealing`.
+- **`set.real_data`** (optional) names a collection of real recorded series
+  (`src/01_data_generation/real_data_tables.py`). All its tables join the
+  set, next to the generated ones and in the same form. `set.tables` counts
+  generated tables only and may then be 0. See the README of
+  `src/10_annealing`.
 - **`start.weights`**: `best` (the validated weights the holdout test uses) or
   `last` (the weights after the final update). `start.checkpoint` names another
   checkpoint than the base configuration's `latest_checkpoint.pt`.

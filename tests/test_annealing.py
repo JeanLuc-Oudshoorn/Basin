@@ -16,12 +16,18 @@ import pandas as pd
 import torch
 
 ROOT = Path(__file__).resolve().parents[1]
-for stage in ("03_transforming_input_data", "05_model_training", "10_annealing"):
+for stage in (
+    "01_data_generation",
+    "03_transforming_input_data",
+    "05_model_training",
+    "10_annealing",
+):
     sys.path.insert(0, str(ROOT / "src" / stage))
 import anneal
 import annealing_experiment as experiments
 import annealing_set
 import annealing_start
+import real_data_tables
 from table_categories import (
     category_thresholds,
     matching_categories,
@@ -57,7 +63,13 @@ class TemporaryRoot:
         (root / "configs/config.json").write_text(json.dumps(base), encoding="utf-8")
         self.patches = [
             patch.object(module, "ROOT", root)
-            for module in (experiments, annealing_set, annealing_start, anneal)
+            for module in (
+                experiments,
+                annealing_set,
+                annealing_start,
+                anneal,
+                real_data_tables,
+            )
         ]
         for item in self.patches:
             item.start()
@@ -118,6 +130,12 @@ class RecipeTests(unittest.TestCase):
             "without": {"training": {"resume": "results/model/training/x.pt"}},
             "Unknown recipe fields": {"sets": {}},
             "start.weights": {"start": {"weights": "average"}},
+            # No generated tables only together with real ones, and then no mix.
+            "at least 10": {"set": dict(recipe()["set"], tables=0)},
+            "without generated tables": {
+                "set": dict(recipe()["set"], tables=0, real_data="real_v1")
+            },
+            "set.real_data": {"set": dict(recipe()["set"], real_data="../x")},
         }
         for message, change in cases.items():
             with self.subTest(message), self.assertRaisesRegex(ValueError, message):
@@ -243,6 +261,70 @@ class AnnealingSetTests(unittest.TestCase):
             frame = pd.read_parquet(root / tables.source.iloc[0])
             self.assertEqual(list(frame.columns[:2]), ["time_index", "outcome"])
             self.assertFalse(frame.isna().any().any())
+
+    def real_collection(self, name="plant"):
+        rng = np.random.default_rng(5)
+        values = rng.normal(size=(4500, 4)).cumsum(axis=0)
+        stretch = real_data_tables.Stretch("plant", "run", list("abcd"), values)
+        return real_data_tables.build(
+            name, readers={"plant": lambda: [stretch]}, progress=lambda m: None
+        )
+
+    def test_real_tables_join_the_generated_ones_in_one_folder(self):
+        wanted = dict(recipe()["set"], name="mixed", real_data="plant")
+        chosen = experiments.validate_recipe(recipe(set=wanted))
+        only = experiments.validate_recipe(
+            recipe(
+                set={
+                    "name": "real_only",
+                    "tables": 0,
+                    "seed": 3,
+                    "mix": {"standard": 1.0},
+                    "real_data": "plant",
+                }
+            )
+        )
+        with TemporaryRoot() as root:
+            with self.assertRaisesRegex(FileNotFoundError, "real_data_tables.py"):
+                self.build(root, chosen)
+            self.assertFalse(experiments.set_directory("mixed").exists())
+            collection = self.real_collection()
+            summary, base = self.build(root, chosen)
+            directory = experiments.set_directory("mixed")
+            tables = pd.read_parquet(directory / "tables.parquet")
+            self.assertEqual(summary["generated_tables"], 16)
+            self.assertEqual(summary["real_tables"], collection["tables"])
+            self.assertEqual(
+                tables.category.value_counts().to_dict(),
+                {"standard": 8, "flat": 4, "smooth": 4, "real_data": 9}
+                | {"real_data": collection["tables"]},
+            )
+            # One dated folder holds both kinds, and each table has the same form.
+            on_disk = sorted(
+                path.relative_to(root).as_posix()
+                for path in directory.glob(
+                    f"generated/{summary['date']}/*/data.parquet"
+                )
+            )
+            self.assertEqual(on_disk, sorted(tables.source))
+            for source in tables.source:
+                frame = pd.read_parquet(root / source)
+                self.assertEqual(list(frame.columns[:2]), ["time_index", "outcome"])
+                self.assertTrue(
+                    all(c.startswith("covariate_") for c in frame.columns[2:])
+                )
+                self.assertLessEqual(len(frame), 2056)
+            self.assertEqual(
+                summary["definition"]["real_tables_sha256"], collection["sha256"]
+            )
+            self.assertEqual(self.build(root, chosen)[0], summary)
+            # Real tables alone are a set too.
+            alone, _ = self.build(root, only)
+            self.assertEqual(alone["tables"], collection["tables"])
+            self.assertEqual(alone["generated_tables"], 0)
+            self.assertEqual(
+                alone["tables_by_category"], {"real_data": alone["tables"]}
+            )
 
     def test_set_has_the_requested_mix_of_fresh_tables(self):
         chosen = experiments.validate_recipe(recipe())

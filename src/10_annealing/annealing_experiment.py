@@ -16,6 +16,7 @@ import copy
 import hashlib
 import json
 import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -124,9 +125,13 @@ def validate_recipe(recipe):
         "categories",
         "generator",
         "acceptance",
+        "real_data",
     }
     if unknown:
         raise ValueError(f"Unknown set fields: {sorted(unknown)}")
+    real_data = chosen.get("real_data")
+    if real_data is not None:
+        _name(real_data, "set.real_data")
     tables, seed, mix = chosen.get("tables"), chosen.get("seed"), chosen.get("mix")
     source = chosen.get("generator", GENERATORS[0])
     if source not in GENERATORS:
@@ -136,8 +141,18 @@ def validate_recipe(recipe):
         raise ValueError(f"set.acceptance must be one of {', '.join(ACCEPTANCE)}")
     if "acceptance" in chosen and source == GENERATORS[0]:
         raise ValueError("set.acceptance belongs to the real_data_imitation generator")
-    if isinstance(tables, bool) or not isinstance(tables, int) or tables < 10:
-        raise ValueError("set.tables must be an integer of at least 10")
+    # `tables` counts generated tables. With real tables in the set there may
+    # be none, and then there is nothing to choose a mix from.
+    if real_data is not None and tables == 0 and not isinstance(tables, bool):
+        if mix != {STANDARD: 1} or "generator" in chosen or "acceptance" in chosen:
+            raise ValueError(
+                "A set without generated tables (set.tables 0) takes "
+                'mix {"standard": 1.0} and names no generator'
+            )
+    elif isinstance(tables, bool) or not isinstance(tables, int) or tables < 10:
+        raise ValueError(
+            "set.tables must be an integer of at least 10 (or 0 with set.real_data)"
+        )
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError("set.seed must be a non-negative integer")
     thresholds = category_thresholds(chosen.get("categories"))
@@ -185,6 +200,9 @@ def validate_recipe(recipe):
             # definition of the sets made before this choice existed is unchanged.
             **({} if source == GENERATORS[0] else {"generator": source}),
             **({} if acceptance == ACCEPTANCE[0] else {"acceptance": acceptance}),
+            # A collection of real recorded series, as tables of the same
+            # shape (src/01_data_generation/real_data_tables.py).
+            **({} if real_data is None else {"real_data": real_data}),
         },
         "start": {
             "checkpoint": start.get("checkpoint"),
@@ -217,9 +235,24 @@ def pipeline_digest(base):
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
 
 
+def real_tables():
+    """The module that makes and describes collections of real tables."""
+    path = str(ROOT / "src/01_data_generation")
+    if path not in sys.path:
+        sys.path.insert(0, path)
+    import real_data_tables
+
+    return real_data_tables
+
+
 def set_definition(recipe, base):
     """Everything that decides which tables a set holds and how they are indexed."""
-    return {"set": recipe["set"], "pipeline_sha256": pipeline_digest(base)}
+    definition = {"set": recipe["set"], "pipeline_sha256": pipeline_digest(base)}
+    if "real_data" in recipe["set"]:
+        # The name alone would not notice a collection that was made again.
+        collection = real_tables().load_collection(recipe["set"]["real_data"])
+        definition["real_tables_sha256"] = collection["sha256"]
+    return definition
 
 
 def quotas(tables, mix):

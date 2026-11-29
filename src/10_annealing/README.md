@@ -26,6 +26,7 @@ uv run python src/10_annealing/compare_holdout.py --experiment flat25_lr1e-5
 | `annealing_set.py` | drawing tables from the training generator in a chosen mix |
 | `table_categories.py` | the rules that define `flat` and `smooth` |
 | `annealing_start.py` | reading the start weights and handing them to the trainer |
+| `../01_data_generation/real_data_tables.py` | real recorded series as tables of the generators' form (CPU) |
 
 ## Tables that imitate real data
 
@@ -81,3 +82,73 @@ The real series the generator is fitted to are the reference series of stage
 also the data Basin is benchmarked on, so after annealing on such a set,
 results on those benchmarks no longer measure how the model does on data it
 was not tuned for.
+
+## Real recorded series in a set
+
+A set can also hold real data. The real series are first written once as a
+collection of tables in the form the generators write (`time_index`,
+`outcome`, up to six `covariate_NN` columns, at most 2,056 rows):
+
+```powershell
+uv run python src/01_data_generation/real_data_tables.py --name real_v1
+```
+
+A recipe then names the collection. All its tables are copied into the set's
+folder of generated tables, so transform, patch indexing and training treat
+both kinds alike:
+
+```json
+"set": {"name": "real_v1_imitation_20k", "tables": 20000, "seed": 3,
+        "mix": {"standard": 1.0},
+        "generator": "real_data_imitation", "real_data": "real_v1"}
+```
+
+`tables` and `mix` are about the generated tables only. With `"tables": 0`
+the set holds the real tables alone. `configs/annealing/real_data.json` is
+such a recipe, `configs/annealing/real_data_and_imitation.json` one with
+both. In the set's `tables.parquet` real tables have the category
+`real_data`.
+
+The collection `real_v1` (21,415 tables, 40.7 million rows, 5.5 minutes to
+make):
+
+| Source | Tables | From |
+|---|---|---|
+| Mesa del Sol | 5,745 | IND-Eval windows, 10-second data |
+| Electricity | 4,055 | IND-Eval windows, 15-minute data |
+| 3W | 3,950 | IND-Eval windows |
+| NEATS | 2,261 | IND-Eval windows |
+| MetroPT-3 | 1,761 | `data/00_public`, the whole recording |
+| Tablet compression | 1,383 | IND-Eval windows |
+| Solar | 959 | IND-Eval windows, 10-minute data |
+| Kelmarsh | 931 | `data/00_public/Kelmarsh_SCADA_*`, 54 sensors of six turbines |
+| Micromill caster | 186 | `benchmarks/micromill-caster` |
+| ETT | 68 | `data/00_public`, ETTm1 and ETTm2 |
+| BATADAL | 68 | `data/00_public`, without the hours marked as attacks |
+| PRONTO | 48 | IND-Eval windows |
+
+How the tables are made:
+
+- **No value twice.** A recording is cut into consecutive pieces of at most
+  2,056 rows. IND-Eval's overlapping windows are first put back together
+  into the stretch they were cut from; of the files for different forecast
+  lengths the one that gives the longest stretch is used. Copies of a
+  recording at a coarser step (hourly electricity, ETTh) are left out.
+- **One outcome, up to six covariates.** The channels of a piece are dealt
+  into tables at random, each channel into one table. ETT names its outcome
+  (`OT`). On/off signals and operator settings (MetroPT-3's digital signals,
+  BATADAL's pump states, PRONTO's inputs) are covariates only.
+- **Left out of a piece:** channels that do not vary, and channels with
+  fewer than half of their values as an outcome (a tenth as a covariate).
+  Missing values that remain are kept, as in generated tables.
+
+`data/01_real_tables/<name>/tables.parquet` lists for every table the source,
+the stretch and rows it was cut from, and the real names of its columns.
+`--sources` limits a collection to some sources. A collection is never
+overwritten; a changed selection gets a new name, and a set is tied to the
+content of the collection it was built from.
+
+Not in the collection: SKAB (licence), and the Tennessee Eastman data (R
+data files, which need a package the project does not have). Licences and
+the credit each source asks for are in
+[docs/data_licenses](../../docs/data_licenses/README.md).
