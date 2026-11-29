@@ -94,6 +94,7 @@ try:
         sample_observation,
         sample_row_gaps,
     )
+    from .operational_patterns import TREND_SPREAD
     from .plant_mechanisms import (
         DEFAULT_PLANT_WEIGHTS,
         LIFECYCLE_KINDS,
@@ -112,6 +113,7 @@ except ImportError:
         sample_observation,
         sample_row_gaps,
     )
+    from operational_patterns import TREND_SPREAD
     from plant_mechanisms import (
         DEFAULT_PLANT_WEIGHTS,
         LIFECYCLE_KINDS,
@@ -471,6 +473,12 @@ class OperationalSCMGenerator:
         missingness_weights=None,
         nonseasonal_wander_probability=0.0,
         seasonal_wander_probability=0.0,
+        resolution_probability=0.0,
+        damping_probability=0.0,
+        volatility_burst_share=0.0,
+        trending_pattern_probability=0.0,
+        calendar_periods=False,
+        cycle_jitter_probability=0.0,
         reject_constant_outcome=False,
     ):
         settings = locals().copy()
@@ -569,6 +577,11 @@ class OperationalSCMGenerator:
             "missingness_probability",
             "nonseasonal_wander_probability",
             "seasonal_wander_probability",
+            "resolution_probability",
+            "damping_probability",
+            "volatility_burst_share",
+            "trending_pattern_probability",
+            "cycle_jitter_probability",
         ):
             if not 0 <= settings[name] <= 1:
                 raise ValueError(f"{name} must lie in [0, 1]")
@@ -738,6 +751,7 @@ class OperationalSCMGenerator:
             raise ValueError("max_prehistory_rows must be an integer of at least 64")
         self.max_prehistory_rows = max_prehistory_rows
         self.reject_constant_outcome = bool(reject_constant_outcome)
+        self.calendar_periods = bool(calendar_periods)
         for attribute, defaults, overrides in (
             ("plant_weights", DEFAULT_PLANT_WEIGHTS, plant_weights),
             ("artifact_weights", DEFAULT_ARTIFACT_WEIGHTS, artifact_weights),
@@ -1600,9 +1614,22 @@ class OperationalSCMGenerator:
         r = self.rng
         capacity = min(self.max_lag_count, self.max_lag)
         roles = {1: "recent"}
-        candidates = [
-            p for p in (8, 12, 24, 48, 96, 168) if p <= min(self.max_lag, rows // 3)
-        ]
+        # Cycle lengths of recorded data: a day at the common sampling rates
+        # (24, 48, 96, 144, 288 points), a week (7, 168), a year (12).
+        cycle_weights = dict.fromkeys((8, 12, 24, 48, 96, 168), 1.0)
+        if self.calendar_periods:
+            cycle_weights = {
+                7: 1.0,
+                8: 1.0,
+                12: 1.0,
+                24: 4.0,
+                48: 2.0,
+                96: 3.0,
+                144: 2.0,
+                168: 1.0,
+                288: 1.0,
+            }
+        candidates = [p for p in cycle_weights if p <= min(self.max_lag, rows // 3)]
         distant = [p for p in range(8, self.max_lag + 1) if p not in candidates]
         if capacity > 1 and distant and r.random() < self.long_lag_probability:
             roles[int(r.choice(distant))] = "rare_long"
@@ -1635,7 +1662,12 @@ class OperationalSCMGenerator:
                 len(candidates),
                 int(r.choice([1, 2, 3], p=[0.80, 0.16, 0.04])),
             )
-            seasonal = sorted(r.choice(candidates, number, replace=False).tolist())
+            chances = np.array([cycle_weights[p] for p in candidates])
+            seasonal = sorted(
+                r.choice(
+                    candidates, number, replace=False, p=chances / chances.sum()
+                ).tolist()
+            )
             roles.update({p: "seasonal" for p in seasonal})
         lags = sorted(roles)
         return lags, [roles[p] for p in lags], seasonal
@@ -2260,7 +2292,31 @@ class OperationalSCMGenerator:
             if share > 0 and (model["trend_free"] or r.random() < share):
                 model["plant"] = sample_plant(r, model["rows"], weights, next_index)
                 next_index += len(model["plant"]["exports"])
-        columns = [{"name": "outcome", "discrete": False}]
+        if (
+            not model["trend_free"]
+            and "plant" not in model
+            and self.trending_pattern_probability
+            and r.random() < self.trending_pattern_probability
+        ):
+            # A pattern that rides on the table's trend: a load that grows, a
+            # setpoint that drifts. The trend's whole change is sized against
+            # the pattern's usual spread.
+            weights = {
+                family: self.plant_weights[family]
+                for family in TREND_SPREAD
+                if self.plant_weights.get(family, 0) > 0
+            }
+            if weights:
+                plant = sample_plant(r, model["rows"], weights, next_index)
+                plant["trend_gain"] = TREND_SPREAD[plant["family"]] * self._log_uniform(
+                    0.5, 6
+                )
+                model["plant"] = plant
+                next_index += len(plant["exports"])
+        # A random walk stays one in the record: a response time would make
+        # its next change predictable from its last.
+        walk = model.get("plant", {}).get("family") == "random_walk"
+        columns = [{"name": "outcome", "discrete": False, "exact": walk}]
         columns += [
             {"name": n["name"], "discrete": n["kind"] not in ("process", "formula")}
             for n in nodes
@@ -2274,6 +2330,8 @@ class OperationalSCMGenerator:
             self.redundant_sensor_probability
             or self.measurement_probability
             or self.missingness_probability
+            or self.resolution_probability
+            or self.damping_probability
         ):
             observation = sample_observation(
                 r,
@@ -2282,6 +2340,8 @@ class OperationalSCMGenerator:
                     "next_index": next_index,
                     "redundant_sensor_probability": self.redundant_sensor_probability,
                     "measurement_probability": self.measurement_probability,
+                    "resolution_probability": self.resolution_probability,
+                    "damping_probability": self.damping_probability,
                     "artifact_weights": self.artifact_weights,
                     "missingness_probability": self.missingness_probability,
                     "missingness_weights": self.missingness_weights,
@@ -2312,6 +2372,8 @@ class OperationalSCMGenerator:
         r = self.rng
         if r.random() < self.variance_dynamics_probability:
             mode = str(r.choice(["growth", "cyclic", "regime"], p=[0.6, 0.2, 0.2]))
+            if r.random() < self.volatility_burst_share:
+                mode = "bursts"
             node["volatility"] = {
                 "mode": mode,
                 "duration": rows,
@@ -2324,6 +2386,13 @@ class OperationalSCMGenerator:
                 "phase": float(r.uniform(-np.pi, np.pi)),
                 "change_fraction": float(r.uniform(0.25, 0.75)),
             }
+            if mode == "bursts":
+                # Calm and busy stretches that come and go, not one change.
+                node["volatility"].update(
+                    burst_tau=self._log_uniform(5, 300),
+                    burst_depth=float(r.uniform(0.4, 1.3)),
+                    seed=int(r.integers(0, 2**63)),
+                )
         if trend_free:
             for key in (
                 "slope",
@@ -2392,6 +2461,15 @@ class OperationalSCMGenerator:
             season["period"] = float(min(season["period"], max(6, rows / 3)))
             if is_outcome:
                 season["amplitude"] = max(0.6, season["amplitude"])
+            if (
+                self.cycle_jitter_probability
+                and r.random() < self.cycle_jitter_probability
+            ):
+                # No two cycles are equally large: a cloudy day, a busy shift.
+                season["cycle_jitter"] = {
+                    "depth": self._log_uniform(0.05, 0.6),
+                    "seed": int(r.integers(0, 2**63)),
+                }
             season["harmonics"] = [
                 {
                     "order": k,
@@ -3101,6 +3179,15 @@ class OperationalSCMGenerator:
                 * plant["output_gain"]
                 * channels[plant["outcome_channel"]]
             )
+            peak = float(np.abs(trend_values).max())
+            if plant.get("trend_gain") and peak > 0:
+                physical = physical + (
+                    outcome["scale"]
+                    * abs(plant["output_gain"])
+                    * plant["trend_gain"]
+                    * trend_values
+                    / peak
+                )
         data = {"time_index": np.arange(rows), "outcome": physical[warmup:]}
         for node in model["nodes"]:
             if node["visible"]:
@@ -3168,6 +3255,14 @@ class OperationalSCMGenerator:
                     progress >= volatility["change_fraction"],
                     volatility["log_change"],
                     0,
+                )
+            elif mode == "bursts":
+                persistence = math.exp(-1 / volatility["burst_tau"])
+                burst_rng = np.random.default_rng(volatility["seed"])
+                shocks = burst_rng.normal(0, math.sqrt(1 - persistence**2), len(time))
+                shocks[0] = burst_rng.normal()
+                log_scale = volatility["burst_depth"] * lfilter(
+                    [1.0], [1.0, -persistence], shocks
                 )
             else:
                 raise ValueError(f"Unknown volatility mode: {mode}")
@@ -3257,6 +3352,14 @@ class OperationalSCMGenerator:
             )
             envelope *= 1 + s.get("alternation", 0) * np.cos(phase / 2)
             envelope *= np.exp(np.clip(s.get("growth", 0) * time, -3, 3))
+            jitter = s.get("cycle_jitter")
+            if jitter:
+                cycle = np.floor(phase / (2 * np.pi)).astype(int)
+                cycle -= cycle.min()
+                sizes = np.random.default_rng(jitter["seed"]).lognormal(
+                    0.0, jitter["depth"], int(cycle.max()) + 1
+                )
+                envelope = envelope * sizes[cycle]
             gate = s.get("gate")
             if gate:
                 cycle = np.floor(phase / (2 * np.pi)) + gate["shift"]

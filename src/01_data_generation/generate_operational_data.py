@@ -36,7 +36,7 @@ MAX_COVARIATE_LAG = (
 INSTANTANEOUS_PROBABILITY = 0.02  # Otherwise there is at least one timestep of delay.
 COVARIATE_DELAY_SCALE = 0.75  # Exponential scale; positive lag = 1 + floor(draw).
 # Additional outcome lags in 2..7: zero/one/two with probabilities 15/75/10%.
-VARIANCE_DYNAMICS_PROBABILITY = 0.2  # Noise envelope can change even with a flat mean.
+VARIANCE_DYNAMICS_PROBABILITY = 0.35  # Noise envelope can change even with a flat mean.
 VISIBLE_COVARIATE_LAMBDA = 1.3  # Poisson count, capped at available covariates.
 EDGE_PROBABILITY = 0.1  # Extra edges beyond randomly selected causal scaffolds.
 DIRECT_OUTCOME_PROBABILITY = 0.65  # At least two process parents when available.
@@ -49,7 +49,7 @@ NOISE_FREE_COVARIATE_PROBABILITY = (
     0.35  # Per process covariate; deterministic given its parents.
 )
 TREND_FREE_FRACTION = (
-    0.5  # Proposal share; incidental moderate trends are accepted as trending.
+    0.7  # Proposal share; incidental moderate trends are accepted as trending.
 )
 # Trending proposals qualify by linear or trend-shape R-squared > 0.15.
 # They include rising/falling, accelerating/decelerating, and permanent shock breaks.
@@ -195,7 +195,7 @@ LIFECYCLE_TREND_PROBABILITY = 0.35
 MAX_DOMINANT_DRIVERS = 2  # None disables the excitation budget.
 PERSISTENT_HIDDEN_PROBABILITY = 0.8
 SHARED_STATE_PROBABILITY = 0.2  # One categorical mode drives multiple channels.
-PLANT_PROBABILITY = 0.3
+PLANT_PROBABILITY = 0.85
 # A totalizer (running total of a flow) only counts up, so it is drawn for
 # TRENDING tables instead, with probability PLANT_PROBABILITY x its weight share.
 PLANT_WEIGHTS = {
@@ -208,6 +208,18 @@ PLANT_WEIGHTS = {
     "interlock": 0.08,
     "coupled_storage": 0.10,
     "rotating_machine": 0.10,
+    # Patterns of recorded operational data (operational_patterns.py). They
+    # take the place of a unit: the SCM outcome is their demand.
+    "held_value": 1.0,
+    "daily_load": 1.2,
+    "daylight": 0.3,
+    "duty_cycle": 0.4,
+    "random_walk": 0.4,
+    "smooth_drift": 0.7,
+    "counts": 0.5,
+    "staircase": 0.4,
+    "oscillation": 0.2,
+    "resource_use": 0.5,
 }
 # Recording layer, applied after simulation (see measurement_layer.py).
 REDUNDANT_SENSOR_PROBABILITY = 0.12  # Per table: 1-2 extra sensors on a signal.
@@ -219,6 +231,20 @@ MISSINGNESS_PROBABILITY = 0.15  # Per table: one missing-value mechanism (NaN).
 # start, early end, whole-logger outage, out-of-range values not reported.
 MISSINGNESS_WEIGHTS = {"mcar": 0.35, "mar": 0.25, "structural": 0.40}
 ROW_GAP_PROBABILITY = 0.04  # Rows absent from the file: the series jumps.
+# Stored resolution, per continuous column: a fixed number of distinct levels over the signal's range (measurement_layer.RESOLUTION_LEVELS).
+RESOLUTION_PROBABILITY = 0.6
+# Per continuous column: the reading follows the process with a response time of 0.7 to 15 points (a damped transmitter, or a logger that stores interval means).
+DAMPING_PROBABILITY = 0.3
+# Among the nodes whose noise changes size: the share in which calm and busy stretches come and go (the others grow, cycle or change once).
+VOLATILITY_BURST_SHARE = 0.5
+# Among the tables with a trend: the share in which an operational pattern rides on the trend (a growing load, a drifting setpoint).
+TRENDING_PATTERN_PROBABILITY = 0.5
+# Cycle lengths of the causal model's outcome follow the calendar at common
+# sampling rates (a day of 24, 48, 96, 144 or 288 points most often, a week of
+# 7 or 168), instead of six lengths with equal chances.
+CALENDAR_PERIODS = True
+# Per cycle of a season of the causal model: every repetition gets its own size (lognormal, spread 0.05 to 0.6).
+CYCLE_JITTER_PROBABILITY = 0.5
 # Resample tables whose outcome never moves (or moves by less than float32 can
 # hold). Flat STRETCHES inside a table (shutdown, stuck sensor, clipping) stay.
 REJECT_CONSTANT_OUTCOME = True
@@ -341,6 +367,12 @@ def generator_settings():
         missingness_weights=MISSINGNESS_WEIGHTS,
         nonseasonal_wander_probability=NONSEASONAL_WANDER_PROBABILITY,
         seasonal_wander_probability=SEASONAL_WANDER_PROBABILITY,
+        resolution_probability=RESOLUTION_PROBABILITY,
+        damping_probability=DAMPING_PROBABILITY,
+        volatility_burst_share=VOLATILITY_BURST_SHARE,
+        trending_pattern_probability=TRENDING_PATTERN_PROBABILITY,
+        calendar_periods=CALENDAR_PERIODS,
+        cycle_jitter_probability=CYCLE_JITTER_PROBABILITY,
         reject_constant_outcome=REJECT_CONSTANT_OUTCOME,
     )
 
