@@ -24,6 +24,7 @@ import math
 import uuid
 from datetime import date
 from pathlib import Path
+from statistics import NormalDist
 
 import numpy as np
 import pandas as pd
@@ -49,46 +50,129 @@ FILTER_POINTS = 512  # The acceptance test looks at the latest points of the out
 class RealismFilter:
     """The acceptance test: how much more like a benchmark series than like a draw.
 
-    A chain of classifiers (fitted by src/13_dataset_similarity/annealing_filter.py)
-    on the descriptors of the outcome. Each gives the odds that a series with
-    these descriptors is a benchmark series and not a generated one, given
-    the tables the classifiers before it let through; the product is the
-    weight of the table. A table is kept with a chance of weight / cap.
-    Nothing recorded is copied: a kept table is a table the generator drew.
+    Two stages, both fitted by src/13_dataset_similarity/annealing_filter.py.
+    The first looks at the descriptors of the outcome: a chain of classifiers,
+    each giving the odds that a series with these descriptors is a benchmark
+    series and not a generated one, given the tables the classifiers before
+    it let through. The product of the odds is the weight of the table, and
+    the table goes on with a chance of weight / cap. The second stage does the
+    same for the tables the first lets through, with the embedding a
+    forecasting model (Chronos-2) gives the outcome beside the descriptors. Nothing recorded is copied:
+    a kept table is a table the generator drew.
     """
 
-    def __init__(self, folder=FILTER_FOLDER):
+    def __init__(self, folder=FILTER_FOLDER, embeddings=None, device="cpu"):
+        import gzip
+
         import lightgbm
 
-        facts = json.loads((folder / "filter.json").read_text(encoding="utf-8"))
-        self.cap = float(facts["cap"])
-        self.boosters = [
-            lightgbm.Booster(model_file=str(folder / f"round_{index}.txt"))
-            for index in range(facts["rounds"])
-        ]
+        def stage(name, prefix):
+            """A stage as (cap, rounds of classifiers): one per fold of the fit."""
+            facts = json.loads((folder / name).read_text(encoding="utf-8"))
+            rounds = [
+                [
+                    lightgbm.Booster(
+                        model_str=gzip.decompress(
+                            (
+                                folder / f"{prefix}round_{index}_fold_{fold}.txt.gz"
+                            ).read_bytes()
+                        ).decode("utf-8")
+                    )
+                    for fold in range(facts["folds"])
+                ]
+                for index in range(facts["rounds"])
+            ]
+            return float(facts["cap"]), rounds
 
-    def weights(self, features):
+        self.cap, self.rounds = stage("filter.json", "")
+        fitted = (folder / "embedding.json").exists()
+        self.second = None  # The second stage: on when fitted, unless switched off.
+        if fitted if embeddings is None else embeddings:
+            cap, rounds = stage("embedding.json", "embedding_")
+            self.second = {"cap": cap, "rounds": rounds}
+        self.device, self._model = device, None
+
+    @staticmethod
+    def _odds(rounds, features, rng):
+        """The product over the rounds of the odds one classifier of the round gives.
+
+        Which classifier is drawn per round. The fit stores one per fold of
+        its data; a table is weighed as the fit weighed its candidates, by a
+        classifier that has not seen it, and no single classifier's mistakes
+        decide which tables are kept.
+        """
         result = np.ones(len(features))
-        for booster in self.boosters:
-            chance = np.clip(booster.predict(features), 1e-4, 1 - 1e-4)
+        for classifiers in rounds:
+            chosen = classifiers[int(rng.integers(len(classifiers)))]
+            chance = np.clip(chosen.predict(features), 1e-4, 1 - 1e-4)
             result *= chance / (1 - chance)
         return result
 
+    def weights(self, features, rng):
+        """First stage: the weight of tables by the descriptors of their outcome."""
+        return self._odds(self.rounds, features, rng)
 
-def outcome_descriptors(frame):
-    """The descriptors of the latest points of the outcome of a table, or None."""
+    def second_weights(self, seen, rng):
+        """Second stage: the weight of tables by embedding and descriptors, side by side."""
+        return self._odds(self.second["rounds"], seen, rng)
+
+    def embedding(self, values):
+        """The Chronos-2 embedding of the latest points of an outcome, as one row.
+
+        The model is the one the holdout stage compares Basin with
+        (configs/config.json), or the folder BASIN_ANNEALING_EMBEDDING_MODEL
+        names. It is loaded at the first table that reaches the second stage.
+        """
+        embeddings = _similarity_module("series_embeddings")
+        if self._model is None:
+            import os
+
+            import torch
+            from chronos import Chronos2Pipeline
+
+            torch.set_num_threads(
+                1
+            )  # One table at a time; the workers are the processes.
+            root = Path(__file__).resolve().parents[2]
+            folder = os.environ.get("BASIN_ANNEALING_EMBEDDING_MODEL")
+            if folder:
+                self._model = Chronos2Pipeline.from_pretrained(
+                    folder, device_map=self.device
+                )
+            else:
+                config = json.loads(
+                    (root / "configs" / "config.json").read_text(encoding="utf-8")
+                )
+                holdout = config["holdout"]
+                self._model = Chronos2Pipeline.from_pretrained(
+                    holdout["chronos"]["model_id"],
+                    revision=holdout["chronos"]["revision"],
+                    cache_dir=str(root / holdout["model_cache_dir"]),
+                    device_map=self.device,
+                )
+        window = np.asarray(values, dtype=np.float32)[None, :]
+        return embeddings.embed_windows(window, self._model, batch_size=1)
+
+
+def _similarity_module(name):
+    """A module of the dataset-similarity stage, which holds descriptors and embeddings."""
+    import importlib
     import sys
 
     folder = str(Path(__file__).resolve().parents[1] / "13_dataset_similarity")
     if folder not in sys.path:
         sys.path.insert(0, folder)
-    import series_features
+    return importlib.import_module(name)
 
+
+def outcome_view(frame):
+    """(latest points of the outcome, their descriptors as one row), or (None, None)."""
+    series_features = _similarity_module("series_features")
     values = frame["outcome"].to_numpy(dtype=np.float32)[-FILTER_POINTS:]
     found = series_features.describe(values)
     if found is None or len(values) < FILTER_POINTS:
-        return None
-    return np.array([[found[name] for name in series_features.FEATURES]])
+        return None, None
+    return values, np.array([[found[name] for name in series_features.FEATURES]])
 
 
 def _coloured(rng, length, memory):
@@ -128,7 +212,13 @@ def eq_per_cycle(p, parents, rng, n):
         sizes = rng.beta(max(0.05, p["a"]), max(0.05, p["b"]), count)
     elif p["law"] == "mixed":
         # Good cycles that are alike, and poor ones that each differ.
-        good = rng.random(count) < p["clear"]
+        # With a memory, good and poor cycles come in spells.
+        turn = rng.normal(0, 1, count + 40)
+        if p.get("spell"):
+            keep = min(0.98, p["spell"])
+            turn = lfilter([math.sqrt(1 - keep**2)], [1.0, -keep], turn)
+        clear = float(np.clip(p["clear"], 0.001, 0.999))
+        good = turn[40:] < NormalDist().inv_cdf(clear)
         poor = rng.beta(max(0.05, p["a"]), max(0.05, p["b"]), count)
         sizes = np.where(good, rng.uniform(min(p["clear_low"], 1.0), 1.0, count), poor)
     else:
@@ -398,7 +488,11 @@ def simulate(model):
 def settings_digest():
     """A checksum of what decides the tables: the shares and the tuned knobs."""
     content = {"version": 1, "weights": SYSTEM_WEIGHTS, "settings": SETTINGS}
-    return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+    digest = hashlib.sha256(json.dumps(content, sort_keys=True).encode())
+    if FILTER_FOLDER.is_dir():  # The fitted acceptance test decides the tables too.
+        for stored in sorted(FILTER_FOLDER.iterdir()):
+            digest.update(stored.read_bytes())
+    return digest.hexdigest()
 
 
 class AnnealingSCMGenerator:
@@ -416,6 +510,8 @@ class AnnealingSCMGenerator:
         settings=None,
         save_scm=False,
         realism_filter=None,
+        embedding_stage=None,
+        embedding_device="cpu",
     ):
         self.output_dir = Path(output_dir)
         self.rng = np.random.default_rng(seed)
@@ -439,7 +535,11 @@ class AnnealingSCMGenerator:
         # The acceptance test: on when it has been fitted, unless switched off.
         fitted = (FILTER_FOLDER / "filter.json").exists()
         wanted = fitted if realism_filter is None else realism_filter
-        self.filter = RealismFilter() if wanted else None
+        self.filter = (
+            RealismFilter(embeddings=embedding_stage, device=embedding_device)
+            if wanted
+            else None
+        )
         self.attempts, self._main = 0, None
 
     def _broad_table(self):
@@ -510,11 +610,21 @@ class AnnealingSCMGenerator:
                 continue
             if self.filter is None:
                 return model, frame
-            features = outcome_descriptors(frame)
+            values, features = outcome_view(frame)
             if features is None:
                 continue
-            if self.rng.random() < self.filter.weights(features)[0] / self.filter.cap:
-                return model, frame
+            weight = self.filter.weights(features, self.rng)[0]
+            if self.rng.random() >= weight / self.filter.cap:
+                continue
+            if self.filter.second is not None:
+                vector = self.filter.embedding(values)
+                if not np.isfinite(vector).all():
+                    continue
+                seen = np.concatenate([vector, features], axis=1)
+                weight = self.filter.second_weights(seen, self.rng)[0]
+                if self.rng.random() >= weight / self.filter.second["cap"]:
+                    continue
+            return model, frame
         raise RuntimeError("Could not draw a table that passes the acceptance test")
 
     def _write_table(self, model, frame, directory):

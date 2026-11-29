@@ -113,6 +113,9 @@ def sample(args):
         seeds = [int(s) for s in np.load(OUTPUT / "pool_kept.npy")]
         chosen = np.random.default_rng(args.seed).permutation(len(seeds))[: args.tables]
         windows, facts = redraw([seeds[i] for i in chosen], args.workers)
+        np.save(
+            folder / "seeds.npy", np.array([seeds[i] for i in chosen], dtype=np.uint64)
+        )
     else:
         windows, facts = draw(args.tables, args.seed, args.workers)
     np.save(folder / "windows.npy", windows)

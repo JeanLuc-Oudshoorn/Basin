@@ -61,6 +61,10 @@ For reference, under this protocol:
 |---|---|---|---|---|---|---|---|---|
 | 0 | First version: 18 kinds of system, shares after the benchmark mix | 0.9275 | 0.9508 | 0.9041 | 0.9448 | 0.9494 | 0.9069 | Starting point |
 | 1 | Named knobs with a tuning step, a share of main-generator tables, and an acceptance test (keeps 1 draw in 20) | 0.7300 | 0.6793 | 0.7807 | 0.7602 | 0.7760 | 0.6850 | Kept (-0.1975) |
+| 2 | Solar as two systems (hourly, ten-minute); orbit, air temperature and site demand rebuilt | 0.7286 | 0.6797 | 0.7776 | 0.7639 | 0.7823 | 0.6795 | Within noise, carried into 3 (-0.0014) |
+| 3 | Refine: ranges, chances and the mix of systems moved towards what the acceptance test keeps | 0.7194 | 0.6686 | 0.7703 | 0.7370 | 0.7750 | 0.6750 | Kept (-0.0106) |
+| 4 | Acceptance test also sees a sketch of the series (spectrum, autocorrelation, histograms) | 0.7316 | 0.6958 | 0.7675 | 0.7461 | 0.7883 | 0.6983 | Discarded (+0.0122) |
+| 5 | Second acceptance stage on the Chronos-2 embedding and the descriptors (first stage keeps 1 in 8, second 4 in 10) | 0.6662 | 0.6834 | 0.6491 | 0.6871 | 0.7389 | 0.6062 | Kept (-0.0532) |
 
 ### 0. First version
 
@@ -91,3 +95,53 @@ What is kept: 40% main-generator tables (one in ten of them passes), 12% casting
 The score falls from 0.9275 to 0.7300: on the descriptors, which the test works on, to 0.679; on the embeddings, which it does not see, to 0.781. The benchmark series still recognised as real most surely are solar (0.89) and the UCR series (0.86): the generator makes too little that resembles them.
 
 This trial was scored on the candidates of the pool that the test keeps, weighed by classifiers that did not train on them, and redrawn from their seeds. Drawing through the generator itself gives the same distribution but costs twenty draws per kept table. As a check, 6,000 tables were drawn that way: 0.7368 (descriptors 0.6930, embeddings 0.7806), the same within what a smaller sample and the refitted classifiers explain.
+
+### 2. The systems nothing resembled
+
+After trial 1 the benchmark series recognised most surely were the solar plants (the classifier gave them a 0.89 chance of being real) and the UCR series (0.86): tight groups of near-identical series that nothing in the generator resembled. Their systems were rebuilt from what such plants are.
+
+- **Solar** is now two systems, as the data is two recordings of the same plants: by the hour (ten lit hours a day, three weeks in a window) and every ten minutes (three and a half days). Dull days come in spells; broken cloud is deepest on dull days.
+- **Orbit** (the MARS series): the eclipse is short against the time the unit takes to cool, so the dip is a notch and not a floor; the unit warms again fast at first and then slowly, as shell and mass follow at their own speeds.
+- **Air temperature**: warmed fast by the sun, cooling slowly all night; how much a day warms follows the weather.
+- **Site demand**: a flat night, a quick climb in the morning, a long day with a dip at noon, rest days.
+
+Each was then tuned against its counterpart. The tuning step now picks its elite with a soft classifier (30 small trees): a sharp one tells every table and grades nothing.
+
+Solar fell to 0.84 and UCR to 0.82, but the score moved by 0.0014, which is within what two samples of one generator differ by. On its own this is not a success. It was carried into trial 3, which builds on it, and is kept with that trial.
+
+A trial is from here on scored on the candidates of a fresh pool of 200,000 that the acceptance test keeps (three rounds, 1 in 20).
+
+### 3. Draw what the test keeps
+
+The acceptance test rejects nineteen draws in twenty. What it keeps says what the generator should have drawn in the first place. A new step, `annealing_filter.py refine`, uses that: every candidate of the pool remembers the system it came from and the value every knob was drawn at; every range is moved halfway towards the values of the kept candidates, every chance halfway towards how often they took it, and the mix of systems halfway towards the mix among the kept. 516 ranges and chances moved. The main-generator share went from 19% to 30% of the draws, because its tables pass twice as often as the others.
+
+After a new pool and a new fit the candidates are easier to match (the weights of the pool are worth 580 equal candidates after three rounds, against 89), and the score falls from 0.7300 to 0.7194. Kept, together with the systems of trial 2.
+
+### 4. A wider view for the acceptance test
+
+The acceptance test sees only the 56 descriptors, and the embeddings stayed the easier way to tell the tables (0.77 against 0.67). The test was given a wider view of every series, cheap to compute: the power in bands of the spectrum, the autocorrelation at 21 lags, histograms of the values and of the steps, mean and spread of the window in parts; some ninety numbers beside the 56.
+
+On the same pool: descriptors 0.6686 to 0.6958, embeddings 0.7703 to 0.7675. The test spread its three rounds over more to match and matched the descriptors worse, and the embeddings did not notice. What the embedding classifier uses is not in a spectrum or a histogram. Discarded, and the code removed.
+
+### 5. A second stage that looks at embeddings
+
+If the embeddings are what tells the tables, the acceptance test has to look at embeddings. Embedding every draw would cost twenty model calls per kept table, so the test got a second stage that only the survivors of the first reach:
+
+1. First stage, as before, on the descriptors, but wider: it keeps 1 draw in 8 instead of 1 in 20.
+2. Second stage: the Chronos-2 embedding of the outcome's latest 512 points is computed (the model the holdout stage compares Basin with; about 0.1 s per table on a processor), and a chain of three classifiers gives the odds on the embedding and the descriptors side by side. It keeps 4 in 10.
+
+Together 1 draw in 20 is kept, as before. The second stage is fitted on the candidates the first keeps (`annealing_filter.py second`), and like the first it weighs every candidate by classifiers that did not train on it.
+
+Measured on the way:
+
+| Second stage | Score | Descriptors | Embeddings |
+|---|---|---|---|
+| none (trial 3; first stage 1 in 20) | 0.7194 | 0.6686 | 0.7703 |
+| embedding only, 2 rounds | 0.6782 | 0.7052 | 0.6512 |
+| embedding and descriptors, 2 rounds | 0.6729 | 0.6815 | 0.6643 |
+| embedding and descriptors, 3 rounds | 0.6662 | 0.6834 | 0.6491 |
+| embedding and descriptors, 4 rounds | 0.6691 | 0.6845 | 0.6536 |
+
+With the embedding alone the descriptors got worse, because the first stage is now wider; letting the second stage see the descriptors again takes that back. Three rounds are used. Kept: 0.7194 to 0.6662.
+
+What this costs: the generator needs the Chronos-2 model when it draws (on a processor by default; `embedding_stage=False` switches the stage off), and a kept table takes about 1.5 s of one processor core: some 20 draws and two or three embeddings.

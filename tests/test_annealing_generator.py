@@ -161,14 +161,14 @@ class SystemTests(unittest.TestCase):
         seen = {}
         rng = np.random.default_rng(0)
         knobs = Knobs(
-            rng, "solar_site", settings={"solar_site": {"panels": [3, 3]}}, seen=seen
+            rng, "solar_fine", settings={"solar_fine": {"plants": [3, 3]}}, seen=seen
         )
-        model = SYSTEMS["solar_site"](knobs)
-        panels = [n for n in model["nodes"] if n["name"].startswith("panel_")]
+        model = SYSTEMS["solar_fine"](knobs)
+        panels = [n for n in model["nodes"] if n["name"].startswith("plant_")]
         self.assertEqual(len(panels), 3)
-        self.assertEqual(seen["panels"], ("n", [1, 5]))
-        with_default = Knobs(np.random.default_rng(0), "solar_site", settings={})
-        self.assertGreaterEqual(with_default.n("panels", 1, 5), 1)
+        self.assertEqual(seen["plants"], ("n", [1, 4]))
+        with_default = Knobs(np.random.default_rng(0), "solar_fine", settings={})
+        self.assertGreaterEqual(with_default.n("plants", 1, 4), 1)
 
     def test_the_generator_writes_tables_like_the_main_one(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -216,13 +216,38 @@ class SystemTests(unittest.TestCase):
             self.assertFalse(frame.isna().any().any())
             self.assertGreaterEqual(len(frame), 640)
 
+    def test_the_second_stage_keeps_tables_by_their_embedding(self):
+        class EveryOther:
+            """Lets every table through the first stage and every other one through the second."""
+
+            cap, second, seen = 1.0, {"cap": 1.0}, 0
+
+            def weights(self, features, rng):
+                return np.ones(len(features))
+
+            def embedding(self, values):
+                self.seen += 1
+                return np.full((1, 4), float(self.seen % 2))
+
+            def second_weights(self, vectors, rng):
+                return vectors[:, 0]
+
+        generator = AnnealingSCMGenerator("unused", seed=8, realism_filter=False)
+        generator.filter = EveryOther()
+        draws = 0
+        for _ in range(5):
+            generator._sample_accepted_model(system="metering")
+            draws += generator.attempts
+        self.assertEqual(generator.filter.seen % 2, 1)  # The kept table was an odd one.
+        self.assertGreaterEqual(draws, 9)
+
     def test_the_acceptance_test_keeps_tables_by_their_weight(self):
         class KeepSmooth:
             """Keeps a table when its outcome is smooth from point to point."""
 
-            cap = 1.0
+            cap, second = 1.0, None
 
-            def weights(self, features):
+            def weights(self, features, rng):
                 from series_features import FEATURES
 
                 return (features[:, FEATURES.index("diff_acf_1")] > 0.3).astype(float)

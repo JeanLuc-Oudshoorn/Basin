@@ -1175,6 +1175,173 @@ def transformer(k):
     return b.model(choose(b, feeders + [warm]), feeders + [warm])
 
 
+def _solar(k, period, day, levels, arc, ripple, memory):
+    """Plants under one sky: the sun's arc, clear and dull days, broken cloud on dull days."""
+    b = Build(k)
+    b.add("clock", "clock", period=float(period), offset=float(b.rng.uniform(0, 1)))
+    b.add(
+        "sun",
+        "arc",
+        ["clock"],
+        day_fraction=k.u("day_fraction", *day),
+        power=k.u("arc_power", *arc),
+        skew=k.u("arc_skew", -0.12, 0.08),
+    )
+    # Most days are clear and alike; the others are dull, each in its own way.
+    b.add(
+        "sky",
+        "per_cycle",
+        ["clock"],
+        law="mixed",
+        clear=k.u("clear_days", 0.35, 0.85),
+        clear_low=k.u("clear_low", 0.8, 0.97),
+        a=k.u("dull_a", 0.7, 2.5),
+        b=k.u("dull_b", 0.7, 2.5),
+        spell=k.u("spell_memory", 0.0, 0.9),
+    )
+    # Broken cloud: fast chatter that comes in stretches, deepest on dull days.
+    b.add(
+        "cloud",
+        "noise",
+        scale=k.lu("cloud_swing", 0.3, 2.0),
+        memory=k.u("cloud_memory", *memory),
+        busy=k.u("cloud_stretches", 0.3, 1.8),
+        busy_tau=k.lu("cloud_stretch_length", period / 12, period),
+    )
+    b.add("flicker", "transform", ["cloud"], kind="tanh", gain=1.0, width=1.0)
+    b.add("dullness", "sum", ["sky"], weights=[-1.0], offset=1.0)
+    b.add(
+        "veil",
+        "product",
+        ["flicker", "dullness"],
+        gain=k.u("dull_day_chatter", 0.2, 1.2),
+    )
+    b.add(
+        "open",
+        "sum",
+        ["veil", "flicker"],
+        weights=[1.0, k.lu("clear_day_chatter", 0.002, 0.08)],
+        offset=1.0,
+    )
+    b.add("light", "product", ["sun", "sky", "open"], gain=1.0)
+    plants = []
+    for i in range(k.n("plants", 1, 4)):
+        size = k.lu("plant_size", 0.5, 2.0)
+        haze = b.add(
+            f"haze_{i}",
+            "noise",
+            scale=k.lu("ripple", *ripple),
+            memory=k.u("ripple_memory", *memory),
+        )
+        local = b.add(f"local_{i}", "sum", [haze], weights=[1.0], offset=1.0)
+        raw = b.add(f"yield_{i}", "product", ["light", local], gain=size)
+        if k.p("inverter_limit", 0.3):
+            # The inverter is smaller than the panels: clear days are cut flat.
+            raw = b.add(
+                f"limit_{i}",
+                "transform",
+                [raw],
+                kind="clip",
+                low=0.0,
+                high=size * k.u("limit_share", 0.6, 0.98),
+            )
+        plant = b.add(
+            f"plant_{i}",
+            "transform",
+            [raw],
+            kind="floor",
+            threshold=size * k.lu("wake_level", 0.0005, 0.02),
+        )
+        b.store(plant, levels=k.lu("levels", *levels))
+        plants.append(plant)
+    return b.model(choose(b, plants), plants)
+
+
+def solar_fine(k):
+    """Solar plants read every ten minutes: three and a half days in a window."""
+    return _solar(
+        k, 144, (0.35, 0.42), (300, 900), (0.4, 2.0), (0.003, 0.05), (0.3, 0.97)
+    )
+
+
+def solar_hourly(k):
+    """Solar plants by the hour: ten lit hours a day, three weeks in a window."""
+    return _solar(
+        k, 24, (0.39, 0.46), (1800, 6500), (0.5, 1.6), (0.005, 0.15), (0.0, 0.8)
+    )
+
+
+def site_demand(k):
+    """The power demand of one site by the hour: a working day, a night, rest days."""
+    b = Build(k)
+    b.add("clock", "clock", period=24.0, offset=float(b.rng.uniform(0, 1)))
+    # A flat night, a quick climb in the morning, a long day, a slower fall.
+    night, climb = k.u("night_length", 0.15, 0.38), k.u("climb", 0.03, 0.12)
+    end = k.u("fall_start", 0.75, 0.95)
+    noon = (night + climb + end) / 2 + k.u("noon_shift", -0.08, 0.08)
+    b.add(
+        "habit",
+        "profile",
+        ["clock"],
+        positions=[0.0, night, night + climb, noon - 0.07, noon, noon + 0.07, end],
+        values=[
+            0.0,
+            k.u("night_slope", 0.0, 0.15),
+            k.u("morning_level", 0.75, 1.1),
+            1.0,
+            1.0 - k.u("noon_dip", 0.0, 0.35),
+            k.u("afternoon_level", 0.8, 1.15),
+            k.u("late_level", 0.6, 1.1),
+        ],
+        hold=False,
+        smoothing=k.u("habit_smoothing", 0.005, 0.08),
+    )
+    b.add(
+        "day",
+        "per_cycle",
+        ["clock"],
+        law="lognormal",
+        spread=k.lu("day_spread", 0.02, 0.2),
+        memory=k.u("day_memory", 0, 0.8),
+        week=7,
+        rest_days=k.n("rest_days", 1, 2),
+        rest_factor=k.u("rest_factor", 0.3, 0.95),
+        shift=int(b.rng.integers(7)),
+    )
+    b.add(
+        "season",
+        "noise",
+        scale=k.lu("season_swing", 0.01, 0.3),
+        memory=k.memory("season_memory", 0.002, 0.03),
+    )
+    channels = []
+    for i in range(k.n("feeds", 1, 3)):
+        use = b.add(f"use_{i}", "product", ["habit", "day"], gain=1.0)
+        jitter = b.add(
+            f"jitter_{i}",
+            "noise",
+            scale=k.lu("jitter", 0.02, 0.25),
+            memory=k.u("jitter_memory", 0.0, 0.8),
+        )
+        scatter = b.add(f"scatter_{i}", "product", [use, jitter], gain=1.0)
+        hum = b.add(
+            f"hum_{i}",
+            "noise",
+            scale=k.lu("hum", 0.003, 0.08),
+            memory=k.u("hum_memory", 0.0, 0.8),
+        )
+        feed = b.add(
+            f"feed_{i}",
+            "sum",
+            [use, scatter, "season", hum],
+            weights=[1.0, 1.0, 1.0, 1.0],
+            offset=k.u("base_load", 0.3, 1.5),
+        )
+        b.grid(feed, 150, 3000, chance=0.5)
+        channels.append(feed)
+    return b.model(choose(b, channels), channels)
+
+
 SYSTEMS = {
     "caster_line": caster_line,
     "periodic_telemetry": periodic_telemetry,
@@ -1247,15 +1414,20 @@ SYSTEM_WEIGHTS = {
 
 
 def orbit_thermal(k):
-    """A unit on an orbit: steady in the sun, a sharp dip in every eclipse."""
+    """A unit on an orbit: warm in the sun, a sharp dip in every eclipse.
+
+    The eclipse is short against the time the unit takes to cool, so the dip
+    is a notch and not a floor; the unit warms again fast at first and then
+    slowly, as its shell and its mass follow at their own speeds.
+    """
     b = Build(k)
     b.add(
         "clock",
         "clock",
-        period=k.lu("orbit", 80, 120),
+        period=k.u("orbit", 96, 100),
         offset=float(b.rng.uniform(0, 1)),
     )
-    eclipse = k.u("eclipse_share", 0.12, 0.4)
+    eclipse = k.u("eclipse_share", 0.06, 0.25)
     b.add(
         "sunlit",
         "profile",
@@ -1263,139 +1435,105 @@ def orbit_thermal(k):
         positions=[0.0, eclipse],
         values=[0.0, 1.0],
         hold=True,
-        smoothing=k.u("edge", 0.01, 0.08),
+        smoothing=k.u("edge", 0.005, 0.06),
     )
     b.add(
         "size",
         "per_cycle",
         ["clock"],
         law="lognormal",
-        spread=k.lu("size_spread", 0.005, 0.1),
+        spread=k.lu("size_spread", 0.003, 0.08),
         memory=k.u("size_memory", 0, 0.9),
     )
     b.add(
         "base",
         "noise",
-        scale=k.lu("base_swing", 0.005, 0.15),
+        scale=k.lu("base_swing", 0.003, 0.1),
         memory=k.memory("base_memory", 0.002, 0.05),
     )
     channels = []
     for i in range(k.n("units", 1, 4)):
         heat = b.add(f"heat_{i}", "product", ["sunlit", "size"], gain=1.0)
-        body = b.add(
-            f"body_{i}",
+        shell = b.add(
+            f"shell_{i}",
             "response",
             [heat],
-            tau_up=k.lu("warm_lag", 1, 12),
-            tau_down=k.lu("cool_lag", 1, 12),
+            tau_up=k.lu("warm_lag", 1.5, 10),
+            tau_down=k.lu("cool_lag", 3, 40),
         )
-        hiss = b.noise(f"hiss_{i}", k.lu("hiss", 0.002, 0.08), defaults={"white": 0.5})
+        slow = k.lu("mass_lag", 12, 80)
+        mass = b.add(f"mass_{i}", "response", [heat], tau_up=slow, tau_down=slow)
+        share = k.u("shell_share", 0.5, 0.97)
+        wobble = b.add(
+            f"wobble_{i}",
+            "noise",
+            scale=k.lu("wobble", 0.001, 0.05),
+            memory=k.u("wobble_memory", 0.0, 0.97),
+        )
         reading = b.add(
             f"reading_{i}",
             "sum",
-            [body, "base", hiss],
-            weights=[1.0, 1.0, 1.0],
+            [shell, mass, "base", wobble],
+            weights=[share, 1.0 - share, 1.0, 1.0],
             offset=0.0,
         )
-        b.grid(reading, 100, 5000, chance=0.5)
+        b.grid(reading, 120, 600, chance=0.5)
         channels.append(reading)
     return b.model(choose(b, channels), channels)
 
 
 def air_temperature(k):
-    """Air temperature by the hour: a daily swing whose size follows the weather."""
+    """Air temperature by the hour: warmed fast by the sun, cooling slowly all night."""
     b = Build(k)
-    clock(b, {24: 9, 48: 1})
+    b.add("clock", "clock", period=24.0, offset=float(b.rng.uniform(0, 1)))
     b.add(
         "sun",
         "arc",
         ["clock"],
-        day_fraction=k.u("day_fraction", 0.45, 0.8),
-        power=k.u("arc_power", 0.8, 2.5),
+        day_fraction=k.u("day_fraction", 0.35, 0.65),
+        power=k.u("arc_power", 0.6, 2.0),
         skew=k.u("arc_skew", -0.3, 0.3),
     )
+    # How much a day warms follows the weather: clear days swing wide.
     b.add(
         "swing",
         "per_cycle",
         ["clock"],
         law="lognormal",
-        spread=k.lu("swing_spread", 0.1, 0.6),
-        memory=k.u("swing_memory", 0.3, 0.95),
+        spread=k.lu("swing_spread", 0.15, 0.7),
+        memory=k.u("swing_memory", 0.0, 0.9),
     )
     b.add(
         "front",
         "noise",
-        scale=k.lu("front_swing", 0.1, 1.0),
-        memory=k.memory("front_memory", 0.003, 0.05),
+        scale=1.0,
+        memory=k.memory("front_memory", 0.003, 0.06),
     )
     channels = []
     for i in range(k.n("stations", 1, 4)):
-        warm = b.add(
-            f"warm_{i}", "product", ["sun", "swing"], gain=k.lu("day_size", 0.5, 2)
-        )
+        warm = b.add(f"warm_{i}", "product", ["sun", "swing"], gain=1.0)
         air = b.add(
             f"mass_{i}",
             "response",
             [warm],
-            tau_up=k.lu("warm_lag", 0.5, 4),
-            tau_down=k.lu("cool_lag", 0.5, 6),
+            tau_up=k.lu("warm_lag", 0.6, 4),
+            tau_down=k.lu("cool_lag", 2, 14),
         )
-        hiss = b.noise(f"hiss_{i}", k.lu("hiss", 0.005, 0.15), defaults={"white": 0.5})
+        gust = b.add(
+            f"gust_{i}",
+            "noise",
+            scale=k.lu("gust", 0.004, 0.08),
+            memory=k.u("gust_memory", 0.0, 0.9),
+        )
         reading = b.add(
             f"air_{i}",
             "sum",
-            [air, "front", hiss],
-            weights=[1.0, k.u("front_weight", 0, 1.5), 1.0],
+            [air, "front", gust],
+            weights=[1.0, k.lu("front_weight", 0.03, 0.6), 1.0],
             offset=0.0,
         )
-        b.grid(reading, 100, 5000, chance=0.3)
+        b.grid(reading, 120, 400, chance=0.4)
         channels.append(reading)
-    return b.model(choose(b, channels), channels)
-
-
-def site_demand(k):
-    """The power demand of one site: working days and rest days, a daily shape."""
-    b = Build(k)
-    clock(b, {24: 8, 96: 2})
-    b.add(
-        "habit",
-        "profile",
-        ["clock"],
-        **shape(k, "habit", plateau=0.3, knots=(3, 7), smoothing=(0.02, 0.2)),
-    )
-    b.add(
-        "day",
-        "per_cycle",
-        ["clock"],
-        law="lognormal",
-        spread=k.lu("day_spread", 0.02, 0.2),
-        memory=k.u("day_memory", 0, 0.8),
-        week=7,
-        rest_days=k.n("rest_days", 1, 2),
-        rest_factor=k.u("rest_factor", 0.1, 0.7),
-        shift=int(b.rng.integers(7)),
-    )
-    b.add(
-        "season",
-        "noise",
-        scale=k.lu("season_swing", 0.01, 0.2),
-        memory=k.memory("season_memory", 0.002, 0.03),
-    )
-    channels = []
-    for i in range(k.n("feeds", 1, 3)):
-        use = b.add(f"use_{i}", "product", ["habit", "day"], gain=k.lu("size", 0.5, 2))
-        jitter = b.noise(
-            f"jitter_{i}", k.lu("jitter", 0.005, 0.2), defaults={"white": 0.4}
-        )
-        feed = b.add(
-            f"feed_{i}",
-            "sum",
-            [use, "season", jitter],
-            weights=[1.0, 1.0, 1.0],
-            offset=k.u("base_load", 0.05, 0.6),
-        )
-        b.grid(feed, 100, 3000, chance=0.5)
-        channels.append(feed)
     return b.model(choose(b, channels), channels)
 
 
@@ -1427,3 +1565,19 @@ SYSTEM_WEIGHTS.update(
 # systems above are narrow, so that the acceptance test has something to keep
 # for the benchmark series that no system is the counterpart of.
 SYSTEM_WEIGHTS["broad_process"] = 25.0
+SYSTEMS["solar_fine"] = solar_fine
+TARGETS["solar_fine"] = ["solar:solar-10T"]
+SYSTEM_WEIGHTS["solar_fine"] = 2.9
+SYSTEMS["solar_hourly"] = solar_hourly
+TARGETS["solar_hourly"] = ["solar:solar-H"]
+SYSTEM_WEIGHTS["solar_hourly"] = 2.0
+for _table in (SYSTEMS, TARGETS, SYSTEM_WEIGHTS):
+    _table.pop("solar_site", None)
+# The mix fitted by the acceptance test's refine step replaces the shares above.
+SYSTEM_WEIGHTS.update(
+    {
+        name: float(weight)
+        for name, weight in SETTINGS.get("system_weights", {}).items()
+        if name in SYSTEM_WEIGHTS
+    }
+)

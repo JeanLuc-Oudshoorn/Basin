@@ -178,7 +178,7 @@ class Tuner:
         keep = np.isfinite(own[:, 0])
         return own[keep], [d for d, k in zip(drawn, keep) if k]
 
-    def judge(self, own):
+    def judge(self, own, soft=False):
         """(AUC, mean descriptor distance, chance of being real per generated table)."""
         from lightgbm import LGBMClassifier
         from scipy.stats import ks_2samp
@@ -191,10 +191,13 @@ class Tuner:
         folds = StratifiedKFold(4, shuffle=True, random_state=0)
         for train, test in folds.split(data, label):
             model = LGBMClassifier(
-                n_estimators=120,
+                # A soft classifier still grades tables when a sharp one
+                # tells every table: it is the one that picks the elite.
+                n_estimators=30 if soft else 120,
+                num_leaves=4 if soft else 31,
                 learning_rate=0.1,
                 class_weight="balanced",
-                min_child_samples=10,
+                min_child_samples=30 if soft else 10,
                 subsample=0.8,
                 subsample_freq=1,
                 colsample_bytree=0.8,
@@ -223,7 +226,7 @@ class Tuner:
         """One round: new settings from the tables that look most real."""
         seeds = [int(s) for s in self.rng.integers(0, 2**63, self.tables)]
         own, drawn = self.sample(settings, seeds)
-        _, _, scores = self.judge(own)
+        _, _, scores = self.judge(own, soft=True)
         elite = scores >= np.quantile(scores, 1 - ELITE)
         values = {}
         for chosen, draws in zip(elite, drawn):
