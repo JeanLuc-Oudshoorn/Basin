@@ -74,6 +74,21 @@ quality predictions", *Scientific Data* 9, 99 (2022),
 (2026). Carnegie Mellon University. <https://doi.org/10.1184/R1/33432847.v1>.
 Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
+**Time-Series of Industrial Boiler Operations.** Manaenkov, N. (2025).
+Kaggle.
+<https://www.kaggle.com/datasets/nikitamanaenkov/time-series-of-industrial-boiler-operations>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Lithium-Ion Battery Cycle Life Time-Series Dataset.** Solitary Seeker
+(2025). Kaggle.
+<https://www.kaggle.com/datasets/solitaryseeker/lithium-ion-battery-cycle-life-time-series-dataset>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Prepared from the battery cycling data of the Toyota Research Institute,
+<https://data.matr.io/1/projects/5c48dd2bc625d700019f3204>: Severson, K.A.,
+Attia, P.M., Jin, N. et al., "Data-driven prediction of battery cycle life
+before capacity degradation", *Nature Energy* 4, 383–391 (2019),
+<https://doi.org/10.1038/s41560-019-0356-8>.
+
 **IND-Eval** (the compilation through which 3W, Electricity, Mesa del Sol,
 MetroPT-3, NEATS, PRONTO, Solar and tablet compression were obtained).
 Cognite. <https://huggingface.co/datasets/cognitedata/IND-Eval>, release

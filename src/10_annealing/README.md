@@ -110,8 +110,8 @@ shapes, see below), `configs/annealing/real_data_and_imitation.json` one
 that also draws imitation tables. In the set's `tables.parquet` real tables have the category
 `real_data`.
 
-The collection `real_v2` (22,661 tables, 41.6 million rows, about 7 minutes
-to make):
+The collection `real_v2` (23,272 tables, 42.5 million rows, 6 minutes to
+make):
 
 | Source | Tables | From |
 |---|---|---|
@@ -124,6 +124,8 @@ to make):
 | Solar | 959 | IND-Eval windows, 10-minute data |
 | Tennessee Eastman | 1,246 | `data/00_public/TEP_*.RData`, 130 of the 21,000 simulated runs |
 | Kelmarsh | 931 | `data/00_public/Kelmarsh_SCADA_*`, 54 sensors of six turbines |
+| Industrial boiler | 315 | `data/00_public`, 30 sensors over five days |
+| Lithium-ion batteries | 296 | `data/00_public`, 140 cells, one row per charge cycle |
 | Micromill caster | 186 | `benchmarks/micromill-caster` |
 | ETT | 68 | `data/00_public`, ETTm1 and ETTm2 |
 | BATADAL | 68 | `data/00_public`, without the hours marked as attacks |

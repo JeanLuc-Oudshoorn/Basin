@@ -38,6 +38,8 @@ this report advises leaving out.
 | Solar (NREL) | IND-Eval | US government work, no copyright in the US | Yes | No (citation requested) |
 | Tablet compression | IND-Eval | CC BY 4.0 | Yes | Yes |
 | Micromill continuous caster | stage 11 | CC BY 4.0 | Yes | Yes |
+| Industrial boiler (added later) | `data/00_public` | CC BY 4.0 | Yes | Yes |
+| Lithium-ion battery cycle life (added later) | `data/00_public` | CC BY 4.0 | Yes | Yes |
 | IND-Eval as a compilation | stage 12 | Apache 2.0 | Yes | Yes (keep the notice) |
 
 "Electricity" and "Solar" count once each; MetroPT-3 is the same recording in
@@ -119,6 +121,24 @@ description)", and the description repeats the Dataverse user agreement: the
 work is dedicated to the public domain, and may be copied, modified and
 distributed "for any lawful purpose, without asking permission". The data is
 simulated.
+
+**Industrial boiler** (`industrial_boiler_dataset.csv`, added on
+2026-11-29). Kaggle, uploaded by Nikita Manaenkov, listed as CC BY 4.0. Five
+days of thirty sensors of a coal-fired boiler in a chemical plant, every 5
+seconds. The page names no earlier publisher of the data, so the uploader's
+licence is all there is to go on. No column is marked as the target and
+there are no labels, although the description says 8.6% of the rows are
+abnormal operation.
+
+**Lithium-ion battery cycle life** (`Lithium-Ion Battery Cycle Life.csv`,
+added on 2026-11-29). Kaggle, uploaded by "Solitary Seeker", listed as
+CC BY 4.0. It is a prepared version of the Toyota Research Institute's
+battery cycling data (Severson et al., 2019), which the uploader's
+preparation code names as its source; credit both. One row is one
+charge-discharge cycle of one of 140 cells. The quantity the source is
+about, `cycle_life`, is one number per cell and not a series; of the series,
+`QD` (discharge capacity) is the one that shows the cell wearing out. The
+files with the first 50 and 100 cycles are the same cells and are not used.
 
 ### IND-Eval (stage 12)
 

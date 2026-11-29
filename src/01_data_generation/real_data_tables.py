@@ -220,6 +220,43 @@ def caster(folder):
         )
 
 
+def boiler(public):
+    """Coal-fired industrial boiler: five days of thirty sensors, every 5 seconds."""
+    file = public / "industrial_boiler_dataset.csv"
+    if not file.is_file():
+        return
+    frame = pd.read_csv(file, parse_dates=["date"]).sort_values("date", kind="stable")
+    gap = frame["date"].diff().dt.total_seconds().to_numpy() > 5
+    starts = np.r_[0, np.flatnonzero(gap), len(frame)]
+    values = _numeric(frame.drop(columns="date"))
+    # "PT_8313A.AV_0#" is the sensor PT_8313A.
+    channels = [c.split(".")[0] for c in values.columns]
+    values = values.to_numpy(dtype=np.float64)
+    for number, (start, stop) in enumerate(zip(starts[:-1], starts[1:])):
+        yield Stretch("boiler", f"run-{number:02d}", channels, values[start:stop])
+
+
+def battery(public):
+    """Lithium-ion cells cycled to the end of their life: one row per cycle.
+
+    The file's two shorter versions (the first 50 and 100 cycles) are the
+    same cells and are not read. What is fixed per cell (its charging policy
+    and its cycle life) is no series and is left out.
+    """
+    file = public / "Lithium-Ion Battery Cycle Life.csv"
+    if not file.is_file():
+        return
+    frame = pd.read_csv(file)
+    channels = ["IR", "QC", "QD", "Tavg", "Tmin", "Tmax", "chargetime"]
+    for cell, part in frame.groupby("battery_id", sort=True):
+        values = (
+            _numeric(part.sort_values("cycle")[channels]).to_numpy(np.float64).copy()
+        )
+        # A cycle without a measurement is written as zeros throughout.
+        values[(values == 0).all(axis=1)] = np.nan
+        yield Stretch("battery", str(cell), channels, values)
+
+
 def tennessee_eastman(public):
     """Tennessee Eastman process simulations (Rieth et al.): a selection of runs.
 
@@ -410,6 +447,8 @@ def sources(public=None, ind_eval_folder=None, caster_folder=None):
         "batadal": lambda: batadal(public),
         "caster": lambda: caster(Path(caster_folder or ROOT / CASTER)),
         "tennessee_eastman": lambda: tennessee_eastman(public),
+        "boiler": lambda: boiler(public),
+        "battery": lambda: battery(public),
     }
     for source, prefix in IND_EVAL_TASKS.items():
         available[source] = lambda s=source, p=prefix: ind_eval(ind, s, p)
