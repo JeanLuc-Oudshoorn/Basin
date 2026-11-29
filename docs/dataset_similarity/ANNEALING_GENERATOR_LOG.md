@@ -3,14 +3,22 @@
 A second data generator, built on 2026-11-28 and 29 on the branch
 `feature/annealing-generator`, for the data Basin is annealed on. The main
 generator is broad on purpose; this one is narrow on purpose: its series
-should be as hard as possible to tell from the series of the benchmarks
-(operational benchmarks, IND-Eval, public datasets).
+should be as hard as possible to tell from real recorded series. In an
+annealing recipe it is the generator `real_data_imitation`.
+
+**The reference series.** The real series it is fitted to and judged
+against are those stage 13 has collected: operational data (the datasets of
+stage 11), IND-Eval and the public datasets in `data/00_public`. This log
+calls them the reference series. At present they are also the data Basin is
+benchmarked on, which is what point 1 under "What to know before using it"
+is about; other real data can be added to the reference later, and the
+acceptance test fitted again.
 
 ## Summary
 
-Twelve trials. Shown one generated series and one benchmark series, a
-classifier now picks the benchmark series about 65 times in 100 (0.64 on the
-measure used throughout this log, about 0.66 for tables as the generator
+Twelve trials. Shown one generated series and one real series, a
+classifier now picks the real series about 65 times in 100 (0.64 on the
+measure used throughout this log, 0.66 for tables as the generator
 hands them out; point 5 below). A coin picks it 50 times; against the main
 generator's tables the classifier picks it 88 to 95 times.
 
@@ -21,14 +29,14 @@ generator's tables the classifier picks it 88 to 95 times.
 | Annealing generator, first version (trial 0) | 0.9275 | 0.9508 | 0.9041 |
 | **Annealing generator now (trial 10)** | **0.6438** | **0.6528** | **0.6348** |
 
-By benchmark group the last line is 0.65 for the operational benchmarks, 0.72
+By group of real series the last line is 0.65 for the operational data, 0.72
 for IND-Eval and 0.59 for the public datasets (first version: 0.94, 0.95,
 0.91). The score is the mean of two AUCs on about 10,000 tables; how it is
 measured is in "How a trial is judged" below.
 
-![Fifteen benchmark series and fifteen tables of the annealing generator](annealing_generator_examples.png)
+![Fifteen real series and fifteen tables of the annealing generator](annealing_generator_examples.png)
 
-Fifteen benchmark series (top) and fifteen targets of tables drawn through
+Fifteen reference series (top) and fifteen targets of tables drawn through
 the generator as it now is (bottom), both picked at random; the latest 512
 points of each.
 
@@ -36,7 +44,7 @@ points of each.
 
 | Step | Score |
 |---|---|
-| Kinds of system written by hand, one per benchmark source (trial 0) | 0.93 |
+| Kinds of system written by hand, one per real source (trial 0) | 0.93 |
 | An acceptance test on the descriptors, and a share of main-generator tables (trial 1) | 0.73 |
 | Drawing more of what the test keeps (trial 3) | 0.72 |
 | A second stage of the test on Chronos-2 embeddings (trial 5) | 0.67 |
@@ -50,7 +58,7 @@ a stricter second stage (trial 12).
 
 **What is left**
 
-The benchmark series still recognised most surely are tight groups of
+The reference series still recognised most surely are tight groups of
 near-identical series: the UCR series (a real one gets a 0.78 chance of being
 real), solar (0.73), the air compressor (0.69) and electricity (0.66). The
 generator draws too little that is close enough to them for the test to
@@ -62,28 +70,32 @@ Of the kept tables 56% are tables of the main generator, 10% casting lines,
 
 **What to know before using it**
 
-1. **The benchmarks are no longer a fair test afterwards.** The generator is
-   fitted to these benchmarks. After annealing on its tables, Basin's scores
-   on them do not measure how it does on data it was not tuned for.
+1. **Benchmarks on the reference data are no longer a fair test
+   afterwards.** The generator is fitted to the reference series, and Basin
+   is at present benchmarked on the same data. After annealing on its
+   tables, Basin's scores on those benchmarks do not measure how it does on
+   data it was not tuned for. A benchmark on data outside the reference
+   stays a fair test.
 2. **The score is measured against the series the test was fitted on.** The
-   acceptance test has seen the descriptors and embeddings of every benchmark
+   acceptance test has seen the descriptors and embeddings of every reference
    series (never their values). The score says how well the generator
    imitates these series; it does not say its tables would be as hard to
    tell from other real data.
 3. **Only the target's latest 512 points are judged.** Neither the test nor
    the score looks at the covariates, or at how target and covariates hang
    together.
-4. **Drawing is slow.** One draw in twenty is kept, and the second stage
-   needs the Chronos-2 model: 3,000 tables took 23 minutes with ten workers
-   on a six-core machine, so 20,000 take about two and a half hours.
+4. **Drawing takes time.** One draw in twenty is kept, and the second stage
+   needs the Chronos-2 model: 20,000 tables take about 50 minutes with ten
+   workers on a six-core machine. With the first stage alone (one draw in
+   eight, no other model) they take 17 minutes, and the tables are easier to
+   tell from real ones (0.73 against 0.66). See "Speed" at the end.
 5. **Through the generator the score is a little higher than on the pool.**
    The scores in this log are measured on the pool's kept candidates. 3,000
    tables drawn through the generator as it now is score 0.6341 (descriptors
    0.6360, embeddings 0.6323); 3,000 of the pool's kept candidates score
-   0.6214. So read the pool scores as about 0.01 too low: for 10,000 tables
-   drawn through the generator about 0.66 is to be expected. That was not
-   measured; it would take an hour and a quarter. A stricter test widens
-   this gap (trial 12).
+   0.6214. So read the pool scores as about 0.01 too low. 10,000 tables
+   drawn through the generator score 0.6587 (measured afterwards, see
+   "Speed" at the end). A stricter test widens this gap (trial 12).
 6. **Ranges and test belong together.** The fitted test
    (`annealing_filter/`) corrects what the generator draws with the ranges of
    `annealing_settings.json`. After changing a system or a range, the pool
@@ -105,7 +117,7 @@ influences exist and every parameter are random; nothing recorded enters a
 table, and a saved model replays to the same table.
 
 **Two sources of tables.** Twenty-two kinds of system written for this
-generator, each the counterpart of one kind of benchmark source (a casting
+generator, each the counterpart of one kind of real source (a casting
 line, electricity meters, solar plants, a unit on an orbit and so on); and,
 for 45 draws in 100, a complete table of the main generator (no missing
 values, no removed rows), which is broad where the systems are narrow.
@@ -116,12 +128,12 @@ looks at the 56 descriptors of the target's latest 512 points and lets 1 draw
 in 8 through; the second looks at the Chronos-2 embedding of those points
 beside the descriptors and keeps 4 in 10 of the rest. Each stage is a chain
 of classifiers that estimates how much more often a series that looks like
-this occurs among the benchmark series than among the generator's draws, and
+this occurs among the reference series than among the generator's draws, and
 a table passes with a chance in proportion to that. This is rejection
 sampling with a learned ratio of densities. The test has seen descriptors and
-embeddings of the benchmark series, never their values, and it can only
+embeddings of the reference series, never their values, and it can only
 choose among what the generator draws: where the generator makes nothing
-like a benchmark series, there is nothing to keep.
+like a reference series, there is nothing to keep.
 
 **The ranges are fitted.** Every random choice of a system is a named knob (a
 range or a chance) with a default in the code. Two steps move them, and the
@@ -137,15 +149,15 @@ it are in `src/13_dataset_similarity/` (`annealing_realism.py`,
 `annealing_filter.py`, `annealing_tuning.py`).
 
 All of this is deliberate specialisation. **After annealing on this data,
-Basin's scores on those benchmarks no longer measure how it does on data it
-has not been tuned for.**
+Basin's scores on benchmarks that use the reference data no longer measure
+how it does on data it has not been tuned for.**
 
 ## How a trial is judged
 
 1. About 10,000 generated tables; the latest 512 points of every target are
    kept.
 2. One classifier (LightGBM) is trained to tell these from the real series of
-   the three benchmark groups taken together (2,536 operational, 4,960
+   the three groups of reference series taken together (2,536 operational, 4,960
    IND-Eval, 2,186 public; each group counts a third). It is scored on series
    it was not trained on: five folds, windows of one recording in one fold,
    three divisions averaged. Every real source is seen in training.
@@ -178,7 +190,7 @@ For reference, under this protocol:
 
 | # | Change | Score | Descriptors | Embeddings | Operational | IND-Eval | Public | Result |
 |---|---|---|---|---|---|---|---|---|
-| 0 | First version: 18 kinds of system, shares after the benchmark mix | 0.9275 | 0.9508 | 0.9041 | 0.9448 | 0.9494 | 0.9069 | Starting point |
+| 0 | First version: 18 kinds of system, shares after the mix of the reference series | 0.9275 | 0.9508 | 0.9041 | 0.9448 | 0.9494 | 0.9069 | Starting point |
 | 1 | Named knobs with a tuning step, a share of main-generator tables, and an acceptance test (keeps 1 draw in 20) | 0.7300 | 0.6793 | 0.7807 | 0.7602 | 0.7760 | 0.6850 | Kept (-0.1975) |
 | 2 | Solar as two systems (hourly, ten-minute); orbit, air temperature and site demand rebuilt | 0.7286 | 0.6797 | 0.7776 | 0.7639 | 0.7823 | 0.6795 | Within noise, carried into 3 (-0.0014) |
 | 3 | Refine: ranges, chances and the mix of systems moved towards what the acceptance test keeps | 0.7194 | 0.6686 | 0.7703 | 0.7370 | 0.7750 | 0.6750 | Kept (-0.0106) |
@@ -194,13 +206,13 @@ For reference, under this protocol:
 
 ### 0. First version
 
-Eighteen kinds of system, one for each kind of source in the benchmarks: a
+Eighteen kinds of system, one for each kind of source in the reference data: a
 casting line, a unit with a steady rhythm, a control rig, a software service,
 an oil well, electricity meters, a microgrid, an air compressor, a drilling
 rig, a solar site, a tablet press, a water network, a building, a grid
 area, a transformer, a weather station, a service that counts events, a pump
 test rig. Written from what such systems are, before any tuning. The first
-version is told from the benchmark series more surely than the main generator
+version is told from the reference series more surely than the main generator
 is: each kind is narrow and not yet where its counterpart is. The main
 generator's 0.8819 is the mark to beat.
 
@@ -212,19 +224,19 @@ The first version showed the limit of building systems by hand: each kind is nar
 
 **A share of tables from the main generator.** One draw in six is a complete table of the main generator (no missing values, no removed rows). It is broad where the systems are narrow.
 
-**An acceptance test.** The generator draws a table and then decides whether to keep it. The decision is rejection sampling with a learned ratio of densities (`annealing_filter.py`): 200,000 candidates were drawn and described; a classifier was trained to tell the benchmark series from them, and its odds say how much more often a series with these descriptors occurs among the benchmark series than among the candidates; the candidates were weighted by those odds and a second classifier trained against the weighted candidates, then a third. A table is kept with a chance proportional to the product of the three odds, so that one candidate in twenty is kept. Per round, the candidates were told from the benchmark series with an AUC of 0.963, then 0.869, then 0.798.
+**An acceptance test.** The generator draws a table and then decides whether to keep it. The decision is rejection sampling with a learned ratio of densities (`annealing_filter.py`): 200,000 candidates were drawn and described; a classifier was trained to tell the reference series from them, and its odds say how much more often a series with these descriptors occurs among the reference series than among the candidates; the candidates were weighted by those odds and a second classifier trained against the weighted candidates, then a third. A table is kept with a chance proportional to the product of the three odds, so that one candidate in twenty is kept. Per round, the candidates were told from the reference series with an AUC of 0.963, then 0.869, then 0.798.
 
-A kept table is a table the generator drew: the simulation of a causal model, with nothing recorded in it. The test decides only which draws are kept. It has seen the descriptors of the benchmark series, not their values, and it can only shift the mix towards what the generator already makes: where no system makes anything like a benchmark series, there is nothing to keep.
+A kept table is a table the generator drew: the simulation of a causal model, with nothing recorded in it. The test decides only which draws are kept. It has seen the descriptors of the reference series, not their values, and it can only shift the mix towards what the generator already makes: where no system makes anything like a reference series, there is nothing to keep.
 
 What is kept: 40% main-generator tables (one in ten of them passes), 12% casting line, 7% microgrid, 5% metering, and the rest spread over the other systems (one to five in a hundred pass).
 
-The score falls from 0.9275 to 0.7300: on the descriptors, which the test works on, to 0.679; on the embeddings, which it does not see, to 0.781. The benchmark series still recognised as real most surely are solar (0.89) and the UCR series (0.86): the generator makes too little that resembles them.
+The score falls from 0.9275 to 0.7300: on the descriptors, which the test works on, to 0.679; on the embeddings, which it does not see, to 0.781. The reference series still recognised as real most surely are solar (0.89) and the UCR series (0.86): the generator makes too little that resembles them.
 
 This trial was scored on the candidates of the pool that the test keeps, weighed by classifiers that did not train on them, and redrawn from their seeds. Drawing through the generator itself gives the same distribution but costs twenty draws per kept table. As a check, 6,000 tables were drawn that way: 0.7368 (descriptors 0.6930, embeddings 0.7806), the same within what a smaller sample and the refitted classifiers explain.
 
 ### 2. The systems nothing resembled
 
-After trial 1 the benchmark series recognised most surely were the solar plants (the classifier gave them a 0.89 chance of being real) and the UCR series (0.86): tight groups of near-identical series that nothing in the generator resembled. Their systems were rebuilt from what such plants are.
+After trial 1 the reference series recognised most surely were the solar plants (the classifier gave them a 0.89 chance of being real) and the UCR series (0.86): tight groups of near-identical series that nothing in the generator resembled. Their systems were rebuilt from what such plants are.
 
 - **Solar** is now two systems, as the data is two recordings of the same plants: by the hour (ten lit hours a day, three weeks in a window) and every ten minutes (three and a half days). Dull days come in spells; broken cloud is deepest on dull days.
 - **Orbit** (the MARS series): the eclipse is short against the time the unit takes to cool, so the dip is a notch and not a floor; the unit warms again fast at first and then slowly, as shell and mass follow at their own speeds.
@@ -312,7 +324,7 @@ Solar is recognised less (the classifier gives a real solar series a 0.72 chance
 
 **What refine aims at.** Until now a candidate counted in refine for its chance of being kept, which is at most 1. But a candidate whose weight is far above the cap is not just kept: it stands for tables the generator draws too rarely. Refine now counts every candidate for its full weight in units of the cap (up to 20), across both stages. By that measure the main generator's tables are wanted most: 56% of the weight on 30% of the draws. Its share of the draws was let go to 45% (it settled at 43%).
 
-**The casting line** is the largest benchmark source (a seventh of the weight), and its kept tables were too slow and too smooth: their settings moved every 15 to 400 points, so that a window showed mostly steps and ramps, where the real channels are flows, pressures and levels held at a setting, with noise around it and now and then a move. Settings are now held for up to 6,000 points, the influence of the setting on a sensor can be as small as the noise, and the slow common drift is there in half the tables only.
+**The casting line** is the largest real source (a seventh of the weight), and its kept tables were too slow and too smooth: their settings moved every 15 to 400 points, so that a window showed mostly steps and ramps, where the real channels are flows, pressures and levels held at a setting, with noise around it and now and then a move. Settings are now held for up to 6,000 points, the influence of the setting on a sensor can be as small as the noise, and the slow common drift is there in half the tables only.
 
 Score 0.6591 to 0.6478 (descriptors 0.6744 to 0.6580, embeddings 0.6438 to 0.6377). After the first stage the weights of the pool are worth 1,337 equal candidates, against 329 in trial 6: the generator draws more of what the test wants. Kept, with the changes of trial 8.
 
@@ -320,7 +332,7 @@ Score 0.6591 to 0.6478 (descriptors 0.6744 to 0.6580, embeddings 0.6438 to 0.637
 
 Refine once more from the pool of trial 9 (395 ranges and chances; the main-generator share reaches its limit of 45% of the draws), and three systems tuned against counterparts that were still recognised: the electricity meters (0.980 to 0.972 against the electricity data, descriptor distance 0.19 to 0.16), the air compressor (0.999, distance 0.25 to 0.20) and the grid area (0.992, distance 0.20 to 0.16).
 
-Score 0.6478 to 0.6438. Kept. The steps are getting smaller: what is left is mostly the tight groups of near-identical benchmark series (UCR, solar, the compressor, electricity), where the generator draws too little that is close enough for the test to keep.
+Score 0.6478 to 0.6438. Kept. The steps are getting smaller: what is left is mostly the tight groups of near-identical reference series (UCR, solar, the compressor, electricity), where the generator draws too little that is close enough for the test to keep.
 
 ### 11. A fourth refine
 
@@ -328,7 +340,7 @@ The same again: refine from the pool of trial 10 (394 ranges and chances) and th
 
 Score 0.6438 to 0.6458: no gain, within what two pools of one generator differ by. The generator draws ever more of what the test wants (after the first stage the pool's weights are worth 1,952 equal candidates, against 793), but the kept tables are not harder to tell. Discarded: ranges, mix and the fitted test are those of trial 10 again.
 
-This is where refining and tuning stop paying. What is left needs systems that are closer to the tight groups of benchmark series, which is work on their structure, one system at a time.
+This is where refining and tuning stop paying. What is left needs systems that are closer to the tight groups of reference series, which is work on their structure, one system at a time.
 
 ### 12. A stricter second stage
 
@@ -353,3 +365,56 @@ That looks like a clear gain for twice or four times the draws. Drawn through th
 Through the generator the stricter stage gains 0.005, for 42 draws per kept table instead of 21 (1,500 tables took 22 minutes): the embeddings are matched better and the descriptors worse. With so few tables 0.005 is no more than two samples may differ by (parts of 3,000 tables of one sample differ by 0.003). The stricter the choice among the pool's candidates, the more the pool flatters it: the gap between pool and generator grows from 0.007 to 0.017. Discarded, and the option removed.
 
 The lesson for reading this log: comparisons between trials are fair, because all are measured the same way on a pool, but the last word on how good the tables are is a sample drawn through the generator.
+
+## Afterwards: name, speed and a quicker test (2026-11-29)
+
+No trial: the generator's ranges, mix and fitted test are those of trial 10.
+
+**Name.** In recipes the generator is `real_data_imitation` (it was
+`benchmark_like`), and this log says reference series where it said
+benchmark series.
+
+**Speed.** Drawing 3,000 tables took 23 minutes. Two things were slow that
+had nothing to do with the tables:
+
+- Every worker process let LightGBM start a thread per processor to weigh
+  one table, ten processes at once. With one thread each, the same tables
+  come out in half the time.
+- Sample entropy took 23 of the 26 milliseconds it cost to describe a
+  series. It compared every pair of stretches twice over; one table of which
+  points are close serves both comparisons. The values are identical (checked
+  on 3,640 generated and 1,500 real windows), a series now takes 2.4
+  milliseconds.
+
+What remains is drawing itself: 21 draws per kept table, and nine tenths of
+that time goes to the tables of the main generator, which cost 80
+milliseconds each against 3 for a hand-written system.
+
+**A quicker test.** `"acceptance": "descriptors"` in a recipe runs the first
+stage of the acceptance test alone. Measured with ten workers on the
+six-core machine, tables drawn through the generator:
+
+| Acceptance | Draws per kept table | 3,000 tables | 20,000 tables | Score, 3,000 tables | Score, 10,000 tables | Descriptors | Embeddings |
+|---|---|---|---|---|---|---|---|
+| Both stages, as it was | 21 | 23 min | 2.5 h | 0.6341 | | | |
+| Both stages (`full`) | 21 | 8.5 min | 50 min | 0.6400 | 0.6587 | 0.6689 | 0.6485 |
+| First stage only (`descriptors`) | 8 | 2.5 min | 17 min | 0.7190 | 0.7343 | 0.6886 | 0.7800 |
+
+The two columns on the right belong to the 10,000 tables. The two samples
+of 3,000 with both stages are different draws; that they differ by 0.006 is
+what two samples of this size do.
+
+The first stage alone is three times as fast again and needs no other
+model, but its tables are told from real series more easily, and nearly all
+of that is on the side the stage does not look at: a classifier on the
+Chronos-2 embeddings scores 0.78 against 0.65. The descriptors and the
+embeddings do not see the same differences. For comparison: the first
+version of this generator, which had no test, scored 0.93, and the main
+generator scores 0.88.
+
+**Other changes.** A set of this generator is no longer compared with the
+main run's holdout tables (another generator cannot draw the same table, and
+the comparison reads a split file of several gigabytes). A recipe that asks
+for both stages fails at once, with what to do, when the Chronos-2 model
+cannot be loaded. The descriptors and why they were chosen are in
+[DESCRIPTORS.md](DESCRIPTORS.md).

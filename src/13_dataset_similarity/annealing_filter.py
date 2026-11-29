@@ -5,10 +5,10 @@ The decision is made by a chain of classifiers that this step fits:
 
 1. `pool`: draw many candidate tables without the test and describe the
    latest 512 points of every outcome (the 56 descriptors).
-2. `fit`: train a classifier to tell the benchmark series (operational
-   benchmarks, IND-Eval, public datasets, each group counting a third) from
+2. `fit`: train a classifier to tell the real reference series (operational
+   data, IND-Eval, public datasets, each group counting a third) from
    the candidates. Its odds say how much more often a series with these
-   descriptors occurs among the benchmark series than among the candidates.
+   descriptors occurs among the reference series than among the candidates.
    Weight every candidate by its odds, train the next classifier against the
    weighted candidates, multiply, and so on. A table later passes with a
    chance of (product of the odds) / cap. This is the first stage.
@@ -27,8 +27,8 @@ The decision is made by a chain of classifiers that this step fits:
 This is rejection sampling with a learned ratio of densities. The kept tables
 are draws of the generator, simulated causal models every one; the test only
 decides which draws are kept, and it has seen descriptors and embeddings of
-the benchmark series, not their values. Where the generator makes nothing
-like a benchmark series, the test has nothing to keep: it shifts the mix, it
+the reference series, not their values. Where the generator makes nothing
+like a reference series, the test has nothing to keep: it shifts the mix, it
 does not invent.
 
     python src/13_dataset_similarity/annealing_filter.py pool --tables 200000
@@ -178,7 +178,7 @@ def chain(real, real_weights, candidates, args, prefix, wide, say):
             }
         )
         log(
-            f"{say}: round {round_index}: told from benchmark series with AUC {auc:.4f}; "
+            f"{say}: round {round_index}: told from reference series with AUC {auc:.4f}; "
             f"after weighting, {counting(weights):,.0f} candidates count"
         )
         if counting(weights) < args.minimum:

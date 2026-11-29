@@ -53,11 +53,16 @@ INDEPENDENT_TABLES = {
 _worker = None
 
 
-def make_generator(output, seed, source="training"):
-    if source == "benchmark_like":
+def make_generator(output, seed, source="training", acceptance=None):
+    if source == "real_data_imitation":
         from annealing_generator import AnnealingSCMGenerator, settings_digest
 
-        return AnnealingSCMGenerator(output, seed=seed), settings_digest()
+        # A recipe decides how tables are tested; without a word from it the
+        # environment (BASIN_ANNEALING_ACCEPTANCE) or the generator's default does.
+        generator = AnnealingSCMGenerator(output, seed=seed, acceptance=acceptance)
+        if generator.filter is not None:
+            generator.filter.check_ready()
+        return generator, settings_digest()
     from generate_operational_data import generator_settings
     from scm_generator import OperationalSCMGenerator
 
@@ -146,7 +151,10 @@ def build_set(
     tables_directory = directory / "generated" / date
     tables_directory.mkdir(parents=True)  # fails if the set folder already exists
     generator, settings_digest = make_generator(
-        directory / "generated", chosen["seed"], chosen.get("generator", "training")
+        directory / "generated",
+        chosen["seed"],
+        chosen.get("generator", "training"),
+        chosen.get("acceptance"),
     )
     run_id = hashlib.sha256(f"{chosen['name']}:{chosen['seed']}".encode()).hexdigest()[
         :12
@@ -266,6 +274,14 @@ def build_set(
             f"set is in {directory}."
         )
     frame = pd.DataFrame(accepted).drop(columns=["directory"])
+    if check_holdout and chosen.get("generator", "training") != "training":
+        # The holdout tables come from the training generator. Another
+        # generator cannot draw the same table, and the comparison would
+        # read the main run's whole split file (gigabytes) for nothing.
+        check_holdout = False
+        progress(
+            "Holdout overlap not checked: the tables are not from the training generator"
+        )
     if check_holdout:
         sealed = holdout_hashes(base)
         if sealed is None:

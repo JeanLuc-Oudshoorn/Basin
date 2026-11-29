@@ -211,16 +211,26 @@ class AnnealingSetTests(unittest.TestCase):
         options.setdefault("progress", lambda message: None)
         return annealing_set.build_set(chosen, base, **options), base
 
-    def test_a_set_can_come_from_the_benchmark_like_generator(self):
+    def test_a_set_can_come_from_the_generator_that_imitates_real_data(self):
         plain = experiments.validate_recipe(recipe())
         # A recipe that does not name a generator is defined as it always was.
         self.assertNotIn("generator", plain["set"])
-        wanted = dict(recipe()["set"], name="like", generator="benchmark_like")
+        wanted = dict(recipe()["set"], name="like", generator="real_data_imitation")
         wanted["mix"] = {"standard": 1.0}
         chosen = experiments.validate_recipe(recipe(set=wanted))
-        self.assertEqual(chosen["set"]["generator"], "benchmark_like")
-        with self.assertRaises(ValueError):
-            experiments.validate_recipe(recipe(set=dict(wanted, generator="other")))
+        self.assertEqual(chosen["set"]["generator"], "real_data_imitation")
+        self.assertNotIn("acceptance", chosen["set"])  # Both stages unless asked.
+        quick = experiments.validate_recipe(
+            recipe(set=dict(wanted, acceptance="descriptors"))
+        )
+        self.assertEqual(quick["set"]["acceptance"], "descriptors")
+        for wrong in (
+            dict(wanted, generator="other"),
+            dict(wanted, acceptance="none"),
+            dict(recipe()["set"], acceptance="descriptors"),  # Training generator.
+        ):
+            with self.assertRaises(ValueError):
+                experiments.validate_recipe(recipe(set=wrong))
         # Without the acceptance test: it is fitted data, and needs Chronos-2.
         switched_off = patch.dict("os.environ", {"BASIN_ANNEALING_ACCEPTANCE": "off"})
         with TemporaryRoot() as root, switched_off:

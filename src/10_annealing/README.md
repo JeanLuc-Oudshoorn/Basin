@@ -27,38 +27,55 @@ uv run python src/10_annealing/compare_holdout.py --experiment flat25_lr1e-5
 | `table_categories.py` | the rules that define `flat` and `smooth` |
 | `annealing_start.py` | reading the start weights and handing them to the trainer |
 
-## Tables that imitate the benchmark data
+## Tables that imitate real data
 
 By default a set is drawn from the generator the training corpus was made
 with. A recipe can instead take its tables from the second generator
 (`src/01_data_generation/annealing_generator.py`), whose tables are built to
-be hard to tell from the benchmark series:
+be hard to tell from real recorded series:
 
 ```json
-"set": {"name": "benchmark_like_20k", "tables": 20000, "seed": 3,
-        "mix": {"standard": 1.0}, "generator": "benchmark_like"}
+"set": {"name": "imitation_20k", "tables": 20000, "seed": 3,
+        "mix": {"standard": 1.0},
+        "generator": "real_data_imitation", "acceptance": "full"}
 ```
 
-With `"mix": {"standard": 1.0}` every drawn table is kept. Such tables have no
-missing values and are 640 to 2,056 rows long. How that generator is built
-and tuned is in
+With `"mix": {"standard": 1.0}` every table the generator hands over is
+kept. Such tables have no missing values and are 640 to 2,056 rows long.
+Everything after the set is as for any other experiment: transform, index
+patches, anneal, holdout test. `configs/annealing/real_data_imitation.json`
+is a recipe to start from, and `configs/annealing/imitation_smoke.json` a
+tiny one that runs the whole chain in a few minutes.
+
+The generator draws a table and keeps it or draws again, by an acceptance
+test fitted to real series. `acceptance` chooses how much of that test runs:
+
+| `acceptance` | The test | Draws per kept table | 20,000 tables | Score (10,000 tables) | Needs |
+|---|---|---|---|---|---|
+| `"full"` (default) | Descriptors, then a Chronos-2 embedding | 21 | about 50 minutes | 0.66 | the Chronos-2 model |
+| `"descriptors"` | Descriptors only | 8 | about 17 minutes | 0.73 | nothing else |
+
+Times are for ten worker processes on a six-core machine (`--workers 10`).
+The score says how easily a classifier tells the tables from the real
+series: 0.5 is not at all, and the training generator scores 0.88 to 0.95.
+How it is measured is in
 [docs/dataset_similarity/ANNEALING_GENERATOR_LOG.md](../../docs/dataset_similarity/ANNEALING_GENERATOR_LOG.md).
 
-Such a set takes longer to draw than one from the training generator. The
-generator keeps about one table in twenty that it draws, and for the tables
-that pass its first check it computes a Chronos-2 embedding. On a six-core
-machine with ten workers 3,000 tables took 23 minutes; 20,000 take about two
-and a half hours. It needs:
+`"full"` computes its embeddings on the processor and looks for Chronos-2
+where the holdout stage keeps it (`holdout.chronos` in the configuration).
+That download was made in WSL and cannot be read from Windows. Either run
+`build_annealing_set.py` in WSL, or point `BASIN_ANNEALING_EMBEDDING_MODEL`
+at a folder that holds the model's `config.json` and `model.safetensors`.
 
-- the Chronos-2 model of the holdout stage (`holdout.chronos` in the
-  configuration), or a folder with the model named by
-  `BASIN_ANNEALING_EMBEDDING_MODEL`;
-- nothing else by default: the embeddings are computed on a processor.
-  `BASIN_ANNEALING_EMBEDDING_DEVICE=cuda` computes them on the graphics card,
-  once per worker process; do not set it while a training run uses the card.
+Without `acceptance` in the recipe, `BASIN_ANNEALING_ACCEPTANCE` decides
+(`full`, `descriptors`, or `off` for no test at all: every draw is kept, and
+the tables are then far easier to tell from real data).
 
-`BASIN_ANNEALING_ACCEPTANCE=off` draws without the check: every table the
-generator draws is kept. That is twenty times as fast, and the tables are
-then much easier to tell from the benchmark data.
-After annealing on it, results on the benchmarks it imitates no longer
-measure how the model does on data it was not tuned for.
+The holdout overlap check is skipped for these sets: the holdout tables come
+from the training generator, which this one cannot repeat.
+
+The real series the generator is fitted to are the reference series of stage
+13: operational data, IND-Eval and the public datasets. At present these are
+also the data Basin is benchmarked on, so after annealing on such a set,
+results on those benchmarks no longer measure how the model does on data it
+was not tuned for.

@@ -3,11 +3,11 @@
 Written 2026-11-21. The code is in `src/10_annealing`; an example recipe is
 `configs/annealing/flat25.json`.
 
-**Status.** Building a set, creating an experiment and the holdout comparison
-have been run on this machine. The training step itself has not: the GPU was
-busy with the main run when this was written. It is covered by unit tests with
-a stand-in for the trainer, and a prepared trial (`smoke`, see
-[First run](#first-run-the-prepared-trial)) should be run once the GPU is free.
+**Status.** Every step has been run on this machine. The training step ran
+for the first time on 2026-11-29, as the trial `imitation_smoke` (see
+[First run](#first-run-the-trials)): 50 updates from the main run's best
+weights. The holdout test of an annealed model and a full-size experiment
+have not been run yet.
 
 ## The idea
 
@@ -173,6 +173,12 @@ checksum of the weights.
   | `flat` | at least 5% of steps repeat the previous value (`min_flat_share`), and the longest such stretch has at least 16 steps (`min_longest_run`) |
   | `smooth` | mean absolute step at most 3% of the standard deviation (`max_roughness`), and fewer than 5% repeated steps (`max_flat_share`) |
 
+- **`set.generator`** (optional) names where the tables come from: `training`,
+  the generator of the training corpus (default), or `real_data_imitation`,
+  the second generator, whose tables imitate real recorded data. With the
+  second, **`set.acceptance`** is `full` (default) or `descriptors`: how much
+  of that generator's acceptance test runs, which decides how long drawing
+  takes and how close the tables come. See the README of `src/10_annealing`.
 - **`start.weights`**: `best` (the validated weights the holdout test uses) or
   `last` (the weights after the final update). `start.checkpoint` names another
   checkpoint than the base configuration's `latest_checkpoint.pt`.
@@ -298,23 +304,38 @@ run if any test table is among the experiment's training tables. With the same
 `sample_percent` and `sample_seed` it forecasts the same tables as the main
 model's holdout run.
 
-## First run: the prepared trial
+## First run: the trials
 
-A tiny experiment is ready to exercise the training step end to end once the
-GPU is free: set `smoke_300` (300 tables, already transformed and indexed) and
-experiment `smoke`. It starts from the main checkpoint even if that run is not
-finished, so it also works between epochs while the main run is stopped.
+Two tiny experiments exercise the chain end to end. Neither is a real
+experiment.
+
+**`imitation_smoke`** (300 tables that imitate real data,
+`configs/annealing/imitation_smoke.json`) was run on 2026-11-29: set,
+transform, patch index and training.
+
+- It started from the best weights of the main run (update 4,526,436) and
+  ran its 50 updates. The validation error on its own tables went from 4.371
+  before the first update to 4.346 after the last, so the weights were taken
+  over (a freshly initialised model gives errors many times larger) and
+  training moves them.
+- The graphics card held at most 10.3 GiB reserved, under the main run's
+  11 GiB limit.
+- The run took 35 minutes, most of it before the first update: 5
+  minutes to start Python in a WSL that had just booted, 5.5 minutes to read
+  the 4.5 GB checkpoint, 7 minutes to build the model and 4 minutes for the
+  first validation, which compiles the model. A real experiment pays this
+  once.
+
+**`smoke`** (300 tables of the training generator, set `smoke_300`, already
+transformed and indexed) has not been run:
 
 ```powershell
 uv run python src/10_annealing/anneal.py --experiment smoke
 ```
 
-It should run 30 updates in a few minutes. It inherits the main run's batch
-settings and its 11 GiB GPU memory limit, so it should need no more memory
-than the main run; that has not been measured. Check in the log that the line
-`ANNEALING smoke starts from ...` appears and that the validation before the
-first update gives plausible errors (a freshly initialised model would give
-errors many times larger). Do not start it while the main run is training.
+Check in the log that the line `ANNEALING smoke starts from ...` appears and
+that the validation before the first update gives plausible errors. Do not
+start a trial while the main run is training.
 
 ## Tests
 

@@ -11,7 +11,7 @@ Every random choice goes through a named knob: a range or a chance written
 here as its default. `annealing_settings.json` can replace the range or the
 chance of a knob; that file is written by the tuning step of
 `src/13_dataset_similarity/annealing_realism.py`, which moves ranges until
-the system's channels are hard to tell from the benchmark series the system
+the system's channels are hard to tell from the real reference series the system
 is the counterpart of (TARGETS). Ranges are set from how those series score
 on summary descriptors, never from recorded values.
 """
@@ -1410,7 +1410,7 @@ SYSTEMS = {
     "service_counts": service_counts,
     "test_rig": test_rig,
 }
-# The benchmark datasets a system is the counterpart of: what its knobs are tuned against.
+# The real datasets a system is the counterpart of: what its knobs are tuned against.
 TARGETS = {
     "caster_line": ["caster"],
     "periodic_telemetry": ["ucr"],
@@ -1436,8 +1436,8 @@ TARGETS = {
     ],
     "test_rig": ["anomaly-free"],
 }
-# Shares of the systems, in percent: about the share of the benchmark series
-# (operational benchmarks, IND-Eval and public datasets, each group counting
+# Shares of the systems, in percent: about the share of the reference series
+# (operational data, IND-Eval and public datasets, each group counting
 # a third) that a system is the counterpart of.
 SYSTEM_WEIGHTS = {
     "caster_line": 13.9,
@@ -1611,7 +1611,7 @@ SYSTEM_WEIGHTS.update(
 )
 # Tables of the main generator (annealing_generator.BROAD): broad where the
 # systems above are narrow, so that the acceptance test has something to keep
-# for the benchmark series that no system is the counterpart of.
+# for the reference series that no system is the counterpart of.
 SYSTEM_WEIGHTS["broad_process"] = 25.0
 SYSTEMS["solar_fine"] = solar_fine
 TARGETS["solar_fine"] = ["solar:solar-10T"]

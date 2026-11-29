@@ -1,4 +1,4 @@
-"""A second generator, for annealing: tables that look like the benchmark data.
+"""A second generator, for annealing: tables that imitate real recorded data.
 
 The main generator (scm_generator.py) is broad on purpose. This one is
 narrow on purpose. Every table is the record of one small system, drawn as a
@@ -6,15 +6,19 @@ structural causal model: a DAG whose nodes are clocks, latent drivers,
 operating states and measured channels, each with a structural equation from
 the library below and parameters drawn at random. The kinds of system
 (annealing_systems.py) are chosen and tuned so that the measured channels
-are hard to tell from the series of the benchmarks Basin is scored on. A
-share of the draws are complete tables of the main generator.
+are hard to tell from real recorded series. The real series it is fitted to
+are the reference series of stage 13: operational data, IND-Eval and the
+public datasets (at present also the data Basin is benchmarked on). A share
+of the draws are complete tables of the main generator.
 
 A drawn table is kept or drawn again by an acceptance test (RealismFilter):
 two chains of classifiers, fitted by src/13_dataset_similarity/
 annealing_filter.py and stored in annealing_filter/, that estimate how much
-more often a series like the table's target occurs among the benchmark series
-than among the draws. About one draw in twenty is kept. The second stage
-needs the Chronos-2 model of the holdout stage.
+more often a series like the table's target occurs among the reference series
+than among the draws. With both stages about one draw in twenty is kept, and
+the second stage needs the Chronos-2 model of the holdout stage; with the
+first stage alone (acceptance="descriptors") one draw in eight is kept and
+no other model is needed.
 
 Nothing recorded enters a table. A model is a plain dictionary that can be
 saved and replayed: `simulate(model)` gives the same table again.
@@ -54,14 +58,16 @@ WARMUP = 160  # Rows simulated before the table starts, so that filters have set
 BROAD = "broad_process"
 FILTER_FOLDER = Path(__file__).with_name("annealing_filter")
 FILTER_POINTS = 512  # The acceptance test looks at the latest points of the outcome.
+# How a drawn table is tested: both stages, the first alone, or not at all.
+ACCEPTANCE = ("full", "descriptors", "off")
 
 
 class RealismFilter:
-    """The acceptance test: how much more like a benchmark series than like a draw.
+    """The acceptance test: how much more like a real series than like a draw.
 
     Two stages, both fitted by src/13_dataset_similarity/annealing_filter.py.
     The first looks at the descriptors of the outcome: a chain of classifiers,
-    each giving the odds that a series with these descriptors is a benchmark
+    each giving the odds that a series with these descriptors is a reference
     series and not a generated one, given the tables the classifiers before
     it let through. The product of the odds is the weight of the table, and
     the table goes on with a chance of weight / cap. The second stage does the
@@ -113,7 +119,10 @@ class RealismFilter:
         result = np.ones(len(features))
         for classifiers in rounds:
             chosen = classifiers[int(rng.integers(len(classifiers)))]
-            chance = np.clip(chosen.predict(features), 1e-4, 1 - 1e-4)
+            # One thread: a table at a time, and the processes are the workers.
+            # With its default every worker starts a thread per processor
+            # for each single row, which made drawing two to three times slower.
+            chance = np.clip(chosen.predict(features, num_threads=1), 1e-4, 1 - 1e-4)
             result *= chance / (1 - chance)
         return result
 
@@ -125,23 +134,16 @@ class RealismFilter:
         """Second stage: the weight of tables by embedding and descriptors, side by side."""
         return self._odds(self.second["rounds"], seen, rng)
 
-    def embedding(self, values):
-        """The Chronos-2 embedding of the latest points of an outcome, as one row.
+    def _load(self):
+        if self._model is not None:
+            return
+        import torch
+        from chronos import Chronos2Pipeline
 
-        The model is the one the holdout stage compares Basin with
-        (configs/config.json), or the folder BASIN_ANNEALING_EMBEDDING_MODEL
-        names. It is loaded at the first table that reaches the second stage.
-        """
-        embeddings = _similarity_module("series_embeddings")
-        if self._model is None:
-            import torch
-            from chronos import Chronos2Pipeline
-
-            torch.set_num_threads(
-                1
-            )  # One table at a time; the workers are the processes.
-            root = Path(__file__).resolve().parents[2]
-            folder = os.environ.get("BASIN_ANNEALING_EMBEDDING_MODEL")
+        torch.set_num_threads(1)  # One table at a time; the workers are the processes.
+        root = Path(__file__).resolve().parents[2]
+        folder = os.environ.get("BASIN_ANNEALING_EMBEDDING_MODEL")
+        try:
             if folder:
                 self._model = Chronos2Pipeline.from_pretrained(
                     folder, device_map=self.device
@@ -157,6 +159,31 @@ class RealismFilter:
                     cache_dir=str(root / holdout["model_cache_dir"]),
                     device_map=self.device,
                 )
+        except OSError as error:
+            raise RuntimeError(
+                "The second stage of the acceptance test needs the Chronos-2 model "
+                "and could not load it. The holdout stage's copy is downloaded in "
+                "WSL and cannot be read from Windows: run this in WSL, or set "
+                "BASIN_ANNEALING_EMBEDDING_MODEL to a folder with the model's "
+                "config.json and model.safetensors, or use the first stage alone "
+                '(acceptance "descriptors").'
+            ) from error
+
+    def check_ready(self):
+        """Fail now, not at the first table, when the second stage lacks its model."""
+        if self.second is not None:
+            self._load()
+            self._model = None  # Each worker process loads its own.
+
+    def embedding(self, values):
+        """The Chronos-2 embedding of the latest points of an outcome, as one row.
+
+        The model is the one the holdout stage compares Basin with
+        (configs/config.json), or the folder BASIN_ANNEALING_EMBEDDING_MODEL
+        names. It is loaded at the first table that reaches the second stage.
+        """
+        embeddings = _similarity_module("series_embeddings")
+        self._load()
         window = np.asarray(values, dtype=np.float32)[None, :]
         return embeddings.embed_windows(window, self._model, batch_size=1)
 
@@ -539,6 +566,7 @@ class AnnealingSCMGenerator:
         realism_filter=None,
         embedding_stage=None,
         embedding_device=None,
+        acceptance=None,
     ):
         self.output_dir = Path(output_dir)
         self.rng = np.random.default_rng(seed)
@@ -562,9 +590,16 @@ class AnnealingSCMGenerator:
         # The acceptance test: on when it has been fitted, unless switched off.
         # BASIN_ANNEALING_ACCEPTANCE=off draws without it, for tests and for
         # looking at what the generator makes before the test chooses.
+        # BASIN_ANNEALING_ACCEPTANCE=descriptors uses the first stage alone:
+        # no embeddings, 8 draws per kept table instead of 20.
         fitted = (FILTER_FOLDER / "filter.json").exists()
-        if os.environ.get("BASIN_ANNEALING_ACCEPTANCE", "on") == "off":
+        mode = acceptance or os.environ.get("BASIN_ANNEALING_ACCEPTANCE", "full")
+        if mode not in ACCEPTANCE:
+            raise ValueError(f"acceptance must be one of {', '.join(ACCEPTANCE)}")
+        if mode == "off":
             fitted = False
+        if mode == "descriptors" and embedding_stage is None:
+            embedding_stage = False
         wanted = fitted if realism_filter is None else realism_filter
         # Where the second stage computes embeddings: a processor unless the
         # caller or BASIN_ANNEALING_EMBEDDING_DEVICE says "cuda".

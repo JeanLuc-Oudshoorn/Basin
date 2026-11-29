@@ -78,6 +78,25 @@ class DescriptorTests(unittest.TestCase):
         gaps = np.where(np.arange(512) % 4 == 0, np.nan, series)
         self.assertAlmostEqual(self.features.describe(gaps)["missing_share"], 0.25)
 
+    def test_sample_entropy_is_the_definition(self):
+        def by_definition(x, length=2, tolerance=0.2):
+            count = len(x) - length
+
+            def matches(size):
+                parts = np.lib.stride_tricks.sliding_window_view(x, size)[:count]
+                apart = np.abs(parts[:, None, :] - parts[None, :, :]).max(axis=2)
+                return float((apart <= tolerance).sum() - count)
+
+            shorter, longer = matches(length), matches(length + 1)
+            if shorter <= 0 or longer <= 0:
+                return 5.0
+            return float(min(5.0, -np.log(longer / shorter)))
+
+        steps = np.repeat(self.rng.normal(size=8), 25)
+        for series in (walk(self.rng, 200), cycle(self.rng, 200), steps):
+            x = (series - series.mean()) / series.std()
+            self.assertEqual(self.features.sample_entropy(x), by_definition(x))
+
     def test_a_window_without_a_shape_is_refused(self):
         self.assertIsNone(self.features.describe(np.full(512, 3.0)))
         mostly_missing = np.full(512, np.nan)

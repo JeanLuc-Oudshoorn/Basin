@@ -56,8 +56,11 @@ RESERVED = {"resume"}
 
 
 # Where the tables of a set come from: the generator the training corpus was
-# made with, or the one that imitates the benchmark data (annealing_generator.py).
-GENERATORS = ("training", "benchmark_like")
+# made with, or the one that imitates real recorded data (annealing_generator.py).
+GENERATORS = ("training", "real_data_imitation")
+# How the imitation generator tests a drawn table: by both stages of its
+# acceptance test (descriptors, then a Chronos-2 embedding) or by the first alone.
+ACCEPTANCE = ("full", "descriptors")
 
 
 def _name(value, what):
@@ -113,13 +116,26 @@ def validate_recipe(recipe):
     chosen = recipe.get("set")
     if not isinstance(chosen, dict):
         raise ValueError("The recipe needs a 'set' object")
-    unknown = set(chosen) - {"name", "tables", "seed", "mix", "categories", "generator"}
+    unknown = set(chosen) - {
+        "name",
+        "tables",
+        "seed",
+        "mix",
+        "categories",
+        "generator",
+        "acceptance",
+    }
     if unknown:
         raise ValueError(f"Unknown set fields: {sorted(unknown)}")
     tables, seed, mix = chosen.get("tables"), chosen.get("seed"), chosen.get("mix")
     source = chosen.get("generator", GENERATORS[0])
     if source not in GENERATORS:
         raise ValueError(f"set.generator must be one of {', '.join(GENERATORS)}")
+    acceptance = chosen.get("acceptance", ACCEPTANCE[0])
+    if acceptance not in ACCEPTANCE:
+        raise ValueError(f"set.acceptance must be one of {', '.join(ACCEPTANCE)}")
+    if "acceptance" in chosen and source == GENERATORS[0]:
+        raise ValueError("set.acceptance belongs to the real_data_imitation generator")
     if isinstance(tables, bool) or not isinstance(tables, int) or tables < 10:
         raise ValueError("set.tables must be an integer of at least 10")
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
@@ -168,6 +184,7 @@ def validate_recipe(recipe):
             # Named only when it is not the training generator, so that the
             # definition of the sets made before this choice existed is unchanged.
             **({} if source == GENERATORS[0] else {"generator": source}),
+            **({} if acceptance == ACCEPTANCE[0] else {"acceptance": acceptance}),
         },
         "start": {
             "checkpoint": start.get("checkpoint"),

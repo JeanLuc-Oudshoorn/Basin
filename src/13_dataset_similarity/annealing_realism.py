@@ -1,8 +1,8 @@
-"""How easily are the annealing generator's series told from the benchmark series?
+"""How easily are the annealing generator's series told from real series?
 
 One classifier (LightGBM) is trained to tell generated series from the real
-series of the benchmarks taken together: the operational benchmarks,
-IND-Eval and the public datasets, each group counting equally. It is scored
+reference series taken together: the operational data, IND-Eval and the
+public datasets, each group counting equally. It is scored
 on series it was not trained on (five folds, three divisions, windows of one
 recording in one fold); every real source is seen in training. The score is
 the mean of the AUC on the descriptors and the AUC on the Chronos-2

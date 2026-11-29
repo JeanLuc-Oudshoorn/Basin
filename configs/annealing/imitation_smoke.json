@@ -1,0 +1,29 @@
+{
+  "experiment": "imitation_smoke",
+  "description": "Tiny end-to-end trial of annealing on tables that imitate real data; not a real experiment.",
+  "base_config": "configs/config.json",
+  "set": {
+    "name": "imitation_smoke_300",
+    "tables": 300,
+    "seed": 1,
+    "mix": {
+      "standard": 1.0
+    },
+    "generator": "real_data_imitation",
+    "acceptance": "descriptors"
+  },
+  "start": {
+    "checkpoint": null,
+    "weights": "best",
+    "allow_unfinished": true
+  },
+  "training": {
+    "holdout_tables": 20,
+    "validation_sampling": {
+      "tables": 40
+    },
+    "validation_interval_seconds": 60,
+    "checkpoint_interval_seconds": 60,
+    "checkpoint_upload": null
+  }
+}

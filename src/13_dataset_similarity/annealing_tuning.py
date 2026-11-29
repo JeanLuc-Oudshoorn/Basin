@@ -3,7 +3,7 @@
 A system of `src/01_data_generation/annealing_systems.py` draws every random
 choice through a named knob: a range or a chance. This step fits those
 ranges and chances so that the system's recorded channels become hard to tell
-from the benchmark series the system is the counterpart of (`TARGETS`).
+from the reference series the system is the counterpart of (`TARGETS`).
 
 One round: draw a few hundred tables with the current ranges and keep, for
 every table, the value each knob was drawn at. Train a classifier (LightGBM
@@ -15,7 +15,7 @@ method: no single table is fitted, the distribution the tables are drawn
 from is.
 
 What is fitted is the distribution a system draws its parameters from, to how
-the benchmark series score on summary descriptors. No recorded value enters
+the reference series score on summary descriptors. No recorded value enters
 a table: a table is still the simulation of a causal model drawn at random.
 
     python src/13_dataset_similarity/annealing_tuning.py --systems solar_site,metering --minutes 5

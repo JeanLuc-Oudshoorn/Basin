@@ -1,0 +1,22 @@
+{
+  "experiment": "imitation20k_lr1e-5",
+  "description": "Annealing on tables that imitate real recorded data (operational data, IND-Eval, public datasets).",
+  "base_config": "configs/config.json",
+  "set": {
+    "name": "imitation_20k",
+    "tables": 20000,
+    "seed": 20261129,
+    "mix": {
+      "standard": 1.0
+    },
+    "generator": "real_data_imitation",
+    "acceptance": "full"
+  },
+  "start": {
+    "checkpoint": null,
+    "weights": "best"
+  },
+  "training": {
+    "learning_rate": 1e-05
+  }
+}

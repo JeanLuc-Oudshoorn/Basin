@@ -72,6 +72,9 @@ datasets, defined as in Hyndman's `tsfeatures`. Twenty more follow `catch22`
 and `tsfeatures` (decorrelation time, partial autocorrelations, crossing
 points, sample entropy and others). The sensor-behaviour family is added
 here because those sets lack it and operational data shows it.
+Every descriptor with its meaning and origin, and what the added ones
+changed, is in
+[docs/dataset_similarity/DESCRIPTORS.md](../../docs/dataset_similarity/DESCRIPTORS.md).
 
 In a distance every family counts equally, and each of the four groups
 counts equally in the centre and spread used for standardising.
@@ -155,13 +158,14 @@ more synthetic series lie closer together, which tightens the limit.
 ## The annealing generator
 
 A second generator (`src/01_data_generation/annealing_generator.py`) makes
-tables that are meant to be hard to tell from the benchmark series. Three
+tables that are meant to be hard to tell from real series: the reference
+series of this stage (operational data, IND-Eval, public datasets). Three
 tools of this stage build and judge it; what they found is in
 [docs/dataset_similarity/ANNEALING_GENERATOR_LOG.md](../../docs/dataset_similarity/ANNEALING_GENERATOR_LOG.md).
 
 | Tool | What it does |
 |---|---|
-| `annealing_realism.py` | Draws a sample (`sample`) and scores it (`score`): one classifier tells the generated series from the three benchmark groups taken together, on the descriptors and on the Chronos-2 embeddings. `tune` looks at one kind of system against its counterpart datasets. |
+| `annealing_realism.py` | Draws a sample (`sample`) and scores it (`score`): one classifier tells the generated series from the three groups of real series taken together, on the descriptors and on the Chronos-2 embeddings. `tune` looks at one kind of system against its counterpart datasets. |
 | `annealing_filter.py` | Fits the generator's acceptance test: `pool` draws candidates, `fit` and `second` fit the two stages, `refine` moves the generator's ranges and mix towards what the test keeps. |
 | `annealing_tuning.py` | Fits the ranges of one kind of system against its counterpart datasets. |
 
@@ -180,8 +184,8 @@ python src/13_dataset_similarity/annealing_filter.py refine
 ```
 
 `score` prints the score (the mean of the two AUCs; lower is better), the
-score per benchmark group, how easily each kind of system is told, and which
-benchmark datasets are still recognised. After `refine` the pool has to be
+score per group of real series, how easily each kind of system is told, and
+which real datasets are still recognised. After `refine` the pool has to be
 drawn again: the fitted test belongs to the ranges the pool was drawn with.
 
 The pool and the trials are written to `results/model/annealing_generator/`;

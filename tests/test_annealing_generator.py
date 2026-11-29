@@ -222,6 +222,21 @@ class SystemTests(unittest.TestCase):
         with patch.dict("os.environ", {"BASIN_ANNEALING_ACCEPTANCE": "off"}):
             self.assertIsNone(AnnealingSCMGenerator("unused", seed=1).filter)
 
+    def test_the_acceptance_test_can_run_its_first_stage_alone(self):
+        from unittest.mock import patch
+
+        quick = AnnealingSCMGenerator("unused", seed=1, acceptance="descriptors")
+        self.assertIsNone(quick.filter.second)
+        model, frame = quick._sample_accepted_model()  # Needs no other model.
+        self.assertGreaterEqual(len(frame), 640)
+        with patch.dict("os.environ", {"BASIN_ANNEALING_ACCEPTANCE": "descriptors"}):
+            self.assertIsNone(AnnealingSCMGenerator("unused", seed=1).filter.second)
+            # What the caller asks for goes before the environment.
+            asked = AnnealingSCMGenerator("unused", seed=1, acceptance="full")
+            self.assertIsNotNone(asked.filter.second)
+        with self.assertRaises(ValueError):
+            AnnealingSCMGenerator("unused", seed=1, acceptance="strict")
+
     def test_a_fitted_stage_weighs_by_one_classifier_per_round(self):
         from annealing_generator import RealismFilter
 
@@ -229,7 +244,7 @@ class SystemTests(unittest.TestCase):
             def __init__(self, chance):
                 self.chance = chance
 
-            def predict(self, features):
+            def predict(self, features, num_threads=None):
                 return np.full(len(features), self.chance)
 
         rounds = [[Fixed(0.5), Fixed(0.8)], [Fixed(0.5)]]
