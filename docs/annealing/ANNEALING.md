@@ -184,6 +184,8 @@ checksum of the weights.
   set, next to the generated ones and in the same form. `set.tables` counts
   generated tables only and may then be 0. See the README of
   `src/10_annealing`.
+- **`set.basic_shapes`** (optional) is a number of tables of the simplest
+  shapes to add: level lines, sloped lines and single steps, a third each.
 - **`start.weights`**: `best` (the validated weights the holdout test uses) or
   `last` (the weights after the final update). `start.checkpoint` names another
   checkpoint than the base configuration's `latest_checkpoint.pt`.

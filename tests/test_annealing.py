@@ -136,6 +136,7 @@ class RecipeTests(unittest.TestCase):
                 "set": dict(recipe()["set"], tables=0, real_data="real_v1")
             },
             "set.real_data": {"set": dict(recipe()["set"], real_data="../x")},
+            "set.basic_shapes": {"set": dict(recipe()["set"], basic_shapes=2)},
         }
         for message, change in cases.items():
             with self.subTest(message), self.assertRaisesRegex(ValueError, message):
@@ -324,6 +325,48 @@ class AnnealingSetTests(unittest.TestCase):
             self.assertEqual(alone["generated_tables"], 0)
             self.assertEqual(
                 alone["tables_by_category"], {"real_data": alone["tables"]}
+            )
+
+    def test_basic_shapes_join_a_set_in_equal_numbers(self):
+        wanted = dict(recipe()["set"], name="shapes", basic_shapes=10)
+        chosen = experiments.validate_recipe(recipe(set=wanted))
+        only = experiments.validate_recipe(
+            recipe(
+                set={
+                    "name": "shapes_only",
+                    "tables": 0,
+                    "seed": 3,
+                    "mix": {"standard": 1.0},
+                    "basic_shapes": 10,
+                }
+            )
+        )
+        with TemporaryRoot() as root:
+            summary, _ = self.build(root, chosen)
+            tables = pd.read_parquet(
+                experiments.set_directory("shapes") / "tables.parquet"
+            )
+            counts = tables.category.value_counts().to_dict()
+            self.assertEqual(
+                {k: v for k, v in counts.items() if k.startswith("basic_")},
+                {"basic_flat": 4, "basic_slope": 3, "basic_step": 3},
+            )
+            self.assertEqual(summary["tables"], 26)
+            self.assertEqual(summary["basic_shape_tables"], 10)
+            self.assertEqual(summary["definition"]["basic_shapes_version"], 1)
+            for row in tables[tables.category == "basic_step"].itertuples():
+                frame = pd.read_parquet(root / row.source)
+                self.assertEqual(list(frame.columns), ["time_index", "outcome"])
+                self.assertEqual(int((frame.outcome.diff().fillna(0) != 0).sum()), 1)
+            alone, _ = self.build(root, only)
+            self.assertEqual(alone["tables"], 10)
+            # The shapes depend on the set's seed only, not on its other tables.
+            other = pd.read_parquet(
+                experiments.set_directory("shapes_only") / "tables.parquet"
+            )
+            self.assertEqual(
+                sorted(other.sha256),
+                sorted(tables[tables.category.str.startswith("basic_")].sha256),
             )
 
     def test_set_has_the_requested_mix_of_fresh_tables(self):

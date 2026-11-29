@@ -87,6 +87,14 @@ METROPT3_DIGITAL = (
     "Oil_level",
     "Caudal_impulses",
 )
+# Tennessee Eastman: runs taken per fault number from each file (a file of
+# normal operation has one fault number, 0; a file of faults has twenty).
+TEP_RUNS = {
+    "TEP_FaultFree_Training": 25,
+    "TEP_FaultFree_Testing": 25,
+    "TEP_Faulty_Training": 2,
+    "TEP_Faulty_Testing": 2,
+}
 # IND-Eval: the files of a source that are used. Electricity, solar and Mesa
 # del Sol also come resampled to coarser steps; those are the same recording.
 IND_EVAL_TASKS = {
@@ -210,6 +218,36 @@ def caster(folder):
             list(frame.columns),
             frame.to_numpy(dtype=np.float64),
         )
+
+
+def tennessee_eastman(public):
+    """Tennessee Eastman process simulations (Rieth et al.): a selection of runs.
+
+    The four files hold 21,000 simulated runs of one plant, which would be
+    most of a collection. `TEP_RUNS` runs are taken of normal operation and
+    of each of the twenty faults, from each file. The eleven `xmv` columns
+    are what the controllers set, so they are covariates only.
+    """
+    import pyreadr
+
+    for name, runs in TEP_RUNS.items():
+        file = public / f"{name}.RData"
+        if not file.is_file():
+            continue
+        (frame,) = pyreadr.read_r(str(file)).values()
+        frame = frame[frame["simulationRun"] <= runs]
+        channels = [c for c in frame.columns if c.startswith(("xmeas_", "xmv_"))]
+        settings = frozenset(c for c in channels if c.startswith("xmv_"))
+        for (fault, run), part in frame.groupby(["faultNumber", "simulationRun"]):
+            part = _numeric(part.sort_values("sample")[channels])
+            yield Stretch(
+                "tennessee_eastman",
+                f"{name}-fault{int(fault):02d}-run{int(run):03d}",
+                channels,
+                part.to_numpy(dtype=np.float64),
+                covariate_only=settings,
+            )
+        del frame
 
 
 def _same(a, b):
@@ -371,6 +409,7 @@ def sources(public=None, ind_eval_folder=None, caster_folder=None):
         "ett": lambda: ett(public),
         "batadal": lambda: batadal(public),
         "caster": lambda: caster(Path(caster_folder or ROOT / CASTER)),
+        "tennessee_eastman": lambda: tennessee_eastman(public),
     }
     for source, prefix in IND_EVAL_TASKS.items():
         available[source] = lambda s=source, p=prefix: ind_eval(ind, s, p)

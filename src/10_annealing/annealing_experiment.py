@@ -126,6 +126,7 @@ def validate_recipe(recipe):
         "generator",
         "acceptance",
         "real_data",
+        "basic_shapes",
     }
     if unknown:
         raise ValueError(f"Unknown set fields: {sorted(unknown)}")
@@ -141,9 +142,18 @@ def validate_recipe(recipe):
         raise ValueError(f"set.acceptance must be one of {', '.join(ACCEPTANCE)}")
     if "acceptance" in chosen and source == GENERATORS[0]:
         raise ValueError("set.acceptance belongs to the real_data_imitation generator")
-    # `tables` counts generated tables. With real tables in the set there may
-    # be none, and then there is nothing to choose a mix from.
-    if real_data is not None and tables == 0 and not isinstance(tables, bool):
+    basic_shapes = chosen.get("basic_shapes")
+    if basic_shapes is not None and (
+        isinstance(basic_shapes, bool)
+        or not isinstance(basic_shapes, int)
+        or basic_shapes < 3
+    ):
+        raise ValueError("set.basic_shapes must be an integer of at least 3")
+    # `tables` counts the tables drawn from a generator. With real tables or
+    # basic shapes in the set there may be none, and then there is nothing to
+    # choose a mix from.
+    other = real_data is not None or basic_shapes is not None
+    if other and tables == 0 and not isinstance(tables, bool):
         if mix != {STANDARD: 1} or "generator" in chosen or "acceptance" in chosen:
             raise ValueError(
                 "A set without generated tables (set.tables 0) takes "
@@ -151,7 +161,8 @@ def validate_recipe(recipe):
             )
     elif isinstance(tables, bool) or not isinstance(tables, int) or tables < 10:
         raise ValueError(
-            "set.tables must be an integer of at least 10 (or 0 with set.real_data)"
+            "set.tables must be an integer of at least 10 (or 0 with "
+            "set.real_data or set.basic_shapes)"
         )
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError("set.seed must be a non-negative integer")
@@ -203,6 +214,9 @@ def validate_recipe(recipe):
             # A collection of real recorded series, as tables of the same
             # shape (src/01_data_generation/real_data_tables.py).
             **({} if real_data is None else {"real_data": real_data}),
+            # How many tables of the simplest shapes: a level line, a sloped
+            # line, a single step (src/01_data_generation/basic_shapes.py).
+            **({} if basic_shapes is None else {"basic_shapes": basic_shapes}),
         },
         "start": {
             "checkpoint": start.get("checkpoint"),
@@ -245,6 +259,15 @@ def real_tables():
     return real_data_tables
 
 
+def basic_shapes_module():
+    path = str(ROOT / "src/01_data_generation")
+    if path not in sys.path:
+        sys.path.insert(0, path)
+    import basic_shapes
+
+    return basic_shapes
+
+
 def set_definition(recipe, base):
     """Everything that decides which tables a set holds and how they are indexed."""
     definition = {"set": recipe["set"], "pipeline_sha256": pipeline_digest(base)}
@@ -252,6 +275,8 @@ def set_definition(recipe, base):
         # The name alone would not notice a collection that was made again.
         collection = real_tables().load_collection(recipe["set"]["real_data"])
         definition["real_tables_sha256"] = collection["sha256"]
+    if "basic_shapes" in recipe["set"]:
+        definition["basic_shapes_version"] = basic_shapes_module().VERSION
     return definition
 
 

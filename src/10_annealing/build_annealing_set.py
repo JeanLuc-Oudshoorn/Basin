@@ -68,6 +68,7 @@ def main():
                     "tables",
                     "generated_tables",
                     "real_tables",
+                    "basic_shape_tables",
                     "tables_by_category",
                     "drawn_tables",
                     "natural_share",

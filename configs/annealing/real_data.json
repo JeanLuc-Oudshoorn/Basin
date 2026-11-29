@@ -1,15 +1,16 @@
 {
-  "experiment": "real_v1_lr1e-5",
-  "description": "Annealing on real recorded series only (collection real_v1: Kelmarsh, MetroPT-3, ETT, BATADAL, the Micromill caster and seven IND-Eval sources).",
+  "experiment": "real_v2_basic2k_lr1e-5",
+  "description": "Annealing on real recorded series (collection real_v2) and 2,000 tables of basic shapes (level lines, sloped lines, single steps).",
   "base_config": "configs/config.json",
   "set": {
-    "name": "real_v1",
+    "name": "real_v2_basic_2k",
     "tables": 0,
     "seed": 20261129,
     "mix": {
       "standard": 1.0
     },
-    "real_data": "real_v1"
+    "real_data": "real_v2",
+    "basic_shapes": 2000
   },
   "start": {
     "checkpoint": null,

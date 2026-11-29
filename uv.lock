@@ -93,6 +93,7 @@ dependencies = [
     { name = "plotly" },
     { name = "psutil" },
     { name = "pyarrow" },
+    { name = "pyreadr" },
     { name = "scikit-learn" },
     { name = "scipy" },
     { name = "statsmodels" },
@@ -153,6 +154,7 @@ requires-dist = [
     { name = "pyarrow" },
     { name = "pyarrow", marker = "extra == 'data'" },
     { name = "pyarrow", marker = "extra == 'validation'" },
+    { name = "pyreadr", specifier = ">=0.5.9" },
     { name = "scikit-learn", specifier = ">=1.5" },
     { name = "scipy" },
     { name = "scipy", marker = "extra == 'data'" },
@@ -1186,6 +1188,23 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/e4/11/b213bebff182584360cb8d17c72c1677fec5c5c228de439e63bcf8ab1c8f/pyparsing-3.3.3.tar.gz", hash = "sha256:928ae7e20211f3b6f3915a72f06a0cfd29ab9d24279dd6346b6b1a7146397d36", size = 1050487, upload-time = "2026-09-20T20:59:05.609Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/38/bb/d215ee7c73b61497b28a5503f9f53523f294fcc936762b7caf90e0c1c2b5/pyparsing-3.3.3-py3-none-any.whl", hash = "sha256:ece8c00a69cf01b45d0b1dedabb469c90d8caf996d4fda40f147627a122849a4", size = 126420, upload-time = "2026-09-20T20:59:04.025Z" },
+]
+
+[[package]]
+name = "pyreadr"
+version = "0.5.9"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "narwhals" },
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/4c/95/482a141491c7b7ff36ae97f441e0ac6ad997163acf85be10737c1d07f2bc/pyreadr-0.5.9.tar.gz", hash = "sha256:7bb579718558b9ca806bec8d1bd67f91003eaaf87e70475bfa5c2347e2a0abda", size = 1426953, upload-time = "2026-11-01T09:42:45.054Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ce/39/4f4aff326ad823a920d43b588b9c5eb30f6c0fa4ff99dcc55a7197820b82/pyreadr-0.5.9-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:07c703900b043952f8aaf25b2e85ed21d5159fc707109615423506205a265855", size = 522088, upload-time = "2026-11-01T09:42:11.52Z" },
+    { url = "https://files.pythonhosted.org/packages/3a/5c/1d534034682670b4ed9e3e5b4821f7baad5047df00e57ee0a8c48b6a4226/pyreadr-0.5.9-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:94614f4a3a32659360fc2e506004398035f1ccab0c316b55f6907d477e17c89f", size = 523923, upload-time = "2026-11-01T09:42:12.695Z" },
+    { url = "https://files.pythonhosted.org/packages/e0/e4/3037e23de42c0eb06d0f470d02648ef0d1780c1d38ff0094e8d2ad83bb03/pyreadr-0.5.9-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:9b7d6ea49ab55b5bbc8136821e3ac3bfb08996f01f36230fe886c457e20d17ca", size = 1356947, upload-time = "2026-11-01T09:42:14.249Z" },
+    { url = "https://files.pythonhosted.org/packages/3f/57/b10ed81c20a015809df9fed44b57592b3b42c724dc0717374986262a75a1/pyreadr-0.5.9-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:4739a56afd7a46645cd8b00afb0e4bb79f659b160052c9208b26cd2edd26d01f", size = 1364373, upload-time = "2026-11-01T09:42:16.398Z" },
+    { url = "https://files.pythonhosted.org/packages/cb/4d/a1a1eb73c9b8590424665a98b9a2884868035e2efa024d8667e52433fe80/pyreadr-0.5.9-cp312-cp312-win_amd64.whl", hash = "sha256:9d930f1c2c7162caffbbf2b98f0e383fd2044dacf74d705bd722df98b38ffc66", size = 2549521, upload-time = "2026-11-01T09:42:17.974Z" },
 ]
 
 [[package]]

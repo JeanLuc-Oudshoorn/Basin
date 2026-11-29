@@ -19,6 +19,7 @@ dependencies = [
     "ijson>=3.4,<4",
     "lightgbm>=4,<5",
     "scikit-learn>=1.5",
+    "pyreadr>=0.5.9",
 ]
 
 [tool.uv.sources]

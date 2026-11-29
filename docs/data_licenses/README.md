@@ -188,9 +188,8 @@ Remarks for building datasets:
 - **ETT** is the only one of these with a designated forecasting target.
 - **Tennessee Eastman**: the 11 `xmv` columns are what the controllers set,
   so they are the natural covariates; the 41 `xmeas` columns are what the
-  plant does in response. The column names were not read from the archive
-  for this report (it is 1.4 GB of R data); they are as the source describes
-  them.
+  plant does in response. The columns are named `xmeas_1` to `xmeas_41` and
+  `xmv_1` to `xmv_11`.
 - **Micromill caster**: the README names no target. `Pyrometer reading (K)`,
   the strand surface temperature after cooling, is the outcome the other
   sensors lead to, and `Mold level (mm)` is the controlled quantity. Casting

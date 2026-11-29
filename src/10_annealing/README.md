@@ -90,7 +90,7 @@ collection of tables in the form the generators write (`time_index`,
 `outcome`, up to six `covariate_NN` columns, at most 2,056 rows):
 
 ```powershell
-uv run python src/01_data_generation/real_data_tables.py --name real_v1
+uv run python src/01_data_generation/real_data_tables.py --name real_v2
 ```
 
 A recipe then names the collection. All its tables are copied into the set's
@@ -98,19 +98,20 @@ folder of generated tables, so transform, patch indexing and training treat
 both kinds alike:
 
 ```json
-"set": {"name": "real_v1_imitation_20k", "tables": 20000, "seed": 3,
+"set": {"name": "real_v2_imitation_20k", "tables": 20000, "seed": 3,
         "mix": {"standard": 1.0},
-        "generator": "real_data_imitation", "real_data": "real_v1"}
+        "generator": "real_data_imitation", "real_data": "real_v2"}
 ```
 
 `tables` and `mix` are about the generated tables only. With `"tables": 0`
-the set holds the real tables alone. `configs/annealing/real_data.json` is
-such a recipe, `configs/annealing/real_data_and_imitation.json` one with
-both. In the set's `tables.parquet` real tables have the category
+the set holds no tables drawn from a generator.
+`configs/annealing/real_data.json` is such a recipe (real tables and basic
+shapes, see below), `configs/annealing/real_data_and_imitation.json` one
+that also draws imitation tables. In the set's `tables.parquet` real tables have the category
 `real_data`.
 
-The collection `real_v1` (21,415 tables, 40.7 million rows, 5.5 minutes to
-make):
+The collection `real_v2` (22,661 tables, 41.6 million rows, about 7 minutes
+to make):
 
 | Source | Tables | From |
 |---|---|---|
@@ -121,6 +122,7 @@ make):
 | MetroPT-3 | 1,761 | `data/00_public`, the whole recording |
 | Tablet compression | 1,383 | IND-Eval windows |
 | Solar | 959 | IND-Eval windows, 10-minute data |
+| Tennessee Eastman | 1,246 | `data/00_public/TEP_*.RData`, 130 of the 21,000 simulated runs |
 | Kelmarsh | 931 | `data/00_public/Kelmarsh_SCADA_*`, 54 sensors of six turbines |
 | Micromill caster | 186 | `benchmarks/micromill-caster` |
 | ETT | 68 | `data/00_public`, ETTm1 and ETTm2 |
@@ -148,7 +150,47 @@ the stretch and rows it was cut from, and the real names of its columns.
 overwritten; a changed selection gets a new name, and a set is tied to the
 content of the collection it was built from.
 
-Not in the collection: SKAB (licence), and the Tennessee Eastman data (R
-data files, which need a package the project does not have). Licences and
-the credit each source asks for are in
-[docs/data_licenses](../../docs/data_licenses/README.md).
+Tennessee Eastman is one simulated plant run 21,000 times, which would be
+most of the collection. Taken are 25 runs of normal operation from each of
+its two such files, and 2 runs of each of the twenty faults from each of the
+two files with faults (`TEP_RUNS`). Reading the largest file takes about
+4 GB of memory for a moment.
+
+Not in the collection: SKAB (licence). Licences and the credit each source
+asks for are in [docs/data_licenses](../../docs/data_licenses/README.md).
+
+## Basic shapes in a set
+
+`"basic_shapes": 2000` in a recipe's set adds that many tables of the
+simplest shapes, a third each (`src/01_data_generation/basic_shapes.py`):
+
+| Shape | The outcome |
+|---|---|
+| `flat` | one value, from the first row to the last |
+| `slope` | a straight line from one value to another, up or down |
+| `step` | a level line, one instantaneous jump up or down, then a level line at the new value |
+
+The training generator never makes these on their own: it builds every
+series from covariates, history and noise, refuses a constant one, and its
+jumps usually come in numbers, back and forth. A step here happens once and
+the line never returns.
+
+The tables have no noise and no covariates, 112 to 2,056 rows (half of them
+2,056, as with the training generator), and levels and changes over several
+orders of magnitude. A step lies at least a tenth of the rows from either
+end. The shapes depend on `set.seed` alone. In the set's `tables.parquet`
+their categories are `basic_flat`, `basic_slope` and `basic_step`.
+
+## Where the tables are
+
+| What | Folder |
+|---|---|
+| A collection of real tables | `data/01_real_tables/<collection>/tables/` |
+| What each real table was cut from | `data/01_real_tables/<collection>/tables.parquet` |
+| The tables of a set: generated, real and basic shapes together | `data/04_annealing/<set>/generated/<date>/` |
+| Which table of a set is of which kind | `data/04_annealing/<set>/tables.parquet` (column `category`) |
+| The set after transform and patch indexing | `data/04_annealing/<set>/processed/`, `.../patch_index/` |
+
+Tables of the imitation generator are drawn straight into the set's folder;
+they are kept nowhere else. Real tables are copied there from their
+collection.

@@ -16,6 +16,10 @@ A recipe can add real recorded series to the set (`set.real_data`, a
 collection made by src/01_data_generation/real_data_tables.py). Its tables
 have the shape of generated ones and are placed next to them, so the later
 stages process both together. They are all taken, outside the mix.
+
+A recipe can also add tables of the simplest shapes (`set.basic_shapes`:
+level lines, sloped lines and single steps in equal numbers, from
+src/01_data_generation/basic_shapes.py), again outside the mix.
 """
 
 import copy
@@ -36,6 +40,7 @@ import pandas as pd
 from annealing_experiment import (
     ROOT,
     SET_FILE,
+    basic_shapes_module,
     existing_set,
     quotas,
     real_tables,
@@ -163,6 +168,37 @@ def add_real_tables(name, tables_directory, target, thresholds, progress=print):
         if (number + 1) % 5000 == 0:
             progress(f"[{number + 1:,}/{len(listed):,} real tables copied]")
     progress(f"{len(records):,} real tables from collection {name!r}")
+    return records
+
+
+def add_basic_shapes(count, seed, tables_directory, run_id, target, thresholds):
+    """Write `count` tables of the simplest shapes; returns their records."""
+    shapes = basic_shapes_module()
+    wanted = quotas(count, {kind: 1 / len(shapes.SHAPES) for kind in shapes.SHAPES})
+    kinds = [kind for kind in shapes.SHAPES for _ in range(wanted[kind])]
+    records = []
+    for number, kind in enumerate(kinds):
+        # A stream of its own per table, apart from the generator's streams.
+        table_seed = [seed, number, 0xBA51C]
+        frame, _ = shapes.shape_table(kind, np.random.default_rng(table_seed))
+        path = tables_directory / f"table_{run_id}_basic_{number:08d}" / "data.parquet"
+        path.parent.mkdir()
+        frame.to_parquet(path, engine="pyarrow", index=False, compression="zstd")
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        statistics = table_statistics(frame[target])
+        records.append(
+            {
+                "candidate": -1 - number,
+                "seed": -1,
+                "trend_free": kind != "slope",
+                "sha256": digest,
+                "matched": ",".join(matching_categories(statistics, thresholds)),
+                **statistics,
+                "category": f"basic_{kind}",
+                "source": path.relative_to(ROOT).as_posix(),
+            }
+        )
     return records
 
 
@@ -331,6 +367,16 @@ def build_set(
             chosen["categories"],
             progress,
         )
+    if "basic_shapes" in chosen:
+        accepted += add_basic_shapes(
+            chosen["basic_shapes"],
+            chosen["seed"],
+            tables_directory,
+            run_id,
+            targets[0],
+            chosen["categories"],
+        )
+        progress(f"{chosen['basic_shapes']:,} tables of basic shapes")
     frame = pd.DataFrame(accepted)
     if not chosen["tables"]:
         check_holdout = False  # Real tables cannot be holdout tables.
@@ -363,7 +409,8 @@ def build_set(
         "seconds": perf_counter() - started,
         "tables": len(frame),
         "tables_by_category": frame.category.value_counts().to_dict(),
-        "generated_tables": int((frame.category != REAL_DATA).sum()),
+        "generated_tables": chosen["tables"],
+        "basic_shape_tables": chosen.get("basic_shapes", 0),
         "real_tables": int((frame.category == REAL_DATA).sum()),
         "drawn_tables": seen,
         # Among all drawn tables, before any selection: how common each kind is.
