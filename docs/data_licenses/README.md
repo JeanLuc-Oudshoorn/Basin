@@ -40,6 +40,7 @@ this report advises leaving out.
 | Micromill continuous caster | stage 11 | CC BY 4.0 | Yes | Yes |
 | Industrial boiler (added later) | `data/00_public` | CC BY 4.0 | Yes | Yes |
 | Lithium-ion battery cycle life (added later) | `data/00_public` | CC BY 4.0 | Yes | Yes |
+| Hydraulic test rig, UCI (added later) | `data/00_public` | CC BY 4.0 | Yes | Yes |
 | IND-Eval as a compilation | stage 12 | Apache 2.0 | Yes | Yes (keep the notice) |
 
 "Electricity" and "Solar" count once each; MetroPT-3 is the same recording in
@@ -139,6 +140,15 @@ charge-discharge cycle of one of 140 cells. The quantity the source is
 about, `cycle_life`, is one number per cell and not a series; of the series,
 `QD` (discharge capacity) is the one that shows the cell wearing out. The
 files with the first 50 and 100 cycles are the same cells and are not used.
+
+**Hydraulic test rig** (`UCI_condition_monitoring_of_hydraulic_systems`,
+added on 2026-11-29). UCI Machine Learning Repository, dataset 447; the page
+states CC BY 4.0. It was the data of the stage 15 benchmark and was moved
+from `data/05_benchmarks` to become training data, so that benchmark is no
+longer a test of unseen data. Seventeen sensors of a test rig over 2,205
+load cycles of 60 seconds. What the source marks to predict are condition
+labels per cycle (`profile.txt`: cooler, valve, pump leakage, accumulator),
+which are not series; no sensor is marked as a target.
 
 ### IND-Eval (stage 12)
 

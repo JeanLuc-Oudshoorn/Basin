@@ -87,6 +87,9 @@ METROPT3_DIGITAL = (
     "Oil_level",
     "Caudal_impulses",
 )
+# Hydraulic test rig: sensors recorded once a second, and faster ones.
+HYDRAULIC_SLOW = ("TS1", "TS2", "TS3", "TS4", "VS1", "CE", "CP", "SE")
+HYDRAULIC_FAST = ("FS1", "FS2", "PS1", "PS2", "PS3", "PS4", "PS5", "PS6", "EPS1")
 # Tennessee Eastman: runs taken per fault number from each file (a file of
 # normal operation has one fault number, 0; a file of faults has twenty).
 TEP_RUNS = {
@@ -255,6 +258,38 @@ def battery(public):
         # A cycle without a measurement is written as zeros throughout.
         values[(values == 0).all(axis=1)] = np.nan
         yield Stretch("battery", str(cell), channels, values)
+
+
+def hydraulic(public):
+    """Hydraulic test rig (UCI): 2,205 load cycles of 60 seconds, end to end.
+
+    A file holds one sensor, a row per cycle; the cycles followed each other,
+    so a sensor is one long recording. Every sensor is used once: the eight
+    recorded once a second as they are, the nine faster ones (two at 10 Hz,
+    seven at 100 Hz) at ten values a second, the 100 Hz ones as means of ten.
+    A load cycle is then 600 rows, so a table holds more than three of them;
+    at 100 Hz it would hold a third of one. The condition labels
+    (`profile.txt`) are not read.
+    """
+    folder = public / "UCI_condition_monitoring_of_hydraulic_systems"
+    if not folder.is_dir():
+        return
+
+    def sensor(name, per_cycle):
+        values = np.loadtxt(folder / f"{name}.txt", dtype=np.float64)
+        factor = values.shape[1] // per_cycle
+        return values.reshape(len(values), per_cycle, factor).mean(axis=2).ravel()
+
+    for rate, per_cycle, names in (
+        ("1hz", 60, HYDRAULIC_SLOW),
+        ("10hz", 600, HYDRAULIC_FAST),
+    ):
+        yield Stretch(
+            "hydraulic",
+            rate,
+            list(names),
+            np.column_stack([sensor(name, per_cycle) for name in names]),
+        )
 
 
 def tennessee_eastman(public):
@@ -449,6 +484,7 @@ def sources(public=None, ind_eval_folder=None, caster_folder=None):
         "tennessee_eastman": lambda: tennessee_eastman(public),
         "boiler": lambda: boiler(public),
         "battery": lambda: battery(public),
+        "hydraulic": lambda: hydraulic(public),
     }
     for source, prefix in IND_EVAL_TASKS.items():
         available[source] = lambda s=source, p=prefix: ind_eval(ind, s, p)

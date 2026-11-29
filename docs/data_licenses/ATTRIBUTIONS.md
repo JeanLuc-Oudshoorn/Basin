@@ -89,6 +89,12 @@ Attia, P.M., Jin, N. et al., "Data-driven prediction of battery cycle life
 before capacity degradation", *Nature Energy* 4, 383–391 (2019),
 <https://doi.org/10.1038/s41560-019-0356-8>.
 
+**Condition monitoring of hydraulic systems.** Helwig, N., Pignanelli, E.
+and Schütze, A. (2015). UCI Machine Learning Repository.
+<https://doi.org/10.24432/C5CW21>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Recorded at ZeMA
+gGmbH, Saarbrücken.
+
 **IND-Eval** (the compilation through which 3W, Electricity, Mesa del Sol,
 MetroPT-3, NEATS, PRONTO, Solar and tablet compression were obtained).
 Cognite. <https://huggingface.co/datasets/cognitedata/IND-Eval>, release

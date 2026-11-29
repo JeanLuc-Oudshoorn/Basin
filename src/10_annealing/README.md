@@ -90,7 +90,7 @@ collection of tables in the form the generators write (`time_index`,
 `outcome`, up to six `covariate_NN` columns, at most 2,056 rows):
 
 ```powershell
-uv run python src/01_data_generation/real_data_tables.py --name real_v2
+uv run python src/01_data_generation/real_data_tables.py --name real_v3
 ```
 
 A recipe then names the collection. All its tables are copied into the set's
@@ -98,9 +98,9 @@ folder of generated tables, so transform, patch indexing and training treat
 both kinds alike:
 
 ```json
-"set": {"name": "real_v2_imitation_20k", "tables": 20000, "seed": 3,
+"set": {"name": "real_v3_imitation_20k", "tables": 20000, "seed": 3,
         "mix": {"standard": 1.0},
-        "generator": "real_data_imitation", "real_data": "real_v2"}
+        "generator": "real_data_imitation", "real_data": "real_v3"}
 ```
 
 `tables` and `mix` are about the generated tables only. With `"tables": 0`
@@ -110,8 +110,8 @@ shapes, see below), `configs/annealing/real_data_and_imitation.json` one
 that also draws imitation tables. In the set's `tables.parquet` real tables have the category
 `real_data`.
 
-The collection `real_v2` (23,272 tables, 42.5 million rows, 6 minutes to
-make):
+The collection `real_v3` (24,965 tables, 45.9 million rows, 5.5 minutes
+to make):
 
 | Source | Tables | From |
 |---|---|---|
@@ -120,6 +120,7 @@ make):
 | 3W | 3,950 | IND-Eval windows |
 | NEATS | 2,261 | IND-Eval windows |
 | MetroPT-3 | 1,761 | `data/00_public`, the whole recording |
+| Hydraulic test rig | 1,693 | `data/00_public`, 17 sensors, the fast ones at ten values a second |
 | Tablet compression | 1,383 | IND-Eval windows |
 | Solar | 959 | IND-Eval windows, 10-minute data |
 | Tennessee Eastman | 1,246 | `data/00_public/TEP_*.RData`, 130 of the 21,000 simulated runs |
