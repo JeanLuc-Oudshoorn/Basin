@@ -153,20 +153,26 @@ class RealismFilter:
                     (root / "configs" / "config.json").read_text(encoding="utf-8")
                 )
                 holdout = config["holdout"]
+                cache = root / holdout["model_cache_dir"]
+                if os.name == "nt":
+                    # The holdout stage fills its cache in WSL, with links
+                    # that Windows cannot follow: Windows keeps its own copy,
+                    # downloaded at the first use.
+                    cache = cache.with_name(cache.name + "_windows")
                 self._model = Chronos2Pipeline.from_pretrained(
                     holdout["chronos"]["model_id"],
                     revision=holdout["chronos"]["revision"],
-                    cache_dir=str(root / holdout["model_cache_dir"]),
+                    cache_dir=str(cache),
                     device_map=self.device,
                 )
         except OSError as error:
             raise RuntimeError(
                 "The second stage of the acceptance test needs the Chronos-2 model "
-                "and could not load it. The holdout stage's copy is downloaded in "
-                "WSL and cannot be read from Windows: run this in WSL, or set "
-                "BASIN_ANNEALING_EMBEDDING_MODEL to a folder with the model's "
-                "config.json and model.safetensors, or use the first stage alone "
-                '(acceptance "descriptors").'
+                "and could not load it. It is downloaded at the first use (on "
+                "Windows into its own folder beside the holdout stage's cache), "
+                "which needs a connection. Or set BASIN_ANNEALING_EMBEDDING_MODEL "
+                "to a folder with the model's config.json and model.safetensors, "
+                'or use the first stage alone (acceptance "descriptors").'
             ) from error
 
     def check_ready(self):

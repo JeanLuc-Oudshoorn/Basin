@@ -311,7 +311,7 @@ def leaderboard(results, options, record):
         else "a judged point of it lies"
     )
     text = [
-        "# Operational benchmarks",
+        "# Operational reference data",
         "",
         f"Contexts of {', '.join(map(str, options['context_lengths']))} points; "
         f"every forecast is {options['horizon']} steps. The interval is {interval}. "

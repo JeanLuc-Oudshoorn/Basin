@@ -1,7 +1,9 @@
-# Stage 13: how similar are the synthetic series to the benchmark series?
+# Stage 13: how similar are the synthetic series to real series?
 
 Basin is trained on synthetic series only. This stage measures how much those
-series resemble the series of the benchmarks, where they differ, and in which
+series resemble real series (the reference data of stages 11 and 12, the
+public datasets, and FakeBench-TS; this text calls them benchmark series, as
+they were when it was written), where they differ, and in which
 direction the generator would have to move to close the difference. It runs
 on the CPU and changes nothing outside its own output folder and
 `docs/dataset_similarity/`.
@@ -22,7 +24,7 @@ without covariates comparable.
 |---|---|
 | Synthetic | The target of every table that training reserves for validation (25,000) |
 | FakeBench-TS | The random walks with a history of 512 or 2,048 points |
-| Operational benchmarks | The forecast cases of stage 11 with a history of 512 or 2,048 points |
+| Operational data | The forecast cases of stage 11 with a history of 512 or 2,048 points |
 | IND-Eval | 3,000 series per source of stage 12, drawn at random over its tasks |
 
 Every series is described on its latest 512 points, and again on its latest
@@ -111,7 +113,7 @@ python src/13_dataset_similarity/generator_realism.py score --name trial
 ```
 
 `reference` collects four groups of real series, at most 5,000 each:
-FakeBench-TS, the operational benchmarks and IND-Eval as the `collect` step
+FakeBench-TS, the operational data and IND-Eval as the `collect` step
 above gathered them, and windows of the measured columns of the datasets in
 `data/00_public`. `sample` draws 12,000 tables (in memory; nothing is written
 to the data folders) and keeps the latest 512 points of every target. The

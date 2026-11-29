@@ -299,7 +299,7 @@
     "max_series_per_task": null,
     "holt_winters_workers": 10
   },
-  "operational_benchmarks": {
+  "operational_reference": {
     "models": ["basin", "naive", "holtwinters", "chronos2", "timestral", "timeh2o"],
     "horizon": 112,
     "context_lengths": [128, 512, 2048],

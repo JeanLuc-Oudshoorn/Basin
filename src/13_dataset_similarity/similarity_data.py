@@ -56,8 +56,8 @@ DEFAULTS = {
     },
     "fakebench": {"path": "benchmarks/fakebench-ts/data/fakebench_v3.parquet"},
     "operational": {
-        "cases": "data/04_benchmarks/operational",
-        "results": "results/model/operational_benchmarks",
+        "cases": "data/04_real_reference/operational",
+        "results": "results/model/operational_reference",
     },
     # Series per IND-Eval source, drawn at random over all its tasks.
     "ind_eval": {"series_per_source": 3000},
@@ -227,7 +227,7 @@ def collect_operational(options):
 
 def collect_ind_eval(config, options, log=print):
     """The same number of series from every source, drawn by a seeded hash."""
-    sys.path.insert(0, str(ROOT / "src" / "12_ind_eval"))
+    sys.path.insert(0, str(ROOT / "src" / "12_ind_eval_reference"))
     import ind_eval_data
 
     reader = ind_eval_data.settings(config)

@@ -1,4 +1,7 @@
-"""Stage 11: forecasting and anomaly detection on public operational datasets.
+"""Stage 11: models on the operational reference data.
+
+Public operational datasets that the imitating generator is fitted to (they
+were benchmarks until 2026-11-29; see the README).
 
 Runs Basin, Naive, Holt-Winters and the holdout stage's foundation models on the cases
 `prepare_cases.py` cut from CATS and from the operational series of the UCR anomaly
@@ -45,7 +48,7 @@ CPU_MODELS = (*fakebench_models.BASELINES, "holtwinters")
 
 def results_root(config):
     return ROOT / config["paths"].get(
-        "operational_benchmarks", "results/model/operational_benchmarks"
+        "operational_reference", "results/model/operational_reference"
     )
 
 
@@ -164,14 +167,14 @@ def prepared_cases(config, options):
     if not (directory / RECORD).is_file():
         raise FileNotFoundError(
             f"No prepared cases in {directory}. Make them with: "
-            "python src/11_operational_benchmarks/prepare_cases.py"
+            "python src/11_operational_reference/prepare_cases.py"
         )
     cases, prepared = load_cases(directory)
     if case_settings(prepared["settings"]) != case_settings(options):
         raise ValueError(
             f"The cases in {directory} were prepared with other settings than "
-            "operational_benchmarks in the configuration now has. Prepare again: "
-            "python src/11_operational_benchmarks/prepare_cases.py"
+            "operational_reference in the configuration now has. Prepare again: "
+            "python src/11_operational_reference/prepare_cases.py"
         )
     return cases, prepared
 
@@ -216,7 +219,7 @@ def run(config, args):
         step=record.get("basin", {}).get("step"),
         root=results_root(config),
     )
-    logger.info("OPERATIONAL BENCHMARKS {} cases; output={}", len(cases), output)
+    logger.info("OPERATIONAL REFERENCE DATA {} cases; output={}", len(cases), output)
     (output / "forecasts").mkdir()
     for name in names:
         if name not in loaded:
@@ -246,7 +249,7 @@ def run(config, args):
             torch.cuda.empty_cache()
     write_json(output / "run.json", record)
     score_run(output, cases, options, record)
-    logger.success("Operational benchmarks complete: {}", output / "leaderboard.md")
+    logger.success("Operational reference data complete: {}", output / "leaderboard.md")
     return output
 
 
@@ -256,7 +259,7 @@ def main():
     parser.add_argument(
         "--models",
         nargs="+",
-        help="default: operational_benchmarks.models; FakeBench-TS baselines "
+        help="default: operational_reference.models; FakeBench-TS baselines "
         "that give quantiles (naive, mean, median) and holtwinters also work",
     )
     parser.add_argument("--batch-size", type=int, help="contexts per model call")
@@ -275,17 +278,17 @@ def main():
     extra = ["--models", *args.models] if args.models else []
     extra += ["--batch-size", str(args.batch_size)] if args.batch_size else []
     extra += ["--limit", str(args.limit)] if args.limit else []
-    with run_context(config, "operational_benchmarks"):
+    with run_context(config, "operational_reference"):
         if set(names) <= set(CPU_MODELS):
             # These need no GPU: run where the command was given.
-            with timed("OPERATIONAL BENCHMARKS stage"):
+            with timed("OPERATIONAL REFERENCE DATA stage"):
                 run(config, args)
             return
         if launch_wsl(__file__, args.config, extra_args=extra):
             return
         if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
             raise RuntimeError("Use the configured WSL CUDA bf16 runtime")
-        with timed("OPERATIONAL BENCHMARKS stage", cuda=True):
+        with timed("OPERATIONAL REFERENCE DATA stage", cuda=True):
             run(config, args)
 
 

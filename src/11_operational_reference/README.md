@@ -1,4 +1,13 @@
-# Operational benchmarks stage
+# Operational reference data stage
+
+> **No longer a benchmark.** Since 2026-11-29 this data is real-world
+> reference data: the generator that imitates real data
+> (`src/01_data_generation/annealing_generator.py`) is fitted to it, and it
+> may be used for training. A model that has been annealed on such tables, or
+> trained on this data, has been tuned to it, so its results here do not
+> measure how it does on unseen data. The stage still runs and scores the
+> models, to show how well they do on the data they are being fitted to.
+
 
 Four public datasets and two tasks, with the same models as the holdout test
 (Basin, Naive, Chronos-2, Timestral, TimeH2O) and Holt-Winters:
@@ -51,7 +60,7 @@ anomaly each. Only 35 are operational data, and they come from three sources:
 The classification is `UCR_FAMILIES` in `operational_datasets.py`, taken from
 the archive's own description of each series. Half of the 35 are copies of
 the others with distortion or noise added by the archive's authors (the
-`variant` column). `operational_benchmarks.ucr.categories` in the
+`variant` column). `operational_reference.ucr.categories` in the
 configuration chooses the categories.
 
 **Microsoft cloud monitoring** is 60 separate series from the production
@@ -104,12 +113,12 @@ Set `covariates.count` to 0 to run every model without covariates.
 ## Prepare the cases
 
 ```powershell
-uv run python src/11_operational_benchmarks/prepare_cases.py
+uv run python src/11_operational_reference/prepare_cases.py
 ```
 
 This reads the archives (about two minutes) and writes `cases.parquet` and
-`prepared.json` to `data/04_benchmarks/operational`
-(`paths.operational_benchmark_data`). `prepared.json` lists every series with
+`prepared.json` to `data/04_real_reference/operational`
+(`paths.operational_reference_data`). `prepared.json` lists every series with
 its category and whether it was included, and counts the cases.
 
 - **Forecast cases** lie in normal data: context and future stay at least 100
@@ -133,7 +142,7 @@ its category and whether it was included, and counts the cases.
 ## Run the models
 
 ```powershell
-uv run python src/11_operational_benchmarks/operational_benchmarks.py
+uv run python src/11_operational_reference/operational_reference.py
 ```
 
 Like the other GPU stages it routes itself to WSL. Do not run it while
@@ -148,8 +157,8 @@ holdout test would use; the published models use the IDs and revisions under
 | `--batch-size 16` | contexts per model call |
 | `--rescore RUN` | score the saved forecasts of a run folder again, without running a model |
 
-Each run writes a new folder under `results/model/operational_benchmarks`
-(`paths.operational_benchmarks`), named by its start time and Basin's epoch
+Each run writes a new folder under `results/model/operational_reference`
+(`paths.operational_reference`), named by its start time and Basin's epoch
 and step:
 
 - `leaderboard.md`: for each task one table per dataset with every model,
@@ -220,7 +229,7 @@ rule without running a model again (`--rescore`):
 
 ## Settings
 
-`operational_benchmarks` in `configs/config.json`: the models, the context
+`operational_reference` in `configs/config.json`: the models, the context
 lengths, the cases per series, the margin around anomalies, the lead points,
 the number of covariates, the seconds per CATS point, the categories of each
 dataset and the rule for flagging. After changing a setting that decides which

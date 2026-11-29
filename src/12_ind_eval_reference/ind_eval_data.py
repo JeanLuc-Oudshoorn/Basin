@@ -155,7 +155,7 @@ def list_tasks(options):
     if not directory.is_dir():
         raise FileNotFoundError(
             f"No IND-Eval data in {directory}. Download it with: "
-            "python src/12_ind_eval/ind_eval_data.py"
+            "python src/12_ind_eval_reference/ind_eval_data.py"
         )
     wanted = options["sources"]
     found = sorted(p.name for p in directory.iterdir() if p.is_dir())

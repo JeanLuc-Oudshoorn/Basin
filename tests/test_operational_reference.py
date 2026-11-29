@@ -11,7 +11,7 @@ from loguru import logger
 from scipy.special import ndtri
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src" / "11_operational_benchmarks"))
+sys.path.insert(0, str(ROOT / "src" / "11_operational_reference"))
 import operational_datasets as od  # noqa: E402
 import operational_scoring as scoring  # noqa: E402
 import prepare_cases  # noqa: E402
@@ -19,7 +19,7 @@ import prepare_cases  # noqa: E402
 LEVELS = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
 OPTIONS = prepare_cases.settings(
     {
-        "operational_benchmarks": {
+        "operational_reference": {
             "horizon": 8,
             "context_lengths": [16, 32],
             "forecast": {"origins": {"cats": 3, "ucr": 3}, "anomaly_margin": 5},
@@ -30,12 +30,12 @@ OPTIONS = prepare_cases.settings(
 
 
 def setUpModule():
-    for name in ("operational_benchmarks", "transform"):
+    for name in ("operational_reference", "transform"):
         logger.disable(name)
 
 
 def tearDownModule():
-    for name in ("operational_benchmarks", "transform"):
+    for name in ("operational_reference", "transform"):
         logger.enable(name)
 
 
@@ -196,7 +196,7 @@ class DatasetTests(unittest.TestCase):
             sensors,
             prepare_cases.settings(
                 {
-                    "operational_benchmarks": {
+                    "operational_reference": {
                         "horizon": 4,
                         "context_lengths": [4],
                         "forecast": {"origins": 20, "anomaly_margin": 1},
@@ -277,7 +277,7 @@ class CaseTests(unittest.TestCase):
             [source],
             prepare_cases.settings(
                 {
-                    "operational_benchmarks": {
+                    "operational_reference": {
                         "horizon": 8,
                         "context_lengths": [16],
                         "forecast": {"origins": 50, "anomaly_margin": {"ucr": 5}},
@@ -341,7 +341,7 @@ class CaseTests(unittest.TestCase):
     def test_an_anomaly_that_ended_earlier_may_lie_deep_in_a_long_context(self):
         options = prepare_cases.settings(
             {
-                "operational_benchmarks": {
+                "operational_reference": {
                     "horizon": 8,
                     "context_lengths": [16, 32],
                     "forecast": {"origins": {"cats": 3, "ucr": 3}, "anomaly_margin": 5},
@@ -386,7 +386,7 @@ class CaseTests(unittest.TestCase):
         self.assertEqual(len(plain[0]["covariate_values"]), 0)
         with self.assertRaisesRegex(ValueError, "0 to 5"):
             prepare_cases.settings(
-                {"operational_benchmarks": {"covariates": {"count": 6}}}
+                {"operational_reference": {"covariates": {"count": 6}}}
             )
 
     def test_settings_are_checked(self):
@@ -397,13 +397,13 @@ class CaseTests(unittest.TestCase):
             ({"anomaly": {"quantiles": [0.6, 0.9]}}, "around 0.5"),
         ):
             with self.assertRaisesRegex(ValueError, message):
-                prepare_cases.settings({"operational_benchmarks": section})
+                prepare_cases.settings({"operational_reference": section})
 
     def test_cases_are_written_and_read_back_with_their_record(self):
         with tempfile.TemporaryDirectory() as folder:
             config = {
-                "paths": {"operational_benchmark_data": str(Path(folder) / "cases")},
-                "operational_benchmarks": {},
+                "paths": {"operational_reference_data": str(Path(folder) / "cases")},
+                "operational_reference": {},
             }
             with mock.patch.object(prepare_cases, "ucr_listing", return_value=[]):
                 with mock.patch.object(
@@ -451,7 +451,7 @@ class ScoringTests(unittest.TestCase):
             scoring.intervals(quantiles, LEVELS, anomaly)
         with self.assertRaisesRegex(ValueError, "quantiles.*or.*normal"):
             prepare_cases.settings(
-                {"operational_benchmarks": {"anomaly": {"interval": "sigma"}}}
+                {"operational_reference": {"anomaly": {"interval": "sigma"}}}
             )
 
     def test_points_are_judged_against_the_bound_on_their_side(self):
@@ -578,9 +578,9 @@ class StageTests(unittest.TestCase):
     def setUp(self):
         if not (ROOT / "benchmarks/fakebench-ts/src/fakebench_ts").is_dir():
             self.skipTest("the FakeBench-TS submodule is not checked out")
-        import operational_benchmarks
+        import operational_reference
 
-        self.stage = operational_benchmarks
+        self.stage = operational_reference
 
     def test_models_are_called_with_one_context_length_at_a_time(self):
         cases, _ = prepare_cases.build_cases([series()], OPTIONS)
@@ -631,11 +631,11 @@ class StageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             config = {
                 "paths": {
-                    "operational_benchmark_data": str(Path(folder) / "cases"),
-                    "operational_benchmarks": str(Path(folder) / "results"),
+                    "operational_reference_data": str(Path(folder) / "cases"),
+                    "operational_reference": str(Path(folder) / "results"),
                 },
                 "training": {"cpu_threads": 4},
-                "operational_benchmarks": {
+                "operational_reference": {
                     "horizon": 8,
                     "context_lengths": [16, 32],
                     "forecast": {"origins": {"cats": 3, "ucr": 3}, "anomaly_margin": 5},
@@ -667,14 +667,14 @@ class StageTests(unittest.TestCase):
             self.stage.rescore(config, output.name)
             self.assertEqual((output / "leaderboard.md").read_text(), before)
             # Another interval only changes the scores: the same cases serve.
-            config["operational_benchmarks"]["anomaly"]["interval"] = "normal"
+            config["operational_reference"]["anomaly"]["interval"] = "normal"
             self.stage.rescore(config, output.name)
             self.assertIn(
                 "standard deviations", (output / "leaderboard.md").read_text()
             )
             self.assertNotIn("standard deviations", before)
             # Cases prepared with other settings are refused, not silently used.
-            config["operational_benchmarks"]["anomaly"]["lead_points"] = [3]
+            config["operational_reference"]["anomaly"]["lead_points"] = [3]
             with self.assertRaisesRegex(ValueError, "Prepare again"):
                 self.stage.run(config, arguments)
 
@@ -697,11 +697,11 @@ class StageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             config = {
                 "paths": {
-                    "operational_benchmark_data": str(Path(folder) / "cases"),
-                    "operational_benchmarks": str(Path(folder) / "results"),
+                    "operational_reference_data": str(Path(folder) / "cases"),
+                    "operational_reference": str(Path(folder) / "results"),
                 },
                 "training": {"cpu_threads": 4},
-                "operational_benchmarks": {
+                "operational_reference": {
                     "horizon": 8,
                     "context_lengths": [16, 32],
                     "forecast": {"origins": {"cats": 3, "ucr": 3}, "anomaly_margin": 5},

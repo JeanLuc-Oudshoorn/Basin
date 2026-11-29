@@ -1,8 +1,17 @@
-# Benchmark results: operational benchmarks
+# Baseline results on the operational reference data
+
+> **These are baseline results, not benchmark results any more.** They were
+> measured on 2026-11-27 with Basin's weights after epoch 3, before this
+> data was used for anything. Since 2026-11-29 the data is real-world
+> reference data: the generator that imitates real data is fitted to it, and
+> it may be used for training. The numbers below stay valid for the model
+> they were measured on. Later models have been tuned to this data, so their
+> results on it are not a test on unseen data; see
+> [the README of this folder](README.md).
 
 Four public datasets of operational data, none of which Basin was trained on,
 and two tasks: forecasting normal data, and detecting anomalies. Unlike the
-[holdout set](HOLDOUT_SET.md), this data does not come from Basin's own
+[holdout set](../benchmark_results/HOLDOUT_SET.md), this data does not come from Basin's own
 generator.
 
 | | |
@@ -11,7 +20,7 @@ generator.
 | Cases | 10,543: a history of 128, 512 or 2,048 points (a third of the cases each) and the 112 points after it |
 | Forecast | 112 points, with the quantiles 10% to 90% of every point |
 | Inputs | Every model is offered the same: the history of the series and, on CATS and the caster, the history of five other channels of the same system. No model is given future values. Basin, Chronos-2 and Timestral use the other channels; TimeH2O, Holt-Winters and the naive forecast cannot. |
-| Run | `results/model/operational_benchmarks/20261127T192353Z_epoch3_step4526436` |
+| Run | `results/model/operational_reference/20261127T192353Z_epoch3_step4526436` |
 
 The datasets:
 

@@ -12,11 +12,11 @@ the 112 points that follow it. There are two tasks for each dataset:
 
 Usage, from the project root (reads 1.4 GB of CATS; about two minutes):
 
-    python src/11_operational_benchmarks/prepare_cases.py
+    python src/11_operational_reference/prepare_cases.py
 
 It writes `cases.parquet` and `prepared.json` (what was included and why) to
-`paths.operational_benchmark_data`. The models are run by
-`operational_benchmarks.py`, which needs nothing but these two files.
+`paths.operational_reference_data`. The models are run by
+`operational_reference.py`, which needs nothing but these two files.
 """
 # ruff: noqa: E402
 
@@ -44,7 +44,7 @@ from operational_datasets import (
     ucr_listing,
 )
 
-SECTION = "operational_benchmarks"
+SECTION = "operational_reference"
 DEFAULTS = {
     # The names of FakeBench-TS (stage 9), whose model adapters this stage uses.
     "models": ["basin", "naive", "holtwinters", "chronos2", "timestral", "timeh2o"],
@@ -106,7 +106,7 @@ RECORD = "prepared.json"
 
 
 def settings(config):
-    """`operational_benchmarks` of the configuration over the defaults."""
+    """`operational_reference` of the configuration over the defaults."""
     given = config.get(SECTION, {})
     unknown = sorted(set(given) - set(DEFAULTS))
     if unknown:
@@ -165,7 +165,7 @@ def case_settings(options):
 
 def data_directory(config):
     return ROOT / config.get("paths", {}).get(
-        "operational_benchmark_data", "data/04_benchmarks/operational"
+        "operational_reference_data", "data/04_real_reference/operational"
     )
 
 

@@ -61,11 +61,13 @@ series: 0.5 is not at all, and the training generator scores 0.88 to 0.95.
 How it is measured is in
 [docs/dataset_similarity/ANNEALING_GENERATOR_LOG.md](../../docs/dataset_similarity/ANNEALING_GENERATOR_LOG.md).
 
-`"full"` computes its embeddings on the processor and looks for Chronos-2
-where the holdout stage keeps it (`holdout.chronos` in the configuration).
-That download was made in WSL and cannot be read from Windows. Either run
-`build_annealing_set.py` in WSL, or point `BASIN_ANNEALING_EMBEDDING_MODEL`
-at a folder that holds the model's `config.json` and `model.safetensors`.
+`"full"` computes its embeddings on the processor, with the Chronos-2 model
+of the holdout stage (`holdout.chronos` in the configuration). On Windows it
+keeps its own copy of the model in `.cache/huggingface_windows`, downloaded
+at the first use (the holdout stage's copy is made in WSL and cannot be read
+from Windows). `BASIN_ANNEALING_EMBEDDING_MODEL` names another folder with
+the model's `config.json` and `model.safetensors`. Ten workers hold about
+4 GiB of memory together.
 
 Without `acceptance` in the recipe, `BASIN_ANNEALING_ACCEPTANCE` decides
 (`full`, `descriptors`, or `off` for no test at all: every draw is kept, and

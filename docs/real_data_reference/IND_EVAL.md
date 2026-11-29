@@ -1,9 +1,18 @@
-# Benchmark results: IND-Eval
+# Baseline results on IND-Eval
+
+> **These are baseline results, not benchmark results any more.** They were
+> measured on 2026-11-28 with Basin's weights after epoch 3, before this
+> data was used for anything. Since 2026-11-29 the data is real-world
+> reference data: the generator that imitates real data is fitted to it, and
+> it may be used for training. The numbers below stay valid for the model
+> they were measured on. Later models have been tuned to this data, so their
+> results on it are not a test on unseen data; see
+> [the README of this folder](README.md).
 
 [IND-Eval](https://huggingface.co/datasets/cognitedata/IND-Eval) (Haugland et
 al., 2026) is a public forecasting benchmark of real industrial time series
 from eight sources. Basin was not trained on any of it. Unlike the
-[holdout set](HOLDOUT_SET.md), this data does not come from Basin's own
+[holdout set](../benchmark_results/HOLDOUT_SET.md), this data does not come from Basin's own
 generator.
 
 | | |

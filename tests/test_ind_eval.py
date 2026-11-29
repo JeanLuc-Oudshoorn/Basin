@@ -13,7 +13,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src" / "12_ind_eval"))
+sys.path.insert(0, str(ROOT / "src" / "12_ind_eval_reference"))
 HAS_SUBMODULE = (ROOT / "benchmarks/fakebench-ts/src/fakebench_ts").is_dir()
 
 

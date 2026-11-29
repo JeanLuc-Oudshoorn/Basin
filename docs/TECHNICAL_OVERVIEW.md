@@ -101,8 +101,8 @@ src/
   08_model_export/               # Portable (pure PyTorch / FLA) model exports
   09_fakebench/                  # Basin on the FakeBench-TS random-walk benchmark
   10_annealing/                  # Short final training phase on a chosen mix of tables
-  11_operational_benchmarks/     # Forecasting and anomaly detection on public operational datasets
-  12_ind_eval/                   # Forecasting on the IND-Eval industrial benchmark
+  11_operational_reference/      # Real operational datasets the imitating generator is fitted to (benchmarks until 2026-11-29)
+  12_ind_eval_reference/         # The IND-Eval industrial series, used the same way
 data/
   01_generated/YYYY-MM-DD/.../data.parquet
   02_processed/

@@ -1,4 +1,13 @@
-# IND-Eval stage
+# IND-Eval reference data stage
+
+> **No longer a benchmark.** Since 2026-11-29 this data is real-world
+> reference data: the generator that imitates real data
+> (`src/01_data_generation/annealing_generator.py`) is fitted to it, and it
+> may be used for training. A model that has been annealed on such tables, or
+> trained on this data, has been tuned to it, so its results here do not
+> measure how it does on unseen data. IND-Eval itself remains a published
+> benchmark; it is only for Basin that it no longer serves as one.
+
 
 [IND-Eval](https://huggingface.co/datasets/cognitedata/IND-Eval) (Haugland et
 al., 2026, [arXiv 2610.16652](https://arxiv.org/abs/2610.16652)) is a
@@ -6,9 +15,9 @@ forecasting benchmark on real industrial time series. This stage runs Basin,
 the naive forecast, Holt-Winters, Chronos-2, Timestral and TimeH2O on it.
 
 The results of the first full run are in
-[docs/benchmark_results/IND_EVAL.md](../../docs/benchmark_results/IND_EVAL.md).
+[docs/real_data_reference/IND_EVAL.md](../../docs/real_data_reference/IND_EVAL.md).
 
-## What the benchmark is
+## What IND-Eval is
 
 Eight sources are distributed: `3w` (oil wells), `electricity`, `mds` (Mesa
 del Sol microgrid), `metropt3` (metro compressor), `neats` (offshore
@@ -32,8 +41,8 @@ only used to choose where the forecasts start.
 ## Running it
 
 ```powershell
-uv run python src/12_ind_eval/ind_eval_data.py     # download, about 11 GB, once
-uv run python src/12_ind_eval/ind_eval.py          # all models
+uv run python src/12_ind_eval_reference/ind_eval_data.py     # download, about 11 GB, once
+uv run python src/12_ind_eval_reference/ind_eval.py          # all models
 ```
 
 The data goes to `benchmarks/IND-Eval` (not kept in git), at the release

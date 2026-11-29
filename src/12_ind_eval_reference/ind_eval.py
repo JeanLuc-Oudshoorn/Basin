@@ -1,4 +1,7 @@
-"""Stage 12: IND-Eval, forecasting on public industrial time series.
+"""Stage 12: models on IND-Eval, public industrial series used as reference data.
+
+The imitating generator is fitted to this data, so for Basin it is no longer
+a benchmark (see the README).
 
 Runs Basin, the naive forecast, Holt-Winters and the holdout stage's
 foundation models on the evaluation windows of IND-Eval
