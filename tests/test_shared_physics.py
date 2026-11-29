@@ -11,7 +11,12 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/01_data_generation"))
-from plant_mechanisms import _coupled_storage, _rotating_machine, sample_plant
+from plant_mechanisms import (
+    DEFAULT_PLANT_WEIGHTS,
+    _coupled_storage,
+    _rotating_machine,
+    sample_plant,
+)
 from scm_generator import OperationalSCMGenerator
 
 
@@ -86,7 +91,8 @@ class SharedPhysicsTests(unittest.TestCase):
                 persistent_hidden_probability=1,
                 max_dominant_drivers=2,
                 plant_probability=1,
-                plant_weights={family: 1},
+                # Given weights replace the defaults one by one: the others to 0.
+                plant_weights=dict.fromkeys(DEFAULT_PLANT_WEIGHTS, 0) | {family: 1},
             )
             m = g.sample_model(trend_free=True, visible_covariate_count=0)
             before = copy.deepcopy(m)
