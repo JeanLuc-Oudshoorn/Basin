@@ -42,7 +42,7 @@ DEFAULTS = {
         "basin",
         "naive",
         "holtwinters",
-        "prophet",
+        "autotheta",
         "chronos2",
         "timestral",
         "timeh2o",
@@ -80,8 +80,6 @@ DEFAULTS = {
         "composites_files_per_coupon": 6,
         "composites_paths_per_file": 6,
     },
-    # Draws from which Prophet's quantiles are read.
-    "prophet": {"uncertainty_samples": 300},
 }
 SCHEMA = pa.schema(
     [

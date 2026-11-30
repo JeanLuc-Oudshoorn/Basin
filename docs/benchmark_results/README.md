@@ -33,7 +33,7 @@ parameters).
 |---|---|
 | [HOLDOUT_SET.md](HOLDOUT_SET.md) | Forecasts of the holdout tables: independent of the training data, from the same generator. Also compares Holt-Winters and the naive forecast. |
 | [FAKEBENCH_TS.md](FAKEBENCH_TS.md) | [FakeBench-TS](https://github.com/JeanLuc-Oudshoorn/fakebench-ts): random walks, where the best forecast is known exactly. Accuracy, uncertainty bands, meaningless covariates and speed. |
-| [NASA_PROGNOSTICS.md](NASA_PROGNOSTICS.md) | Eleven datasets of the NASA Prognostics Data Repository: real measurements with no part in training or in the synthetic data. Median forecast and quantiles per dataset and overall, against Holt-Winters, Prophet and the naive forecast, and the time of one forecast. |
+| [NASA_PROGNOSTICS.md](NASA_PROGNOSTICS.md) | Eleven datasets of the NASA Prognostics Data Repository: real measurements with no part in training or in the synthetic data. Median forecast and quantiles per dataset and overall, against Holt-Winters, AutoTheta and the naive forecast, and the time of one forecast. |
 
 ## Former benchmarks: real-world reference data
 

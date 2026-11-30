@@ -27,7 +27,7 @@ COLOURS = {
     "timeh2o": "#1baf7a",
     "chronos2": "#eda100",
     "holtwinters": "#e87ba4",
-    "prophet": "#008300",
+    "autotheta": "#008300",
     "naive": "#6250d6",
 }
 SPARE = "#e34948"

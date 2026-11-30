@@ -1,4 +1,4 @@
-"""The classical forecasts of the NASA benchmark: naive, Holt-Winters, Prophet.
+"""The classical forecasts of the NASA benchmark: naive, Holt-Winters, AutoTheta.
 
 Each takes the history of the target alone and returns the quantiles 10% to
 90% of the next `horizon` points, [9, horizon]. None uses covariates: all
@@ -8,17 +8,15 @@ three would need the covariates' future values, which no model is given.
   context's steps.
 * Holt-Winters: the holdout stage's model (damped trend, a season if the
   history shows one), with the normal bands of its own forecast error.
-* Prophet: fitted anew to every history. The tables have no calendar, so the
-  rows get one day each, Prophet's calendar seasons are switched off, and the
-  cycle the history shows (the same detection Holt-Winters uses) is given as
-  its one season. Its quantiles are read from draws of its own forecast
-  distribution.
+* AutoTheta (statsforecast): fitted anew to every history. It chooses among
+  the standard, optimised and dynamic Theta models by their fit, and
+  removes a season first if its own test finds one at the cycle length the
+  history suggests (the same detection Holt-Winters uses). Its quantiles are
+  the ends of its 20% to 80% prediction intervals; its point forecast is the
+  median.
 """
 
-import logging
-import os
 import sys
-import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -30,7 +28,7 @@ from holt_winters import holt_winters_interval, seasonal_period, walk_spread  # 
 
 LEVELS = np.round(np.arange(1, 10) / 10, 1)
 NORMAL = ndtri(LEVELS)[:, None]
-CLASSICAL = ("naive", "holtwinters", "prophet")
+CLASSICAL = ("naive", "holtwinters", "autotheta")
 
 
 def naive(history, horizon):
@@ -43,58 +41,33 @@ def holt_winters(history, horizon):
     return point + NORMAL * spread
 
 
-class ProphetForecaster:
-    """Prophet, one fit per call."""
+class AutoThetaForecaster:
+    """AutoTheta of statsforecast, fitted anew to every history."""
 
-    def __init__(self, uncertainty_samples=300, seed=14):
-        # Stan writes a few small files per fit. In WSL the project's
-        # temporary folder is on the Windows drive, which is slow; keep them
-        # on the Linux side so the time measured is the model's.
-        earlier = tempfile.tempdir
-        if os.name == "posix":
-            tempfile.tempdir = "/tmp"  # nosec B108 - cmdstanpy makes its own folder in it
-        for name in ("cmdstanpy", "prophet"):
-            logging.getLogger(name).setLevel(logging.ERROR)
-        import pandas as pd
-        from prophet import Prophet
+    # Central intervals whose ends are the quantiles 10%-40% and 60%-90%.
+    INTERVALS = (80, 60, 40, 20)
 
-        tempfile.tempdir = earlier
-        logging.getLogger("cmdstanpy").disabled = True
-        self.pd, self.Prophet = pd, Prophet
-        self.samples, self.seed = int(uncertainty_samples), seed
+    def __init__(self):
+        from statsforecast.models import AutoTheta
+
+        self.AutoTheta = AutoTheta
         self.fallbacks = 0
 
     def __call__(self, history, horizon):
         history = np.asarray(history, dtype=float)
-        spread = history.std()
-        if len(history) < 10 or not spread > 0:
-            self.fallbacks += 1
-            return naive(history, horizon)
-        values = (history - history.mean()) / spread
-        days = self.pd.date_range("2000-01-01", periods=len(values) + horizon, freq="D")
-        model = self.Prophet(
-            yearly_seasonality=False,
-            weekly_seasonality=False,
-            daily_seasonality=False,
-            uncertainty_samples=self.samples,
-        )
-        period = seasonal_period(values)
-        if period:
-            model.add_seasonality(
-                "cycle", period=period, fourier_order=int(min(10, max(1, period // 2)))
-            )
+        period = seasonal_period(history) or 1
         try:
-            model.fit(self.pd.DataFrame({"ds": days[: len(values)], "y": values}))
-            future = self.pd.DataFrame({"ds": days[len(values) :]})
-            # Prophet draws from numpy's global generator.
-            np.random.seed(self.seed)  # noqa: NPY002
-            draws = model.predictive_samples(future)["yhat"]  # [horizon, draws]
-            point = model.predict(future)["yhat"].to_numpy()
+            result = self.AutoTheta(season_length=period).forecast(
+                y=history, h=horizon, level=list(self.INTERVALS)
+            )
+            quantiles = np.stack(
+                [result[f"lo-{level}"] for level in self.INTERVALS]
+                + [result["mean"]]
+                + [result[f"hi-{level}"] for level in reversed(self.INTERVALS)]
+            ).astype(float)
         except Exception:  # noqa: BLE001 - any failed fit is forecast naively
             self.fallbacks += 1
             return naive(history, horizon)
-        offsets = np.quantile(draws, LEVELS, axis=1) - np.median(draws, axis=1)
-        quantiles = (point + offsets) * spread + history.mean()
         if (
             quantiles.shape != (len(LEVELS), horizon)
             or not np.isfinite(quantiles).all()

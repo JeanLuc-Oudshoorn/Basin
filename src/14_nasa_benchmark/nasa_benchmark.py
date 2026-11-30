@@ -1,7 +1,7 @@
 """Stage 14: forecasting on the NASA Prognostics Data Repository.
 
 Runs Basin, Timestral, TimeH2O and Chronos-2 and three classical forecasts
-(naive, Holt-Winters, Prophet) on the cases `nasa_cases.py` cut from eleven
+(naive, Holt-Winters, AutoTheta) on the cases `nasa_cases.py` cut from eleven
 NASA datasets: batteries, bearings, a milling machine, turbofan engines,
 power electronics, capacitors and composite coupons. Every case is one call
 to the model, which is timed. Scores: nMASE for the point forecast, nCRPS for
@@ -21,7 +21,13 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from classical_models import CLASSICAL, LEVELS, ProphetForecaster, holt_winters, naive
+from classical_models import (
+    CLASSICAL,
+    LEVELS,
+    AutoThetaForecaster,
+    holt_winters,
+    naive,
+)
 from nasa_cases import RECORD, case_settings, load_cases
 from nasa_plots import write_plots
 from nasa_scoring import leaderboard, score_model, summarise
@@ -56,8 +62,8 @@ def build(name, config, options):
         single = {
             "naive": naive,
             "holtwinters": holt_winters,
-            "prophet": None,
-        }[name] or ProphetForecaster(**options["prophet"])
+            "autotheta": None,
+        }[name] or AutoThetaForecaster()
 
         def forecast(context, horizon, past_covariates=None):
             return single(context, horizon)

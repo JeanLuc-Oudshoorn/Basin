@@ -27,11 +27,12 @@ python src/14_nasa_benchmark/nasa_benchmark.py   # run and score the models (GPU
 Options of the last step: `--models basin naive ...`, `--limit 66` (an even
 subset as a trial, written under `trials/`), `--resume RUN` (finish a run or
 add models to it), `--rescore RUN` (score saved forecasts again, no model
-run). A run of only `naive holtwinters prophet` needs no GPU and stays on
+run). A run of only `naive holtwinters autotheta` needs no GPU and stays on
 Windows.
 
-Extra packages: `h5py` (the capacitor files are HDF5) and `prophet`
-(`pip install -e .[nasa]`). The IMS bearing download is a 7z archive of RAR
+Extra packages: `h5py` (the capacitor files are HDF5) and `statsforecast`
+(`uv pip install -e .[nasa]`; statsforecast 2.1 asks for pandas < 3, which
+the project overrides in `pyproject.toml`: its AutoTheta works with pandas 3). The IMS bearing download is a 7z archive of RAR
 archives; it is unpacked with `tar.exe`, which Windows ships (bsdtar; on
 Ubuntu the package `libarchive-tools`).
 
@@ -107,7 +108,7 @@ up to five other sensors of the same table over those same points, and the
 - **Covariates**: up to five other sensors of the table that move at all,
   drawn at random, given for the context only. No model gets future values.
   Basin, Chronos-2 and Timestral use them. TimeH2O takes covariates only with
-  their future values, and naive, Holt-Winters and Prophet have no use for
+  their future values, and naive, Holt-Winters and AutoTheta have no use for
   past-only covariates: these four see the target alone.
 - **At most 400 cases per dataset**, shared fairly between the physical units
   and the kinds of table, so that one battery with many log gaps or the many
@@ -125,17 +126,24 @@ every run records which cases it used.
 | Timestral, TimeH2O, Chronos-2 | GPU | the model (same revisions and cache as the holdout stage) |
 | Naive (last value) | CPU | a random walk with the context's steps |
 | Holt-Winters | CPU | the normal distribution of its own forecast error (the holdout stage's model) |
-| Prophet | CPU | 300 draws of its forecast distribution |
+| AutoTheta (statsforecast) | CPU | the ends of its 20% to 80% prediction intervals |
 
-Prophet needs a calendar and the tables have none. Every row is given one
-day, the calendar seasons are switched off, and the cycle length found in the
-history (the detection Holt-Winters uses) is added as its one season.
+AutoTheta is the Theta method (the M3 competition's winner) with its variant
+chosen by fit: standard, optimised or dynamic, additive or multiplicative.
+It needs no tuning. It is given the cycle length found in the history (the
+detection Holt-Winters uses) and removes that season first only if its own
+test finds one. A fit that fails is replaced by the naive forecast, and the
+run records how often (`naive_fallbacks` in `run.json`).
+
+Prophet was the third classical model until 2026-11-30. Without a calendar
+and tuned seasons it failed badly on some cases (worse than naive overall),
+so it no longer serves as a baseline.
 
 **Every case is one call, timed by itself.** The GPU is synchronised before
 and after. The first call of every input shape (context length and number of
 covariates) is made once beforehand and not counted. The time covers
 everything from the numbers in memory to the forecast in memory; for
-Holt-Winters and Prophet that includes fitting. Batched throughput is not
+Holt-Winters and AutoTheta that includes fitting. Batched throughput is not
 measured yet.
 
 ## The scores

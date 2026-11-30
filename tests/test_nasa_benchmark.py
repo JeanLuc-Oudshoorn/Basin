@@ -214,10 +214,34 @@ class Scores(unittest.TestCase):
     def test_classical_forecasts_have_ordered_quantiles(self):
         rng = np.random.default_rng(1)
         history = np.sin(np.arange(256) / 5) + 0.1 * rng.normal(size=256)
-        for forecast in (classical_models.naive, classical_models.holt_winters):
+        for forecast in (
+            classical_models.naive,
+            classical_models.holt_winters,
+            classical_models.AutoThetaForecaster(),
+        ):
             quantiles = forecast(history, 112)
             self.assertEqual(quantiles.shape, (9, 112))
             self.assertTrue(np.all(np.diff(quantiles, axis=0) >= 0))
+
+    def test_autotheta_follows_a_cycle_and_falls_back_to_naive(self):
+        rng = np.random.default_rng(2)
+        steps = np.arange(512 + 112)
+        series = (
+            5 + 2 * np.sin(2 * np.pi * steps / 24) + 0.1 * rng.normal(size=steps.size)
+        )
+        history, future = series[:512], series[512:]
+        forecast = classical_models.AutoThetaForecaster()
+        median = forecast(history, 112)[4]
+        error = np.abs(median - future).mean()
+        naive_error = np.abs(classical_models.naive(history, 112)[4] - future).mean()
+        self.assertLess(error, 0.25 * naive_error)
+        self.assertEqual(forecast.fallbacks, 0)
+        # A fit that fails gives the naive forecast, and is counted.
+        broken = history.copy()
+        broken[100] = np.nan
+        quantiles = forecast(broken, 112)
+        self.assertEqual(forecast.fallbacks, 1)
+        self.assertEqual(quantiles.shape, (9, 112))
 
 
 if __name__ == "__main__":

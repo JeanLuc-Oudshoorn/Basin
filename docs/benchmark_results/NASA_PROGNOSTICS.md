@@ -44,7 +44,7 @@ data. How the benchmark is built is described in
 | Chronos-2 | 0.827 | 0.548 | 0 of 11 | 76% | 76% | 19.0 ms |
 | Holt-Winters | 0.996 | 0.781 | 0 of 11 | 61% | 84% | 20.4 ms |
 | Naive (last value) | 1.000 | 1.000 | 0 of 11 | - | 89% | 0.01 ms |
-| Prophet | 1.220 | 0.817 | 0 of 11 | 57% | 63% | 118 ms |
+| AutoTheta | 1.083 | 0.787 | 0 of 11 | 55% | 82% | 15.3 ms |
 
 "Truth within 10%-90%" is 80% when the quantiles are honest; lower means
 bands that are too narrow.
@@ -58,27 +58,30 @@ bands that are too narrow.
   [Basin's quantiles](#basins-quantiles)).
 - **Speed.** Basin is the fastest model by a factor of three.
 - **Classical models.** Holt-Winters is level with the naive forecast on the
-  median and better on the quantiles. Prophet is worse than naive on the
-  median, and more so the longer the history.
+  median and better on the quantiles. AutoTheta is 8% worse than naive on
+  the median and as good as Holt-Winters on the quantiles. It always
+  carries on the straight-line trend of the history, so after a step to a
+  new level it keeps climbing where the last value is right: on the MOSFET,
+  IGBT and capacitor data it is 29% to 93% worse than naive.
 
 ## nMASE per dataset
 
 The best score of each dataset is in bold.
 
-| Dataset | Cases | Timestral | TimeH2O-v1 | Basin | Chronos-2 | Holt-Winters | Naive | Prophet |
+| Dataset | Cases | Timestral | TimeH2O-v1 | Basin | Chronos-2 | Holt-Winters | Naive | AutoTheta |
 |---|---|---|---|---|---|---|---|---|
-| CFRP composites | 400 | **0.470** | 0.545 | 0.626 | 0.683 | 1.982 | 1.000 | 0.898 |
-| Milling | 400 | **0.421** | 0.443 | 0.456 | 0.469 | 0.825 | 1.000 | 0.776 |
-| Bearings (IMS) | 400 | **0.683** | 0.688 | 0.698 | 0.688 | 0.830 | 1.000 | 0.775 |
-| Battery aging | 400 | **0.891** | 0.911 | 0.963 | 0.947 | 1.001 | 1.000 | 1.390 |
-| Turbofan engines (C-MAPSS) | 400 | 0.822 | 0.839 | **0.794** | 0.816 | 0.856 | 1.000 | 0.884 |
-| IGBT accelerated aging | 223 | 0.716 | 0.842 | **0.648** | 0.875 | 1.100 | 1.000 | 1.931 |
-| Bearings (FEMTO) | 400 | 0.764 | 0.772 | **0.760** | 0.765 | 0.881 | 1.000 | 0.805 |
-| Randomized battery usage | 400 | **0.962** | 0.964 | 0.965 | 0.980 | 0.982 | 1.000 | 1.082 |
-| Capacitor electrical stress | 400 | 0.942 | 0.953 | **0.922** | 0.958 | 1.000 | 1.000 | 1.501 |
-| MOSFET thermal overstress | 400 | **0.935** | 0.977 | 1.215 | 1.217 | 1.019 | 1.000 | 3.515 |
-| HIRF battery (flights) | 400 | 0.867 | **0.836** | 0.927 | 0.954 | 0.854 | 1.000 | 1.517 |
-| **Overall (geometric mean)** | 4,223 | **0.746** | 0.776 | 0.790 | 0.827 | 0.996 | 1.000 | 1.220 |
+| CFRP composites | 400 | **0.470** | 0.545 | 0.626 | 0.683 | 1.982 | 1.000 | 1.048 |
+| Milling | 400 | **0.421** | 0.443 | 0.456 | 0.469 | 0.825 | 1.000 | 0.844 |
+| Bearings (IMS) | 400 | **0.683** | 0.688 | 0.698 | 0.688 | 0.830 | 1.000 | 0.830 |
+| Battery aging | 400 | **0.891** | 0.911 | 0.963 | 0.947 | 1.001 | 1.000 | 1.018 |
+| Turbofan engines (C-MAPSS) | 400 | 0.822 | 0.839 | **0.794** | 0.816 | 0.856 | 1.000 | 0.882 |
+| IGBT accelerated aging | 223 | 0.716 | 0.842 | **0.648** | 0.875 | 1.100 | 1.000 | 1.595 |
+| Bearings (FEMTO) | 400 | 0.764 | 0.772 | **0.760** | 0.765 | 0.881 | 1.000 | 0.855 |
+| Randomized battery usage | 400 | **0.962** | 0.964 | 0.965 | 0.980 | 0.982 | 1.000 | 1.000 |
+| Capacitor electrical stress | 400 | 0.942 | 0.953 | **0.922** | 0.958 | 1.000 | 1.000 | 1.287 |
+| MOSFET thermal overstress | 400 | **0.935** | 0.977 | 1.215 | 1.217 | 1.019 | 1.000 | 1.928 |
+| HIRF battery (flights) | 400 | 0.867 | **0.836** | 0.927 | 0.954 | 0.854 | 1.000 | 1.072 |
+| **Overall (geometric mean)** | 4,223 | **0.746** | 0.776 | 0.790 | 0.827 | 0.996 | 1.000 | 1.083 |
 
 - Basin is best on the turbofan engines, the IGBT transistors, the FEMTO
   bearings and the capacitors. On the IGBT data its lead is large (0.648
@@ -90,20 +93,20 @@ The best score of each dataset is in bold.
 
 ## nCRPS per dataset
 
-| Dataset | Cases | Timestral | TimeH2O-v1 | Basin | Chronos-2 | Holt-Winters | Naive | Prophet |
+| Dataset | Cases | Timestral | TimeH2O-v1 | Basin | Chronos-2 | Holt-Winters | Naive | AutoTheta |
 |---|---|---|---|---|---|---|---|---|
-| CFRP composites | 400 | **0.415** | 0.457 | 0.550 | 0.586 | 1.941 | 1.000 | 0.811 |
-| Milling | 400 | **0.304** | 0.311 | 0.324 | 0.324 | 0.641 | 1.000 | 0.539 |
-| Bearings (IMS) | 400 | **0.283** | 0.286 | 0.311 | 0.286 | 0.433 | 1.000 | 0.325 |
-| Battery aging | 400 | **0.832** | 0.845 | 0.993 | 0.873 | 1.035 | 1.000 | 1.254 |
-| Turbofan engines (C-MAPSS) | 400 | 0.310 | 0.317 | 1.338 | **0.309** | 0.325 | 1.000 | 0.341 |
-| IGBT accelerated aging | 223 | **0.503** | 0.642 | 0.655 | 0.668 | 1.140 | 1.000 | 1.440 |
-| Bearings (FEMTO) | 400 | 0.397 | 0.399 | 0.505 | **0.396** | 0.539 | 1.000 | 0.424 |
-| Randomized battery usage | 400 | **0.953** | 0.956 | 0.958 | 0.968 | 0.997 | 1.000 | 1.065 |
-| Capacitor electrical stress | 400 | 0.878 | 0.886 | **0.826** | 0.878 | 0.951 | 1.000 | 1.423 |
-| MOSFET thermal overstress | 400 | **0.526** | 0.557 | 0.846 | 0.677 | 0.923 | 1.000 | 1.837 |
-| HIRF battery (flights) | 400 | 0.565 | **0.541** | 0.964 | 0.603 | 0.673 | 1.000 | 1.042 |
-| **Overall (geometric mean)** | 4,223 | **0.497** | 0.517 | 0.685 | 0.548 | 0.781 | 1.000 | 0.817 |
+| CFRP composites | 400 | **0.415** | 0.457 | 0.550 | 0.586 | 1.941 | 1.000 | 1.137 |
+| Milling | 400 | **0.304** | 0.311 | 0.324 | 0.324 | 0.641 | 1.000 | 0.709 |
+| Bearings (IMS) | 400 | **0.283** | 0.286 | 0.311 | 0.286 | 0.433 | 1.000 | 0.401 |
+| Battery aging | 400 | **0.832** | 0.845 | 0.993 | 0.873 | 1.035 | 1.000 | 0.987 |
+| Turbofan engines (C-MAPSS) | 400 | 0.310 | 0.317 | 1.338 | **0.309** | 0.325 | 1.000 | 0.343 |
+| IGBT accelerated aging | 223 | **0.503** | 0.642 | 0.655 | 0.668 | 1.140 | 1.000 | 1.285 |
+| Bearings (FEMTO) | 400 | 0.397 | 0.399 | 0.505 | **0.396** | 0.539 | 1.000 | 0.534 |
+| Randomized battery usage | 400 | **0.953** | 0.956 | 0.958 | 0.968 | 0.997 | 1.000 | 0.999 |
+| Capacitor electrical stress | 400 | 0.878 | 0.886 | **0.826** | 0.878 | 0.951 | 1.000 | 1.201 |
+| MOSFET thermal overstress | 400 | **0.526** | 0.557 | 0.846 | 0.677 | 0.923 | 1.000 | 1.053 |
+| HIRF battery (flights) | 400 | 0.565 | **0.541** | 0.964 | 0.603 | 0.673 | 1.000 | 0.751 |
+| **Overall (geometric mean)** | 4,223 | **0.497** | 0.517 | 0.685 | 0.548 | 0.781 | 1.000 | 0.787 |
 
 Basin is best on the capacitors, level with the best on the randomized
 battery usage, and 7% to 10% behind on milling and the IMS bearings. On the turbofan
@@ -153,7 +156,7 @@ worst (difficult).
 | Chronos-2 | 0.49 | 0.92 | 18.11 |
 | Holt-Winters | 0.58 | 1.05 | 24.18 |
 | Naive (last value) | 0.64 | 1.38 | 24.71 |
-| Prophet | 0.68 | 1.24 | 57.56 |
+| AutoTheta | 0.67 | 1.30 | 30.13 |
 
 Basin is behind Timestral and TimeH2O-v1 mostly on the easy cases (0.54
 against 0.44 and 0.40), where it is last of the four. On the difficult cases
@@ -171,11 +174,11 @@ A table is a continuous log, a trend (one row per recording or operating
 cycle, such as one flight of an engine), or a waveform (one short recording
 at full rate). nMASE over all cases of the kind:
 
-| Kind | Cases | Timestral | TimeH2O-v1 | Basin | Chronos-2 | Holt-Winters | Naive | Prophet |
+| Kind | Cases | Timestral | TimeH2O-v1 | Basin | Chronos-2 | Holt-Winters | Naive | AutoTheta |
 |---|---|---|---|---|---|---|---|---|
-| Continuous | 2,040 | **0.927** | 0.935 | 0.951 | 0.958 | 0.978 | 1.000 | 1.155 |
-| Waveform | 1,512 | **0.866** | 0.901 | 0.887 | 0.963 | 1.314 | 1.000 | 1.753 |
-| Trend | 671 | 0.816 | 0.834 | **0.805** | 0.818 | 0.869 | 1.000 | 0.886 |
+| Continuous | 2,040 | **0.927** | 0.935 | 0.951 | 0.958 | 0.978 | 1.000 | 1.009 |
+| Waveform | 1,512 | **0.866** | 0.901 | 0.887 | 0.963 | 1.314 | 1.000 | 1.372 |
+| Trend | 671 | 0.816 | 0.834 | **0.805** | 0.818 | 0.869 | 1.000 | 0.873 |
 
 Basin is best on trends, second on waveforms and third on continuous logs.
 
@@ -183,14 +186,14 @@ Basin is best on trends, second on waveforms and third on continuous logs.
 
 nMASE over all cases with that many points of history:
 
-| History | Cases | Timestral | TimeH2O-v1 | Basin | Chronos-2 | Holt-Winters | Naive | Prophet |
+| History | Cases | Timestral | TimeH2O-v1 | Basin | Chronos-2 | Holt-Winters | Naive | AutoTheta |
 |---|---|---|---|---|---|---|---|---|
-| 64 | 299 | 0.983 | 1.004 | 1.003 | **0.971** | 0.991 | 1.000 | 1.187 |
-| 128 | 1,125 | **0.962** | 0.972 | 0.968 | 0.983 | 1.006 | 1.000 | 1.069 |
-| 256 | 862 | **0.851** | 0.862 | 0.919 | 0.951 | 1.029 | 1.000 | 1.222 |
-| 512 | 731 | **0.907** | 0.916 | 0.924 | 0.921 | 1.048 | 1.000 | 1.305 |
-| 1,024 | 687 | **0.770** | 0.777 | 0.842 | 0.849 | 1.053 | 1.000 | 1.650 |
-| 2,048 | 519 | **0.554** | 0.584 | 0.676 | 0.811 | 0.947 | 1.000 | 3.147 |
+| 64 | 299 | 0.983 | 1.004 | 1.003 | **0.971** | 0.991 | 1.000 | 1.182 |
+| 128 | 1,125 | **0.962** | 0.972 | 0.968 | 0.983 | 1.006 | 1.000 | 1.022 |
+| 256 | 862 | **0.851** | 0.862 | 0.919 | 0.951 | 1.029 | 1.000 | 1.063 |
+| 512 | 731 | **0.907** | 0.916 | 0.924 | 0.921 | 1.048 | 1.000 | 1.044 |
+| 1,024 | 687 | **0.770** | 0.777 | 0.842 | 0.849 | 1.053 | 1.000 | 1.035 |
+| 2,048 | 519 | **0.554** | 0.584 | 0.676 | 0.811 | 0.947 | 1.000 | 1.299 |
 
 With up to 128 points of history the four pretrained models are level and
 hardly better than the naive forecast. Longer histories help all of them;
@@ -204,16 +207,16 @@ better than rows with each other.
 ## Time of one forecast
 
 Milliseconds for one case in one call, from the numbers in memory to the
-forecast in memory. For Holt-Winters and Prophet that includes fitting.
+forecast in memory. For Holt-Winters and AutoTheta that includes fitting.
 
 | Model | Median | 5th percentile | 95th percentile | At 128 points | At 512 | At 2,048 |
 |---|---|---|---|---|---|---|
 | Naive (last value) | 0.01 | 0.01 | 0.03 | 0.01 | 0.01 | 0.02 |
 | **Basin** | **6.0** | 5.4 | 13.7 | 5.8 | 6.9 | 13.4 |
+| AutoTheta (CPU) | 15.3 | 5.0 | 317 | 7.4 | 27.7 | 229 |
 | Chronos-2 | 19.0 | 18.1 | 21.1 | 19.1 | 18.8 | 18.8 |
 | Holt-Winters (CPU) | 20.4 | 7.1 | 138 | 8.7 | 16.2 | 41.3 |
 | Timestral | 50.1 | 47.4 | 60.0 | 48.8 | 50.0 | 57.6 |
-| Prophet (CPU) | 118 | 96.0 | 278 | 99.8 | 125 | 230 |
 | TimeH2O-v1 | 177 | 170 | 195 | 176 | 176 | 184 |
 
 Basin's time grows with the history, from 6 ms to 13 ms at 2,048 points,
@@ -236,6 +239,9 @@ was not measured.
   have 64 or 128 points of history.
 - **Waveforms outnumber trends** in the two bearing datasets, because a whole
   run-to-failure test is one trend table.
-- **Prophet has no calendar here.** Every row was given one day and the cycle
-  found in the history as its one season; this is Prophet outside the use it
-  was built for.
+- **AutoTheta replaced Prophet** as the third classical model on 2026-11-30.
+  Prophet needs a calendar and tuned seasons, which these tables do not
+  have, and it failed badly on some cases (overall nMASE 1.220, nCRPS
+  0.817). AutoTheta (statsforecast 2.1.1) was run later on the same cases
+  and machine, on the CPU in WSL like Holt-Winters; it is given the cycle
+  length found in the history and decides itself whether to use it.
