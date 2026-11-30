@@ -11,7 +11,7 @@ cycle, a return to an earlier level) is invented, and costs accuracy.
 | Basin weights | best weights after epoch 3 (step 4,526,436), 221.5 million parameters |
 | Series | 10,000 random walks (dataset `v3`): 5,000 with symmetric steps, 5,000 with skewed steps |
 | Forecast | 112 points from 32, 128, 512 or 2,048 points of history (a quarter of the series each) |
-| Run | `results/model/fakebench/20261127T201702Z_epoch3_step4526436` |
+| Run | `results/model/fakebench/20261127T201702Z_epoch3_step4526436`; AutoTheta in `results/model/fakebench/20261130T131510Z` (same data, scored the same way) |
 
 ## Accuracy
 
@@ -28,9 +28,14 @@ steps of the series: 0 means nothing was invented.
 | Chronos-2 (119M) | 1.067 (1.055 to 1.082) | 1.063 | 1.039 | 1.106 | 2.46 |
 | **Basin** | 1.083 (1.067 to 1.104) | 1.064 | 1.032 | 1.153 | 2.72 |
 | TimeH2O-v1 (109M) | 1.118 (1.093 to 1.144) | 1.072 | 1.020 | 1.246 | 2.44 |
+| AutoTheta (classical) | 1.212 (1.189 to 1.239) | 1.179 | 1.152 | 1.295 | 4.30 |
 
-- All four models stay within 5% to 12% of the best possible score. Basin is
-  third.
+- All four pretrained models stay within 5% to 12% of the best possible
+  score. Basin is third.
+- AutoTheta, the classical model, adds 21%. The Theta method always continues
+  a trend, and here it continues two thirds of the recent trend of the
+  history (the pretrained models 5% to 11%), which a random walk does not
+  have.
 - The intervals of neighbouring models overlap, so the order between
   neighbours is not certain. Timestral is clearly ahead of Basin and TimeH2O.
 - Skewed steps are harder for every model than symmetric steps.
@@ -50,6 +55,7 @@ only someone who knows how the series was made can give: 1.000 is a floor.
 | **Basin** | 1.085 (1.078 to 1.093) | 75.3% | 0.97 | 13% / 50% / 88% |
 | Chronos-2 | 1.096 (1.089 to 1.103) | 71.0% | 0.94 | 15% / 50% / 86% |
 | TimeH2O-v1 | 1.103 (1.094 to 1.112) | 74.8% | 0.99 | 13% / 50% / 88% |
+| AutoTheta | 1.188 (1.175 to 1.202) | 74.5% | 1.01 | 13% / 50% / 87% |
 
 Basin is second. Its bands, like those of Chronos-2 and TimeH2O, are somewhat
 too narrow.
@@ -74,9 +80,11 @@ covariate, only values known into the future, which no model is given here.
 
 ## Speed
 
-All four models ran on the same GPU (RTX 5070). One forecast is one series
-without covariates, one request at a time (median of 200 requests). The last
-column is the rate when the whole benchmark is forecast in batches of 16.
+The four pretrained models ran on the same GPU (RTX 5070); AutoTheta, which
+fits itself to every series, ran on the processor of the same machine. One
+forecast is one series without covariates, one request at a time (median of
+200 requests). The last column is the rate when the whole benchmark is
+forecast in batches of 16.
 
 | Model | One forecast (median) | 95% within | History 32 | History 128 | History 512 | History 2,048 | Forecasts per second, batched |
 |---|---|---|---|---|---|---|---|
@@ -84,6 +92,7 @@ column is the rate when the whole benchmark is forecast in batches of 16.
 | Chronos-2 | 17.2 ms | 18.5 ms | 17.6 ms | 17.2 ms | 17.2 ms | 16.8 ms | **561** |
 | Timestral | 45.5 ms | 50.5 ms | 48.9 ms | 44.9 ms | 45.3 ms | 45.4 ms | 208 |
 | TimeH2O-v1 | 159.4 ms | 171.4 ms | 156.9 ms | 159.7 ms | 158.7 ms | 161.0 ms | 46 |
+| AutoTheta (processor) | 19.6 ms | 401.6 ms | 5.0 ms | 8.0 ms | 27.6 ms | 268.8 ms | 11 |
 
 Chronos-2 is the fastest for forecasts in batches. Basin's time for a single
 forecast is left out: in this run it was measured after the batched run, when

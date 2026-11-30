@@ -16,7 +16,7 @@ uv run python src/09_fakebench/fakebench.py
 ```
 
 This forecasts the 10,000 random walks of the `v3` dataset with Basin,
-Chronos-2, Timestral and TimeH2O and scores them. Like the other GPU stages
+Chronos-2, Timestral, TimeH2O and AutoTheta and scores them. Like the other GPU stages
 it routes itself to WSL. On an idle RTX 5070 a run takes about half an hour:
 most of it is loading the weights from disk and TimeH2O's forecasts (about 9
 minutes, four passes per series); the forecasts of each of the other models
@@ -62,6 +62,11 @@ covariates, point forecasts only.
 - **Chronos-2, Timestral and TimeH2O** use the model IDs, pinned revisions,
   device and cache folder under `holdout` in the configuration. TimeH2O's
   weights are gated: see the [holdout README](../06_holdout_test/README.md).
+- **AutoTheta** (statsforecast) is the classical model: the Theta method
+  with its variant chosen by fit, fitted anew to every series, without a
+  season. It runs on the processor and needs `statsforecast` (`[nasa]`
+  extra); its timings are of the processor, not the GPU. A series it cannot
+  fit gets the naive forecast; `run.json` counts them (`naive_fallbacks`).
 
 ## Where the results are
 
@@ -113,7 +118,7 @@ uv run python src/09_fakebench/fakebench.py --upload <run folder>
 
 | Option | Effect |
 |---|---|
-| `--models basin chronos2 timestral timeh2o` | which models to include; FakeBench-TS baselines such as `seasonal_naive` also work |
+| `--models basin chronos2 timestral timeh2o autotheta` | which models to include; FakeBench-TS baselines such as `seasonal_naive` also work |
 | `--dataset v1` | the earlier dataset of 2,100 walks (default `v3`) |
 | `--limit 100` | forecast an even subset of the series for a quick trial; written under `trials/`, never uploaded |
 | `--rerun` | forecast the published models again instead of copying their forecasts |

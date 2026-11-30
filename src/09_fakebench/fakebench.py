@@ -51,7 +51,9 @@ from train import RWKVForecaster, launch_wsl
 from transform import load_config, run_context, timed, write_json
 from variate_attention import configure_variate_execution
 
-MODELS = ("basin", "chronos2", "timestral", "timeh2o")
+MODELS = ("basin", "chronos2", "timestral", "timeh2o", "autotheta")
+# Models that run on the processor; the others run on the GPU.
+CPU_MODELS = ("autotheta",)
 # v1 (2,100 walks) is published in the FakeBench-TS repository. v3 has 10,000
 # walks, covariates and true quantiles; it is generated locally:
 #   python -m fakebench_ts generate   (in benchmarks/fakebench-ts, a few minutes)
@@ -348,12 +350,9 @@ def run(config, args, store=None):
             forecasts, timing = fakebench_models.timed_run(
                 loaded[name], dataset, batch_size=args.batch_size, limit=args.limit
             )
-        # The models run on the GPU; say so next to the timings.
-        timing["latency"]["machine"] = (
-            torch.cuda.get_device_name()
-            if torch.cuda.is_available()
-            else timing["latency"]["machine"]
-        )
+        # Say where the model ran next to its timings.
+        if torch.cuda.is_available() and name not in CPU_MODELS:
+            timing["latency"]["machine"] = torch.cuda.get_device_name()
         fakebench_models.save_forecasts(
             forecasts, target, model=name, dataset=dataset, details=timing
         )
@@ -361,6 +360,10 @@ def run(config, args, store=None):
             f"forecast in this run in {timing['seconds']:.1f} s; one forecast "
             f"at a time: median {timing['latency']['median_ms']:.1f} ms"
         )
+        fallbacks = getattr(loaded[name], "fallbacks", None)
+        if fallbacks is not None:
+            record["models"][name] += f"; {fallbacks} series forecast naively"
+            record.setdefault("naive_fallbacks", {})[name] = int(fallbacks)
         del loaded[name]
         torch.cuda.empty_cache()
     write_json(output / "run.json", record)
