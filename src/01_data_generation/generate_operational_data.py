@@ -188,9 +188,9 @@ SEASONAL_WANDER_PROBABILITY = 0.25
 # changes state. No innovations, impulses, wander or sensor artifacts, no unit
 # or pattern on top, and every repetition of a cycle is the same.
 NOISE_PROFILE_WEIGHTS = {
-    "exact": 0.05,
-    "clean": 0.42,
-    "low": 0.27,
+    "exact": 0.08,
+    "clean": 0.40,
+    "low": 0.26,
     "moderate": 0.18,
     "noisy": 0.08,
 }
@@ -289,7 +289,7 @@ SIGN_INVERSION_PROBABILITY = 0.05  # Extra copy negating all values except time_
 BASIC_FLAT_TABLES = 200  # A level line.
 BASIC_SLOPE_TABLES = 800  # A straight line at a slope, half up and half down.
 BASIC_STEP_TABLES = 2000  # A level line with one jump, up and down in turn.
-BASIC_CYCLE_TABLES = 10000  # One shape repeated exactly, 8 to 1,000 rows long.
+BASIC_CYCLE_TABLES = 20000  # One shape repeated exactly, 8 to 1,000 rows long.
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))

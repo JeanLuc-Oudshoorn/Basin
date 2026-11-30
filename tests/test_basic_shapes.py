@@ -65,14 +65,27 @@ class BasicShapeTests(unittest.TestCase):
         self.assertTrue(60 < ups < 140)
 
     def test_a_cycle_repeats_exactly_at_least_twice(self):
-        long_cycles, forms = 0, set()
-        for frame, description in tables(shapes.CYCLE):
+        long_cycles, forms, nestings, curved = 0, set(), set(), 0
+        for frame, description in tables(shapes.CYCLE, 400):
             values = frame.outcome.to_numpy()
             period, rows = description["period"], len(values)
             self.assertGreaterEqual(period, shapes.SHORTEST_CYCLE)
             self.assertLessEqual(period, min(shapes.LONGEST_CYCLE, rows // 2))
             if "change" in description:  # Take the line it rides on away.
-                values = values - description["change"] * np.arange(rows) / (rows - 1)
+                share = np.arange(rows) / (rows - 1)
+                values = values - description["change"] * share ** description.get(
+                    "curve", 1.0
+                )
+                curved += "curve" in description
+            if "nesting" in description:
+                # A whole number of short cycles makes one long one.
+                nestings.add(description["nesting"])
+                self.assertGreaterEqual(
+                    description["inner_period"], shapes.SHORTEST_CYCLE
+                )
+                self.assertAlmostEqual(
+                    description["inner_period"] * description["inner_cycles"], period
+                )
             self.assertGreater(np.ptp(values), 0)
             if period.is_integer():
                 step = int(period)
@@ -82,7 +95,25 @@ class BasicShapeTests(unittest.TestCase):
             long_cycles += period > 500
             forms.add(description["form"])
         self.assertEqual(forms, set(shapes.CYCLE_FORMS))
-        self.assertGreater(long_cycles, 20)
+        self.assertEqual(nestings, set(shapes.NESTINGS))
+        self.assertGreater(long_cycles, 40)
+        self.assertGreater(curved, 10)
+
+    def test_every_cycle_form_spans_zero_to_one(self):
+        position = np.linspace(0, 1, 5000, endpoint=False)
+        for form in shapes.CYCLE_FORMS:
+            for seed in range(20):
+                values = shapes.cycle_form(form, np.random.default_rng([3, seed]))(
+                    position
+                )
+                self.assertAlmostEqual(values.min(), 0.0, places=2)
+                self.assertAlmostEqual(values.max(), 1.0, places=2)
+        # A spike is narrow: most of the cycle lies near its floor.
+        spike = shapes.cycle_form("spike", np.random.default_rng(1))(position)
+        self.assertGreater((spike < 0.1).mean(), 0.5)
+        # Rest, then activity: a flat stretch at the floor from the start.
+        rest = shapes.cycle_form("rest_activity", np.random.default_rng(1))(position)
+        self.assertTrue((rest[:900] == 0).all())
 
     def test_a_run_writes_the_asked_number_of_each_shape(self):
         counts = {"flat": 3, "slope": 4, "step": 6, "cycle": 5}
