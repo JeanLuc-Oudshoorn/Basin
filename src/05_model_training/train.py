@@ -29,6 +29,8 @@ for directory in (
 from epoch_training import fit_epochs, training_options
 from index_patches import ForecastConfig, PatchEncoder, ResidualProjection
 from performance import configure_cuda_memory, make_optimizer
+from start_weights import RECORD as START_RECORD
+from start_weights import load_start_weights, start_options
 from token_inventory import (
     prepare_token_inventory,
     save_inventory,
@@ -679,6 +681,7 @@ def train_step(model, batch, optimizer, gradient_clip=1.0):
 @logged_training("train")
 def train(config):
     training_options(config["training"])
+    start_options(config["training"])  # refuse a wrong setting before the long start
     configure_cuda_memory(config["training"])
     torch.set_num_threads(config["training"].get("cpu_threads", 4))
     data = read_artifact(location(config, "patch_index") / "patch_index.pt", config)
@@ -787,6 +790,26 @@ def train(config):
             }
         )
     t = config["training"]
+    start = start_options(t)
+    if start is not None and previous is None:
+        # A new run that continues an earlier run's weights, on whatever data
+        # this configuration names. Once this run has a checkpoint of its own,
+        # that is what a restart continues, and the setting is not read again.
+        with timed("read start weights"):
+            weights, description = load_start_weights(
+                start, asdict(settings), location(config, "training")
+            )
+        model.load_state_dict(weights)
+        del weights
+        write_json(location(config, "training") / START_RECORD, description)
+        logger.info(
+            "TRAINING starts from {} ({} weights of update {:,}, sha256={}); "
+            "optimizer, schedule and data position start fresh",
+            description["checkpoint"],
+            description["weights"],
+            description["step"],
+            description["weights_sha256"],
+        )
     model.checkpoint_token_threshold = t.get("checkpoint_token_threshold", 0)
     model.auto_microbatch = t.get("auto_microbatch", True)
     logger.info(

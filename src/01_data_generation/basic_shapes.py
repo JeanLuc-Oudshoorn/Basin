@@ -11,11 +11,18 @@ nothing else:
     step    a level line, one instantaneous jump, then a level line at the
             new value; it never returns
 
+    cycle   one shape repeated without any change, 8 to 1,000 rows long and
+            at least twice in the table
+
 There is no noise and there are no covariates. A table has the form of a
 generated one: `time_index` (0, 1, 2, ...) and `outcome`, between 112 and
-2,056 rows. An annealing recipe adds such tables with `set.basic_shapes`
-(see src/10_annealing/README.md).
+2,056 rows. The training generator writes a fixed number of each per run
+(generate_operational_data.py); an annealing recipe adds flat, slope and step
+tables with `set.basic_shapes` (see src/10_annealing/README.md).
 """
+
+import hashlib
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -32,6 +39,12 @@ FULL_LENGTH_PROBABILITY = 0.5
 # A step is at least this share of the rows away from either end, so that
 # both levels are seen for a while.
 STEP_MARGIN = 0.1
+# Exact cycles. The annealing recipes do not use them, so SHAPES stays as it is.
+CYCLE = "cycle"
+LONGEST_CYCLE = 1000
+SHORTEST_CYCLE = 8
+CYCLE_FORMS = ("harmonic", "sawtooth", "triangle", "pulse", "piecewise", "levels")
+ALL_SHAPES = (*SHAPES, CYCLE)
 
 
 def _size(rng, low, high):
@@ -47,12 +60,100 @@ def _level(rng):
     return _size(rng, -1, 3) * (-1.0 if draw < 0.25 else 1.0)
 
 
-def shape_values(kind, rows, rng):
-    """The outcome of one table and what describes it."""
+def cycle_form(form, rng):
+    """One cycle as a function of the position in it (0 to 1), spanning 1."""
+    if form == "harmonic":
+        orders = np.arange(1, int(rng.integers(1, 9)) + 1)
+        sizes = rng.uniform(0.2, 1.0, len(orders)) / orders ** rng.uniform(0.5, 2.0)
+        phases = rng.uniform(0, 2 * np.pi, len(orders))
+
+        def values(position):
+            angle = 2 * np.pi * np.outer(position, orders) + phases
+            return (np.sin(angle) * sizes).sum(axis=1)
+
+    elif form == "sawtooth":
+        rising = rng.random() < 0.5
+
+        def values(position):
+            return position if rising else 1 - position
+
+    elif form == "triangle":
+        peak = float(rng.uniform(0.1, 0.9))
+
+        def values(position):
+            return np.where(
+                position < peak, position / peak, (1 - position) / (1 - peak)
+            )
+
+    elif form == "pulse":
+        duty = float(rng.uniform(0.05, 0.6))
+
+        def values(position):
+            return (position < duty).astype(float)
+
+    elif form in ("piecewise", "levels"):
+        # Some points of the cycle, joined by lines or held as levels.
+        count = int(rng.integers(3, 9))
+        knots = np.sort(rng.uniform(0, 1, count))
+        heights = rng.uniform(0, 1, count)
+        if form == "piecewise":
+
+            def values(position):
+                return np.interp(position, knots, heights, period=1.0)
+
+        else:
+
+            def values(position):
+                return heights[np.searchsorted(knots, position, side="right") - 1]
+
+    else:
+        raise ValueError(f"Unknown cycle form {form!r}")
+    span = np.ptp(values(np.linspace(0, 1, 2048, endpoint=False)))
+    return lambda position: values(position) / max(span, 1e-12)
+
+
+def cycle_values(rows, rng):
+    """A shape that repeats exactly, at least twice, and what describes it."""
+    level = _level(rng)
+    size = _size(rng, -1, 2.5)
+    longest = min(LONGEST_CYCLE, rows // 2)
+    # Half of the cycles are long ones, which a model sees only a few times
+    # in its context; the others have any length.
+    if rng.random() < 0.5:
+        period = float(rng.uniform(longest / 4, longest))
+    else:
+        period = float(np.exp(rng.uniform(np.log(SHORTEST_CYCLE), np.log(longest))))
+    if rng.random() < 0.7:
+        # A whole number of rows per cycle, as with a clock or a calendar:
+        # every repetition then holds the very same values.
+        period = float(max(SHORTEST_CYCLE, round(period)))
+    form = str(rng.choice(CYCLE_FORMS))
+    shape = cycle_form(form, rng)
+    position = (np.arange(rows) / period + rng.uniform(0, 1)) % 1.0
+    values = level + size * shape(position)
+    description = {"level": level, "size": size, "period": period, "form": form}
+    if rng.random() < 0.2:
+        # The cycle rides on a straight line.
+        change = size * float(rng.uniform(0.5, 3)) * (1 if rng.random() < 0.5 else -1)
+        values = values + change * np.arange(rows) / (rows - 1)
+        description["change"] = change
+    return values, description
+
+
+def shape_values(kind, rows, rng, direction=None):
+    """The outcome of one table and what describes it.
+
+    `direction` (+1 or -1) fixes whether a slope or a step goes up or down;
+    without it either is equally likely.
+    """
+    if kind == CYCLE:
+        return cycle_values(rows, rng)
     level = _level(rng)
     if kind == "flat":
         return np.full(rows, level), {"level": level}
     change = _size(rng, -1, 2.5) * (1.0 if rng.random() < 0.5 else -1.0)
+    if direction is not None:
+        change = abs(change) * direction
     if kind == "slope":
         # `change` is what the line gains from its first row to its last.
         return level + change * np.arange(rows) / (rows - 1), {
@@ -65,17 +166,53 @@ def shape_values(kind, rows, rng):
         values = np.full(rows, level)
         values[at:] = level + change
         return values, {"level": level, "change": change, "step_row": at}
-    raise ValueError(f"Unknown shape {kind!r}; known: {', '.join(SHAPES)}")
+    raise ValueError(f"Unknown shape {kind!r}; known: {', '.join(ALL_SHAPES)}")
 
 
-def shape_table(kind, rng):
+def shape_table(kind, rng, direction=None):
     """One table (a frame as the generators write it) and its description."""
     if rng.random() < FULL_LENGTH_PROBABILITY:
         rows = MAX_ROWS
     else:
         rows = int(rng.integers(MIN_ROWS, MAX_ROWS + 1))
-    values, description = shape_values(kind, rows, rng)
+    values, description = shape_values(kind, rows, rng, direction)
     frame = pd.DataFrame(
         {"time_index": np.arange(rows, dtype=np.int64), "outcome": values}
     )
     return frame, {"shape": kind, "rows": rows, **description}
+
+
+def write_run_tables(directory, counts, seed, run_id):
+    """Write the basic tables of a generation run next to its other tables.
+
+    `counts` maps a shape to how many tables of it to write. Steps go up and
+    down in turn, and so do slopes. Every table has a random stream of its
+    own, so the same seed gives the same tables whatever the counts of the
+    other shapes are. Returns the table folders.
+    """
+    unknown = sorted(set(counts) - set(ALL_SHAPES))
+    if unknown:
+        raise ValueError(f"Unknown shapes {unknown}; known: {ALL_SHAPES}")
+    if seed is None:
+        seed = int(np.random.SeedSequence().entropy % 2**63)
+    directory, paths, seen = Path(directory), [], set()
+    for code, kind in enumerate(ALL_SHAPES):
+        for number in range(int(counts.get(kind, 0))):
+            direction = None if kind in ("flat", CYCLE) else (1 if number % 2 else -1)
+            for attempt in range(100):
+                rng = np.random.default_rng([seed, code, number, attempt, 0xBA51C])
+                frame, _ = shape_table(kind, rng, direction)
+                mark = hashlib.sha256(frame["outcome"].to_numpy().tobytes()).digest()
+                if mark not in seen:  # two level lines at 0, for example
+                    break
+            seen.add(mark)
+            folder = directory / f"table_{run_id}_basic_{kind}_{number:06d}"
+            folder.mkdir(exist_ok=False)
+            frame.to_parquet(
+                folder / "data.parquet",
+                engine="pyarrow",
+                index=False,
+                compression="zstd",
+            )
+            paths.append(folder)
+    return paths

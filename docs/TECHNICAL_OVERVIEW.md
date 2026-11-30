@@ -720,6 +720,43 @@ For a fresh training run on the new corpus, set `training.resume=false` before
 launching training. Clearing generated/processed/patch-index data does not remove
 training checkpoints or change `resume="auto"`.
 
+#### Continuing an earlier model on a new corpus
+
+`training.resume` continues an interrupted run on the same data. To train an
+earlier run's model further on other data, a new run takes that run's weights
+as its start:
+
+```json
+"paths": {"training": "results/model/training_2", ...},
+"training": {
+  "start_from": {"checkpoint": "results/model/training/latest_checkpoint.pt",
+                 "weights": "best"},
+  ...
+}
+```
+
+- Only the weights are taken (`best`: the validated ones the holdout test
+  uses; `last`: those after the final update). The optimizer, the
+  learning-rate schedule, the split into training, validation and holdout
+  tables and the position in the data all start fresh, from the new
+  configuration.
+- The model settings must equal those the checkpoint records; otherwise
+  training stops and names the differing settings. The data settings and
+  dates may be anything.
+- The new run needs a training folder of its own (`paths.training`). It
+  refuses a checkpoint in its own folder, which it would overwrite.
+- A checkpoint of a run that is still going is refused unless
+  `"allow_unfinished": true`.
+- What was taken is written to `start_weights.json` in the new training
+  folder. Once the new run has a checkpoint of its own, a restart continues
+  that one and `start_from` is not read again.
+
+The schedule is the configured one. With the main configuration that means a
+warm-up to the full learning rate of 1e-4, ten times the rate the earlier
+run ended at; lower `training.learning_rate` if the continuation is meant to
+be gentle. `src/05_model_training/start_weights.py` holds the details; the
+annealing stage starts its experiments the same way.
+
 ### Inspection, tests and coverage review
 
 Useful entry points:

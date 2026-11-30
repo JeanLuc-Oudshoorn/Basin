@@ -1,10 +1,12 @@
 """Tables of the simplest shapes: a level line, a sloped line, a single step."""
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src/01_data_generation"))
@@ -61,6 +63,61 @@ class BasicShapeTests(unittest.TestCase):
             self.assertGreaterEqual(min(at, rows - at), round(0.1 * rows))
             ups += description["change"] > 0
         self.assertTrue(60 < ups < 140)
+
+    def test_a_cycle_repeats_exactly_at_least_twice(self):
+        long_cycles, forms = 0, set()
+        for frame, description in tables(shapes.CYCLE):
+            values = frame.outcome.to_numpy()
+            period, rows = description["period"], len(values)
+            self.assertGreaterEqual(period, shapes.SHORTEST_CYCLE)
+            self.assertLessEqual(period, min(shapes.LONGEST_CYCLE, rows // 2))
+            if "change" in description:  # Take the line it rides on away.
+                values = values - description["change"] * np.arange(rows) / (rows - 1)
+            self.assertGreater(np.ptp(values), 0)
+            if period.is_integer():
+                step = int(period)
+                np.testing.assert_allclose(
+                    values[step:], values[:-step], rtol=0, atol=1e-9 * np.ptp(values)
+                )
+            long_cycles += period > 500
+            forms.add(description["form"])
+        self.assertEqual(forms, set(shapes.CYCLE_FORMS))
+        self.assertGreater(long_cycles, 20)
+
+    def test_a_run_writes_the_asked_number_of_each_shape(self):
+        counts = {"flat": 3, "slope": 4, "step": 6, "cycle": 5}
+        with tempfile.TemporaryDirectory() as temporary:
+            paths = shapes.write_run_tables(temporary, counts, 7, "abc123")
+            self.assertEqual(len(paths), 18)
+            self.assertEqual(len({p.name for p in paths}), 18)
+            ups = []
+            for path in paths:
+                self.assertTrue(path.name.startswith("table_abc123_basic_"))
+                frame = pd.read_parquet(path / "data.parquet")
+                self.assertEqual(list(frame.columns), ["time_index", "outcome"])
+                if "_step_" in path.name:
+                    jump = frame.outcome.diff().dropna()
+                    ups.append(float(jump[jump != 0].iloc[0]) > 0)
+            # Steps go up and down in turn.
+            self.assertEqual(ups, [False, True] * 3)
+            # The same seed writes the same tables, whatever else is asked for.
+            with tempfile.TemporaryDirectory() as other:
+                again = shapes.write_run_tables(other, {"step": 2}, 7, "abc123")
+                first = pd.read_parquet(again[0] / "data.parquet")
+                same = next(p for p in paths if p.name == again[0].name)
+                pd.testing.assert_frame_equal(
+                    first, pd.read_parquet(same / "data.parquet")
+                )
+            with self.assertRaisesRegex(ValueError, "Unknown shapes"):
+                shapes.write_run_tables(temporary, {"wave": 1}, 7, "abc123")
+
+    def test_the_training_generator_asks_for_basic_tables(self):
+        import generate_operational_data as settings
+
+        counts = settings.basic_table_counts()
+        self.assertEqual(set(counts), set(shapes.ALL_SHAPES))
+        self.assertEqual(counts["flat"] + counts["slope"], 1000)
+        self.assertEqual(counts["step"], 2000)
 
     def test_unknown_shapes_are_refused(self):
         with self.assertRaisesRegex(ValueError, "Unknown shape"):

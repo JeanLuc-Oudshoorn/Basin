@@ -102,6 +102,7 @@
     "epochs": 3,
     "checkpoint_every": 0,
     "resume": "auto",
+    "start_from": null,
     "cpu_threads": 4,
     "shuffle": true,
     "scheduler": {

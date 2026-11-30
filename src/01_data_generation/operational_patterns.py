@@ -94,6 +94,10 @@ CALENDAR_CYCLES = {
     168: 0.7,
     12: 0.5,
     7: 0.5,
+    # A week of 15- and of 10-minute points: cycles that a table of 2,056
+    # rows holds only two or three times.
+    672: 0.7,
+    1008: 0.5,
 }
 DAY_CYCLES = {24: 4.0, 48: 2.0, 96: 3.0, 144: 2.0, 288: 1.0}
 
@@ -111,7 +115,7 @@ def _cycle(rng, rows, cycles=CALENDAR_CYCLES, free=0.15):
     """
     longest = max(8.0, rows / 1.5)
     if rng.random() < free:
-        return _log_uniform(rng, 6, min(400.0, longest))
+        return _log_uniform(rng, 6, min(1000.0, longest))
     lengths = [p for p in cycles if p <= longest] or [min(cycles)]
     weights = np.array([cycles[p] for p in lengths])
     return float(rng.choice(lengths, p=weights / weights.sum()))
