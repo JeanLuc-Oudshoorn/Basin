@@ -151,6 +151,7 @@ generated as LGBM / RF. Notes as under the baseline table.
 | 23b | Table lengths alone (60% of the shorter tables 1,536 to 2,055 rows) | 0.7854 | 0.9871 | 0.6990 | 0.9775 | 2.1% / 0.0% | no (means up) |
 | 23c | Lengths in the real shares (`row_ranges`) | 0.7861 | 0.9864 | 0.6985 | 0.9763 | 2.3% / 0.0% | no (means up) |
 | 23d | Only the overfilled range (1,024 to 1,535) moved up | 0.7848 | 0.9861 | 0.6984 | 0.9770 | 2.4% / 0.0% | no (means up) |
+| 24 | Guide retrained on #22 (round 3) | 0.7768 | 0.9858 | 0.6903 | 0.9785 | 1.1% / 0.0% | no (p95 +0.00065 on average, just outside the band) |
 
 ### #1 Stored resolution like real records (kept)
 
@@ -690,3 +691,44 @@ their lengths were untouched. A likely reason: the parameter guide was
 trained on the old lengths and reads the length. `row_ranges` stays in the
 code (the annealing generator's main-generator share draws its own lengths
 from 640 rows and passes None); the runner keeps uniform lengths.
+
+### #24 The guide's third round (not kept, borderline)
+
+Retrained on #22 (44,474 tables): out-of-fold Spearman 0.45 (round two
+0.39), the quarter it rates best 0.279 against 0.177 overall; centre -1.29
+(its 90th percentile). Means fell clearly, 0.7809 to 0.7768 and 0.6960 to
+0.6903, the largest step since #18b; split by recording 0.7526 to 0.7509 and
+0.6665 to 0.6618 with the 95th percentiles flat (0.9829 to 0.9831, 0.9693
+to 0.9693). But the 95th percentiles rose 0.9850 to 0.9858 and 0.9780 to
+0.9785: +0.00065 on average, just outside the band of 0.0005. Not kept by
+the rule. The guide is saved in `results/model/blind_spots/guides/round3_m22/`
+(`guide.txt`, `guide.json`): copying both into
+`src/01_data_generation/parameter_guide/` and setting `GUIDE_CENTRE = -1.29`
+restores it.
+
+## Where it stands (2026-12-01, 21:50, stopped by request)
+
+| | P(real \| real) LightGBM mean | p95 | Forest mean | p95 |
+|---|---|---|---|---|
+| Phase 2 baseline | 0.8430 | 0.9959 | 0.7571 | 0.9968 |
+| #17 guide | 0.7993 | 0.9901 | 0.7078 | 0.9844 |
+| #18b surrogates | 0.7869 | 0.9860 | 0.6989 | 0.9794 |
+| #22 (committed state) | 0.7809 | 0.9850 | 0.6960 | 0.9780 |
+
+The two big steps came from the parameter guide (#17) and the spectral
+surrogates of real records (#18b). The 95th percentile is still about 0.985:
+the tables that give it are solar, hydraulic, metropt3 and electricity,
+recognised by regular daily or machine cycles. Against their own sources,
+pure surrogates are still told apart (solar AUC 1.0, electricity 0.91).
+
+Prepared but not run: *holds* for surrogates. Real 3W and hydraulic tables
+repeat the previous reading in 8.5% and 6.2% of rows, their surrogates in
+2.1% and 0.9% (these records are on no value grid: the logger writes its
+last reading again). The bank would keep each record's share and mean length
+of repeats; a surrogate gets repeat runs for the share it lacks, after the
+demand term (causal).
+
+Other next steps worth a trial: the round-three guide with a looser centre
+or a second look at the p95 band; per-source surrogate fidelity for solar
+(two mean crossings a day, smooth rows); the guide retrained after every
+structural change (it reads the parameters it was trained on).
