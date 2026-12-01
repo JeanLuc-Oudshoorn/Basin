@@ -837,6 +837,8 @@ def _sample_empirical_profile(rng, rows):
         # A steeper or flatter spectrum: power x frequency ** tilt.
         "tilt": float(rng.normal(0.0, 0.15)),
         "rank_map": bool(rng.random() < 0.9),
+        "step_map": bool(rng.random() < 0.7),
+        "slope_gain": float(rng.choice([-1.0, 1.0], p=[0.3, 0.7]) * jitter(0.3)),
         "spread_gain": jitter(0.05),
         # The stored resolution of the record, a little coarser or finer.
         "levels": levels * jitter(0.2) if levels > 0 else 0.0,
@@ -1459,6 +1461,17 @@ def _rig_cycle(spec, drive, rng, parts):
     )
 
 
+def _rank_map(values, quantiles, levels):
+    """Values mapped, by rank, onto a distribution given by its quantiles;
+    equal values keep one value (a flat run stays flat)."""
+    ordered = np.sort(values)
+    rank = (
+        np.searchsorted(ordered, values, "left")
+        + np.searchsorted(ordered, values, "right")
+    ) / (2 * len(values))
+    return np.interp(rank, levels, quantiles)
+
+
 def _empirical_profile(spec, drive, rng, parts):
     """A spectral surrogate of a real record: its cycle, phase-locked, plus a
     remainder with its spectrum and random phases, rank-mapped onto its value
@@ -1499,13 +1512,25 @@ def _empirical_profile(spec, drive, rng, parts):
         level = rng.normal(0.0, min(1.0, bank["cycle_level"][entry]), count)[cycle]
         size = np.exp(rng.normal(0.0, min(0.5, bank["cycle_size"][entry]), count))
         value = value + spec["profile_gain"] * shape * size[cycle] + level
+    # The record's straight-line trend, its sign kept or turned.
+    value = value + spec.get("slope_gain", 0.0) * float(bank["slope"][entry]) * (
+        np.arange(length) - length / 2
+    )
     if spec["rank_map"]:
         # The record's own value distribution, a little stretched or squeezed.
         marginal = bank["marginal"][entry].astype(float)
         middle = float(np.median(marginal))
         marginal = middle + spec["spread_gain"] * (marginal - middle)
-        order = np.argsort(np.argsort(value, kind="stable"), kind="stable")
-        value = np.interp((order + 0.5) / length, bank["marginal_levels"], marginal)
+        levels = bank["marginal_levels"]
+        value = _rank_map(value, marginal, levels)
+        if spec.get("step_map") and period < 2:
+            # (Not for a record with a cycle: re-adding steps smears it.)
+            # The record's own steps: rises against falls, stillness against
+            # jumps; then its value distribution again.
+            steps = _rank_map(
+                np.diff(value), bank["increments"][entry].astype(float), levels
+            )
+            value = _rank_map(np.r_[0.0, np.cumsum(steps)], marginal, levels)
     # The demand is added after the rank map: what has been recorded never
     # depends on later demand.
     value = value + spec["load_gain"] * (np.clip(drive, 0.3, 3.0) - 1)

@@ -20,6 +20,9 @@ its outcome, in standardised units:
   remainder_sd         the size of what remains after the cycle
   marginal             101 quantiles of the whole standardised series
                        (floors, skew, plateaus)
+  increments           101 quantiles of its steps from one row to the next
+                       (rises against falls, stillness against jumps)
+  slope                its straight-line trend per row
 
 The generator draws spectral surrogates: a new series with the record's
 spectrum and random phases, rank-mapped onto its value distribution.
@@ -114,6 +117,8 @@ def describe(values):
             spectrum[b] = power[inside].mean()
     remainder_sd = float(np.std(centred))
     marginal = np.quantile(z, MARGINAL)
+    increments = np.quantile(np.diff(z), MARGINAL)
+    slope = float(np.polyfit(np.arange(n), z, 1)[0])
     # The slow component: a moving mean over a cycle or 32 points.
     width = int(max(period or 0, 32))
     kernel = np.ones(width) / width
@@ -180,6 +185,8 @@ def describe(values):
         "spectrum": spectrum.astype(np.float32),
         "remainder_sd": remainder_sd,
         "marginal": marginal.astype(np.float32),
+        "increments": increments.astype(np.float32),
+        "slope": slope,
     }
 
 
@@ -231,6 +238,7 @@ def main():
         "floor_share",
         "levels",
         "remainder_sd",
+        "slope",
     )
     BANK.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
@@ -243,6 +251,7 @@ def main():
         spectrum=np.stack([e["spectrum"] for e in entries]),
         spectrum_bins=SPECTRUM_BINS,
         marginal=np.stack([e["marginal"] for e in entries]),
+        increments=np.stack([e["increments"] for e in entries]),
         marginal_levels=MARGINAL,
         sources=sources,
         **{name: np.array([e[name] for e in entries]) for name in scalars},

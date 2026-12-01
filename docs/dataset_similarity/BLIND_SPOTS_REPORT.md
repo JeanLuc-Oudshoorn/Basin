@@ -141,6 +141,9 @@ generated as LGBM / RF. Notes as under the baseline table.
 | 17 | Parameter guide (redraws unpromising models before simulating) | 0.7993 | 0.9901 | 0.7078 | 0.9844 | 1.8% / 0.0% | yes |
 | 18 | `empirical_profile` 2.0: parametric fits of real records (AR(3), slow wander) | 0.7985 | 0.9892 | 0.7057 | 0.9825 | 2.4% / 0.5% | replaced by #18b |
 | 18b | `empirical_profile` as spectral surrogates of real records | 0.7869 | 0.9860 | 0.6989 | 0.9794 | 1.0% / 0.0% | yes |
+| 19 | `empirical_profile` 2 to 5 | 0.7857 | 0.9863 | 0.7004 | 0.9810 | 1.2% / 0.0% | no (forest mean and p95 up) |
+| 20 | Surrogates follow the record's steps and trend | 0.7855 | 0.9881 | 0.6982 | 0.9818 | 1.1% / 0.0% | no (p95 up) |
+| 20b | Same, steps only for records without a cycle | 0.7836 | 0.9863 | 0.6963 | 0.9800 | 1.1% / 0.0% | yes |
 
 ### #1 Stored resolution like real records (kept)
 
@@ -562,3 +565,35 @@ Also found while testing: `coarse_reading` (weight 0) took its noise step
 from a range that included later demand, so earlier readings depended on
 later demand; the step now comes from the unit's own range. The causality
 test had not been in the trial test runs; it is now.
+
+### #19 More surrogates (not kept)
+
+`empirical_profile` 2 to 5 (28% of tables): LightGBM mean 0.7869 to 0.7857,
+forest 0.6989 to 0.7004, forest 95th percentile up. More of the same no
+longer helps; what still gives the surrogates away matters more. Against
+the real tables alone, the surrogates of #19 reach an AUC of 0.82 (the
+parametric fits of #18: 0.92). What remains are the known limits of
+Gaussian surrogates: real records are time-asymmetric (share of rising
+steps, 10th to 90th percentile, 0.40 to 0.57 against 0.47 to 0.52),
+intermittent (still, then a jump: short turning rate 0.20 against 0.40,
+kurtosis of the coarse steps, 90th percentile, 41 against 16) and trending
+(coarse linear trend, 90th percentile, 0.67 against 0.27); random phases
+make a series symmetric, evenly busy and scatter a trend.
+
+### #20 and #20b The record's own steps (kept as #20b)
+
+The bank also keeps 101 quantiles of each record's steps from row to row and
+its straight-line slope. A surrogate (70%) has its steps rank-mapped onto the
+record's steps, cumulated, and mapped onto the record's value distribution
+again; the rank map keeps ties, so a flat run stays flat. The record's trend
+is added before (its sign kept 70% of the time, size jittered by about 30%).
+1 ms per series.
+
+#20: the surrogates looked more real (0.225 against 0.198), both means fell
+a little, but both 95th percentiles rose (0.9860 to 0.9881, 0.9794 to
+0.9818): electricity and solar became easier to recognise, as rebuilding a
+series from its steps smears a phase-locked cycle. #20b maps steps only for
+records without a cycle: means 0.7869 to 0.7836 and 0.6989 to 0.6963, 95th
+percentiles 0.9860 to 0.9863 and 0.9794 to 0.9800 (within the band on
+average); split by recording 0.7620 to 0.7599 and 0.6705 to 0.6696, 95th
+percentiles 0.9842 to 0.9846 and 0.9704 to 0.9703. Kept.
