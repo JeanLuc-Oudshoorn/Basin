@@ -151,6 +151,8 @@ class BasicShapeTests(unittest.TestCase):
         # Level lines, single steps and ramps come from the causal model's
         # setpoint pattern instead of a fixed number of extra tables.
         self.assertGreater(settings.PLANT_WEIGHTS["setpoint_schedule"], 0)
+        # Cycles that repeat exactly come from its operating programs.
+        self.assertGreater(settings.PLANT_WEIGHTS["program_cycle"], 0)
 
     def test_unknown_shapes_are_refused(self):
         with self.assertRaisesRegex(ValueError, "Unknown shape"):

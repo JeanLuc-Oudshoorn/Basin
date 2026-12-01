@@ -2349,6 +2349,12 @@ class OperationalSCMGenerator:
         walk = plant.get("family") == "random_walk" or (
             plant.get("family") == "setpoint_schedule" and not plant.get("noise")
         )
+        # So is an exact program without noise: every cycle stays the same.
+        walk = walk or (
+            plant.get("family") == "program_cycle"
+            and plant.get("exact")
+            and not plant.get("noise")
+        )
         columns = [{"name": "outcome", "discrete": False, "exact": walk}]
         columns += [
             {"name": n["name"], "discrete": n["kind"] not in ("process", "formula")}

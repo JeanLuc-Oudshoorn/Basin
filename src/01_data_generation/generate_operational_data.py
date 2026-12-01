@@ -237,7 +237,7 @@ PLANT_WEIGHTS = {
     "oscillation": 0.2,
     "resource_use": 0.5,
     # A machine's operating program, repeated cycle after cycle (often exactly).
-    "program_cycle": 0.0,
+    "program_cycle": 0.8,
     # A setpoint: a level line, one change that never goes back, a straight
     # ramp, or a few changes with long holds; 60% without any noise.
     "setpoint_schedule": 0.25,

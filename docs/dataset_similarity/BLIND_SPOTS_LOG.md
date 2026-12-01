@@ -41,6 +41,9 @@ Tool: `src/13_dataset_similarity/blind_spots.py` (steps `real`, `sample`,
 | 1. Coarse resolution and instrument noise | 0.8667 | 0.9972 | 0.9571 | 0.9795 | yes |
 | 2. Operating programs (first form), on 1 | 0.8676 | 0.9973 | 0.9562 | 0.9802 | no |
 | 3. Setpoint lines and steps, no basic tables, on 1 | 0.8667 | 0.9971 | 0.9565 | 0.9797 | yes (not worse) |
+| 4. Operating programs, second form, on 3 | 0.8653 | 0.9969 | 0.9551 | 0.9796 | (became 4b) |
+| 4b. Same, long quiet exact programs, seed 1 | 0.8664 | 0.9974 | 0.9563 | 0.9798 | |
+| 4b. Same, seed 2 | 0.8638 | 0.9973 | 0.9538 | 0.9803 | yes (not worse) |
 
 ### Baseline: what gives real tables away
 
@@ -95,3 +98,24 @@ now 0 (`basic_shapes.py` stays for annealing recipes). These shapes are rare in
 real tables (near-flat 0.9% of real tables against 0.4% generated, single steps
 under 0.1% on both sides), so the change was held to "not worse" rather than
 "better": mean 0.8667 (unchanged), 95th percentile 0.9971 (-0.0001).
+
+### 4 and 4b. Operating programs, second form (kept as not worse)
+
+`program_cycle` again, with the rest phase as the floor (zero or below every
+working level, read without noise in 60% of programs), longer cycles (60% of
+programs between 60 points and the longest cycle a table holds 1.5 times), and
+spikes only when a working phase starts. Trial 4: mean 0.8653. But only 44 of
+1,222 program tables repeated exactly, two of them with a cycle over 500
+points, while trial 3 had removed the 20,000 basic tables of exact cycles per
+run. Trial 4b: half of the exact programs (40% of programs) are quiet and
+recorded as they are, and half get a cycle between half and all of the longest
+that fits 1.5 times: 120 exactly repeating tables, 50 of them with cycles of
+500 points or more.
+
+**The measure is noisier than the two baselines suggested.** Trial 4b drawn
+with seed 1 and seed 2 gives 0.8664 and 0.8638: the same generator, 0.0026
+apart. Trials 2 to 4b are all within that. Trial 4b is kept as not worse
+(two-seed mean 0.8651 against 0.8667 for trial 3), as the generator's own
+replacement for the exact cycles of the basic tables. From here on every
+trial is measured on a larger sample with two classifiers on disjoint halves
+of it (see below).

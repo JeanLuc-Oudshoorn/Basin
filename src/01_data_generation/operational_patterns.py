@@ -422,6 +422,12 @@ def _sample_program_cycle(rng, rows):
         levels[0] = levels[0] + 0.5
     transitions = rng.choice(["step", "ramp", "settle"], count, p=[0.5, 0.25, 0.25])
     exact = bool(rng.random() < 0.4)
+    if exact and rng.random() < 0.5:
+        # A long program that a table holds only two to four times.
+        period = float(round(rng.uniform(longest / 2, longest)))
+    # An exact program is often quiet: then every cycle is the same to the
+    # last digit, and it is recorded as it is (see scm_generator).
+    quiet = rng.random() < (0.5 if exact else 0.3)
     return {
         "period": period,
         "offset": float(rng.uniform(0, 1)),
@@ -453,7 +459,7 @@ def _sample_program_cycle(rng, rows):
         "load_gain": 0.0
         if exact or rng.random() < 0.5
         else float(rng.uniform(0.1, 1.0)),
-        "noise": 0.0 if rng.random() < 0.3 else _log_uniform(rng, 0.003, 0.1),
+        "noise": 0.0 if quiet else _log_uniform(rng, 0.003, 0.1),
         # Noise that grows with the level: busy phases are rough, rests calm.
         "noise_with_level": bool(rng.random() < 0.4),
         # The rest phase, and whether the sensor then reads it without noise.
