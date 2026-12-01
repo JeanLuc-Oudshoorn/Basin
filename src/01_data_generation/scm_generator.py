@@ -454,8 +454,7 @@ class OperationalSCMGenerator:
         aggregate_copy_probability=0.0,
         sign_inversion_probability=0.03,
         full_length_probability=0.0,
-        long_rows_probability=0.0,
-        long_rows_min=1536,
+        row_ranges=None,
         prehistory_probability=0.0,
         max_prehistory_rows=2048,
         row_gap_probability=0.0,
@@ -577,7 +576,6 @@ class OperationalSCMGenerator:
             "pairwise_interaction_probability",
             "additive_interaction_probability",
             "full_length_probability",
-            "long_rows_probability",
             "prehistory_probability",
             "row_gap_probability",
             "seasonal_table_probability",
@@ -616,9 +614,21 @@ class OperationalSCMGenerator:
         ):
             raise ValueError("visible_covariate_lambda must be finite and nonnegative")
         self.visible_covariate_lambda = float(visible_covariate_lambda)
-        if long_rows_probability and not min_rows <= long_rows_min <= max_rows:
-            raise ValueError("long_rows_min must lie between min_rows and max_rows")
-        self.long_rows_min = int(long_rows_min)
+        # Lengths of the tables not at full length: (low, high, weight) ranges,
+        # both ends inclusive; None draws them uniformly.
+        if row_ranges is not None:
+            row_ranges = [(int(a), int(b), float(w)) for a, b, w in row_ranges]
+            if (
+                not row_ranges
+                or any(not min_rows <= a <= b <= max_rows for a, b, _ in row_ranges)
+                or any(w < 0 for _, _, w in row_ranges)
+                or sum(w for _, _, w in row_ranges) <= 0
+            ):
+                raise ValueError(
+                    "row_ranges must be (low, high, weight) ranges inside "
+                    "[min_rows, max_rows] with nonnegative weights and a positive sum"
+                )
+        self.row_ranges = row_ranges
         if max_dominant_drivers is not None and (
             isinstance(max_dominant_drivers, bool)
             or not isinstance(max_dominant_drivers, int)
@@ -1810,18 +1820,19 @@ class OperationalSCMGenerator:
         there is no univariate batch quota or per-source Bernoulli hiding draw.
         """
         r = self.rng
-        rows = int(r.integers(self.min_rows, self.max_rows + 1))
+        if self.row_ranges is None:
+            rows = int(r.integers(self.min_rows, self.max_rows + 1))
+        else:
+            weights = np.array([w for _, _, w in self.row_ranges])
+            low, high, _ = self.row_ranges[
+                r.choice(len(weights), p=weights / weights.sum())
+            ]
+            rows = int(r.integers(low, high + 1))
         # Below, `rows` is the SIMULATED span. Only the final `recorded` rows are
         # kept, like a long-running series cut to the model's context length.
         recorded, row_gaps = rows, None
         if self.full_length_probability and r.random() < self.full_length_probability:
             recorded = rows = self.max_rows
-            if self.prehistory_probability and r.random() < self.prehistory_probability:
-                rows += int(r.integers(64, self.max_prehistory_rows + 1))
-        elif self.long_rows_probability and r.random() < self.long_rows_probability:
-            # Nearly a full context: most real records are cut a little short
-            # of it (a third of the real tables hold 1,536 to 2,047 rows).
-            recorded = rows = int(r.integers(self.long_rows_min, self.max_rows))
             if self.prehistory_probability and r.random() < self.prehistory_probability:
                 rows += int(r.integers(64, self.max_prehistory_rows + 1))
         if self.row_gap_probability and r.random() < self.row_gap_probability:

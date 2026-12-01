@@ -639,6 +639,8 @@ class AnnealingSCMGenerator:
                 aggregate_copy_probability=0.0,
                 sign_inversion_probability=0.0,
                 min_rows=self.min_rows,
+                # Its own lengths: uniform from min_rows, not the runner's mix.
+                row_ranges=None,
             )
             for knob, setting in BROAD_SETTINGS.items():
                 if knob in chosen:

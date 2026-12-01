@@ -148,6 +148,9 @@ generated as LGBM / RF. Notes as under the baseline table.
 | 22 | Surrogates of cyclic records take their values phase by phase | 0.7809 | 0.9850 | 0.6960 | 0.9780 | 2.4% / 0.0% | yes |
 | 23 | Table lengths as in the real collection + per-cycle fits in the bank | 0.7838 | 0.9868 | 0.6986 | 0.9768 | 2.5% / 0.1% | no (means up) |
 | 23a | Per-cycle fits alone | 0.7812 | 0.9859 | 0.6961 | 0.9782 | 1.9% / 0.1% | no (p95 up) |
+| 23b | Table lengths alone (60% of the shorter tables 1,536 to 2,055 rows) | 0.7854 | 0.9871 | 0.6990 | 0.9775 | 2.1% / 0.0% | no (means up) |
+| 23c | Lengths in the real shares (`row_ranges`) | 0.7861 | 0.9864 | 0.6985 | 0.9763 | 2.3% / 0.0% | no (means up) |
+| 23d | Only the overfilled range (1,024 to 1,535) moved up | 0.7848 | 0.9861 | 0.6984 | 0.9770 | 2.4% / 0.0% | no (means up) |
 
 ### #1 Stored resolution like real records (kept)
 
@@ -666,3 +669,24 @@ reverted; the length setting stays in the code at 0 and is tested alone
 next. (The test run before #23 had failed: the new setting's range check
 rejected generators with short tables; it now applies only when the setting
 is used, and trials start only when the tests pass.)
+
+### #23b to #23d Table lengths (not kept)
+
+Each real source has its own length: every tablet compression table holds
+512 to 1,023 rows, Tennessee Eastman below 1,024, solar, kelmarsh, neats,
+boiler and caster 1,536 to 2,047, electricity and 3W 2,048 and more.
+
+#23b (lengths alone, 60% of the shorter tables at 1,536 to 2,055 rows):
+solar 0.957 to 0.945, but tablet compression 0.716 to 0.778 and Tennessee
+Eastman 0.796 to 0.832; means up. #23c, a new setting `row_ranges` ((low,
+high, weight) ranges for the tables not at full length) set to the real
+shares: means 0.7861 and 0.6985. This was a reasoning error: the measure
+does not reward the real proportions, it needs enough generated tables near
+every real cluster (P(real) about r/(r+g)), and the uniform draw had given
+512 to 1,023 rows *more* weight (13%) than the real 8.9%. #23d moved only
+the overfilled range (1,024 to 1,535: 13% generated, 0.9% real) up: means
+0.7848 and 0.6984, Tennessee Eastman and electricity worse too although
+their lengths were untouched. A likely reason: the parameter guide was
+trained on the old lengths and reads the length. `row_ranges` stays in the
+code (the annealing generator's main-generator share draws its own lengths
+from 640 rows and passes None); the runner keeps uniform lengths.
