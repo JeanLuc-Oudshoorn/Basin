@@ -358,7 +358,7 @@ def parameters(model):
             found[f"k_{key}"] = float(np.mean(value))
             found[f"k_{key}_count"] = float(len(value))
         elif isinstance(value, str):
-            found[f"k_{key}"] = value
+            found[f"k_{key}_text"] = value
         elif isinstance(value, dict) and key == "profile":
             found["k_profile_form"] = str(value.get("form", "knots"))
     outcome = model.get("outcome", {})

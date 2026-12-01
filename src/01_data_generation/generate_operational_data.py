@@ -56,7 +56,7 @@ TREND_FREE_FRACTION = (
 RESIDUAL_HISTORY_PROBABILITY = (
     0.05  # Per selected outcome lag; residuals supplement full values.
 )
-MULTIPLICATIVE_TREND_PROBABILITY = 0.22  # Among trending proposals
+MULTIPLICATIVE_TREND_PROBABILITY = 0.15  # Among trending proposals
 MULTIPLICATIVE_CONSTANT_NOISE_PROBABILITY = (
     0.05  # Among multiplicative trends; fixed direct noise scale.
 )
@@ -191,9 +191,9 @@ SEASONAL_WANDER_PROBABILITY = 0.25
 # "exact" tables were often too smooth to pass as real (blind-spot report #7).
 NOISE_PROFILE_WEIGHTS = {
     "exact": 0.03,
-    "clean": 0.25,
+    "clean": 0.23,
     "low": 0.24,
-    "moderate": 0.26,
+    "moderate": 0.28,
     "noisy": 0.22,
 }
 # A clock cycle of the causal model repeats at least this often in a table
@@ -206,7 +206,7 @@ STEP_RESPONSE_PROBABILITY = 0.5  # Edges from switches/levels: clean lag/oversho
 STARTUP_TRANSIENT_PROBABILITY = 0.6  # Shutdown tables: coast-down and inrush.
 # Trends. Among trending tables: wear, onset, commissioning, maintenance sawtooth
 # and level-shift curves instead of the linear/broken/multiplicative kinds.
-LIFECYCLE_TREND_PROBABILITY = 0.35
+LIFECYCLE_TREND_PROBABILITY = 0.5
 # Closed-loop units, among trend-free tables. The classic outcome becomes the
 # unit's demand; the recorded outcome is its level/pressure/controller output.
 # Budget influential covariate sources; weak secondary drivers remain possible.
@@ -223,27 +223,27 @@ BROAD_FACTOR = 1.0
 # Tilted by evidence (blind-spot report, trial #8): the mean density ratio
 # of each family's tables, real against generated; was before the tilt.
 BROAD_WEIGHTS = {
-    "relay": 0.4,
-    "pid": 0.37,  # 0.25
-    "batch": 0.2,
-    "step_response": 0.1,  # 0.15
-    "totalizer": 0.15,  # 0.1
-    "stick_slip": 0.06,  # 0.08
-    "interlock": 0.12,  # 0.08
-    "coupled_storage": 0.14,  # 0.10
-    "rotating_machine": 0.05,  # 0.10
+    "relay": 0.373,
+    "pid": 0.41,  # 0.25
+    "batch": 0.184,
+    "step_response": 0.085,  # 0.15
+    "totalizer": 0.148,  # 0.1
+    "stick_slip": 0.042,  # 0.08
+    "interlock": 0.1,  # 0.08
+    "coupled_storage": 0.139,  # 0.10
+    "rotating_machine": 0.034,  # 0.10
     # Patterns of recorded operational data (operational_patterns.py). They
     # take the place of a unit: the SCM outcome is their demand.
-    "held_value": 1.4,  # 1.0
-    "daily_load": 1.0,  # 1.2
-    "daylight": 0.2,  # 0.3
-    "duty_cycle": 0.5,  # 0.4
-    "random_walk": 0.25,  # 0.4
-    "smooth_drift": 0.88,  # 0.7
-    "counts": 0.9,  # 0.5
-    "staircase": 0.52,  # 0.4
-    "oscillation": 0.14,  # 0.2
-    "resource_use": 0.75,  # 0.5
+    "held_value": 1.495,  # 1.0
+    "daily_load": 0.86,  # 1.2
+    "daylight": 0.137,  # 0.3
+    "duty_cycle": 0.458,  # 0.4
+    "random_walk": 0.187,  # 0.4
+    "smooth_drift": 0.964,  # 0.7
+    "counts": 1.05,  # 0.5
+    "staircase": 0.545,  # 0.4
+    "oscillation": 0.108,  # 0.2
+    "resource_use": 0.797,  # 0.5
 }
 PLANT_WEIGHTS = {
     **{family: weight * BROAD_FACTOR for family, weight in BROAD_WEIGHTS.items()},

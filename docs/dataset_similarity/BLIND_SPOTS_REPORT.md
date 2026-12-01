@@ -129,6 +129,7 @@ generated as LGBM / RF. Notes as under the baseline table.
 | 6 | Broad x1.0, `metered_load` 2.2, `coarse_reading` 1.8, `solar_power` 0.9 | 0.8361 | 0.9941 | 0.7425 | 0.9880 | 16.8% / 1.4% | no (means up) |
 | 7 | Noise profiles: exact 8%->3%, clean 40%->25%, moderate 18%->26%, noisy 8%->22% (on #3) | 0.8327 | 0.9944 | 0.7403 | 0.9901 | 14.1% / 0.7% | yes |
 | 8 | Broad family weights tilted by their density ratio | 0.8303 | 0.9944 | 0.7383 | 0.9898 | 12.3% / 0.6% | yes |
+| 9 | Second tilt (square root), noise profiles, lifecycle trends 35%->50%, multiplicative 22%->15% | 0.8284 | 0.9941 | 0.7375 | 0.9902 | 11.0% / 0.3% | yes |
 
 ### #1 Stored resolution like real records (kept)
 
@@ -292,3 +293,18 @@ programs and setpoints were left as they were. Both means fell (0.8327 to
 0.8303, 0.7403 to 0.7383), both 95th percentiles stayed, obviously generated
 tables 14.1% to 12.3%. Kept. Nothing was removed; random walks and the other
 reduced families are still drawn.
+
+### #9 A second tilt (kept)
+
+The density ratio again, on trial #8's sample, applied as its square root to
+damp the step: counts x1.17, PID x1.11, smooth drift x1.10, held values x1.07,
+resource use and staircases x1.05; rotating machines, daylight and stick-slip
+x0.7, random walks x0.75, oscillations x0.77, interlocks, step responses and
+daily loads about x0.85, relays, batches and duty cycles x0.92. Noise
+profiles: clean 25% to 23%, moderate 26% to 28%. Trend kinds: the lifecycle
+shapes had the highest ratios (level shifts 2.0, maintenance sawtooth 1.8,
+onset 1.3, saturating 1.3) and accelerating, multiplicative and linear trends
+the lowest (0.67 to 0.79): `LIFECYCLE_TREND_PROBABILITY` 0.35 to 0.5,
+`MULTIPLICATIVE_TREND_PROBABILITY` 0.22 to 0.15. Means 0.8303 to 0.8284 and
+0.7383 to 0.7375, 95th percentiles unchanged on average, obviously generated
+12.3% to 11.0%. Kept.
