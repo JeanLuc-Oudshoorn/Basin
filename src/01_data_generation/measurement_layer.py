@@ -291,7 +291,7 @@ def sample_observation(rng, columns, settings):
     names = list(settings["artifact_weights"])
     weights = np.array([settings["artifact_weights"][n] for n in names], dtype=float)
     for column in columns:
-        if column["discrete"]:
+        if column["discrete"] or column.get("own"):
             continue
         chance = settings["measurement_probability"]
         if chance and rng.random() < chance:

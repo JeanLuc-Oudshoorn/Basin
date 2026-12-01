@@ -51,6 +51,8 @@ PATTERNS = (
     "setpoint_schedule",
     "metered_load",
     "coarse_reading",
+    "solar_power",
+    "rig_cycle",
 )
 # Patterns that can ride on a trend (a growing load, a drifting setpoint),
 # with the usual spread of their signal: a trend is sized against it.
@@ -82,9 +84,11 @@ DRIVER_SPREAD = {
     "setpoint_schedule": 1.0,
     "metered_load": 0.4,
     "coarse_reading": 1.0,
+    "solar_power": 0.25,
+    "rig_cycle": 0.6,
 }
 # Patterns whose direction has a meaning: a count or a generation is not negative.
-UPRIGHT = ("daylight", "counts", "resource_use")
+UPRIGHT = ("daylight", "counts", "resource_use", "solar_power")
 # Laws of the independent changes of a random walk, all centred on zero.
 WALK_LAWS = (
     "normal",
@@ -428,6 +432,10 @@ def _sample_family(rng, rows, family):
         return _sample_metered_load(rng, rows)
     if family == "coarse_reading":
         return _sample_coarse_reading(rng, rows)
+    if family == "solar_power":
+        return _sample_solar_power(rng, rows)
+    if family == "rig_cycle":
+        return _sample_rig_cycle(rng, rows)
     raise ValueError(f"Unknown operational pattern: {family}")
 
 
@@ -554,7 +562,7 @@ def _sample_setpoint_schedule(rng, rows):
 METER_DAYS = {96: 5.0, 24: 1.0, 48: 1.0, 144: 1.5, 288: 1.0}
 # Patterns that store their own reading (a meter's resolution) and are not
 # damped, interpolated or rounded again by the recording layer.
-OWN_STORAGE = ("metered_load", "coarse_reading")
+OWN_STORAGE = ("metered_load", "coarse_reading", "solar_power", "rig_cycle")
 
 
 def _stored(value, levels):
@@ -566,7 +574,7 @@ def _stored(value, levels):
 
 def _sample_metered_load(rng, rows):
     """A building's or a feeder's load as an electricity meter records it."""
-    lengths = [p for p in METER_DAYS if p <= max(24.0, rows / 3)] or [24]
+    lengths = [p for p in METER_DAYS if p <= max(24.0, rows / 3)] or [min(METER_DAYS)]
     weights = np.array([METER_DAYS[p] for p in lengths])
     return {
         "period": float(rng.choice(lengths, p=weights / weights.sum())),
@@ -616,6 +624,73 @@ def _sample_coarse_reading(rng, rows):
         "dither": _log_uniform(rng, 0.02, 0.6),
         "load_gain": float(rng.uniform(0.0, 0.5)),
     }
+
+
+# Day lengths of solar plants: 10-minute data is common, 5 and 15 minutes too.
+SOLAR_DAYS = {144: 3.0, 96: 2.0, 288: 2.0, 48: 1.0, 24: 1.0}
+
+
+def _sample_solar_power(rng, rows):
+    """The output of a solar plant: arcs by day, nights at exactly zero."""
+    lengths = [p for p in SOLAR_DAYS if p <= max(24.0, rows / 3)] or [min(SOLAR_DAYS)]
+    weights = np.array([SOLAR_DAYS[p] for p in lengths])
+    return {
+        "period": float(rng.choice(lengths, p=weights / weights.sum())),
+        "offset": float(rng.uniform(0, 1)),
+        "day_fraction": float(rng.uniform(0.3, 0.55)),
+        # Broad days: a low exponent gives the flat-topped arc of a plant.
+        "power": float(rng.uniform(0.3, 1.2)),
+        # Inverters cap the output at a share of the clear-sky peak.
+        "capacity": 0.0 if rng.random() < 0.85 else float(rng.uniform(0.6, 0.95)),
+        # Under clouds the output jumps about; on clear days it is smooth.
+        "cloud_jitter": float(rng.uniform(0.1, 0.6)),
+        "jitter_tau": _log_uniform(rng, 3, 12),
+        # Clear and overcast days (beta law of the day's clearness).
+        "clear": [float(rng.uniform(2, 10)), float(rng.uniform(0.4, 2.0))],
+        # Passing clouds within a day: dips that come and go.
+        "cloud_depth": float(rng.uniform(0.2, 0.9)),
+        "cloud_tau": _log_uniform(rng, 3, 60),
+        "cloud_share": float(rng.uniform(0.0, 0.6)),
+        # A small smooth fluctuation: no two clear days are the same.
+        "ripple": _log_uniform(rng, 0.002, 0.03),
+        "levels": _log_uniform(rng, 100, 2000),
+    }
+
+
+def _sample_rig_cycle(rng, rows):
+    """A test rig or a press running one fixed program: every cycle on the
+    same clock, with noise on every phase, spikes when a phase starts, and a
+    slow drift underneath (oil warming, wear)."""
+    spec = _sample_program_cycle(rng, rows)
+    longest = max(24.0, min(1000.0, rows / 1.5))
+    spec.update(
+        period=float(round(rng.uniform(min(200.0, longest / 2), longest))),
+        exact=True,
+        timing_jitter=0.0,
+        level_jitter=0.0 if rng.random() < 0.5 else _log_uniform(rng, 0.002, 0.03),
+        pause_chance=0.0,
+        load_gain=0.0,
+        noise=_log_uniform(rng, 0.02, 0.15),
+        # A rig steps between set points and settles; it does not ramp.
+        transitions=[
+            str(rng.choice(["step", "settle"], p=[0.6, 0.4])) for _ in spec["levels"]
+        ],
+        noise_memory=0.0,
+        noise_with_level=bool(rng.random() < 0.8),
+        rest_quiet=bool(rng.random() < 0.7),
+        spike=[
+            float(rng.uniform(0.3, 3.0)) if rng.random() < 0.6 else 0.0
+            for _ in spec["levels"]
+        ],
+        # Sensor noise through a transmitter: two first-order stages.
+        noise_smoothing=_log_uniform(rng, 0.7, 3.0),
+    )
+    spec.update(
+        drift=_log_uniform(rng, 0.005, 0.05),
+        drift_tau=_log_uniform(rng, 100, 2000),
+        levels_stored=_log_uniform(rng, 300, 5000),
+    )
+    return spec
 
 
 def sample_companion(rng, spec):
@@ -673,6 +748,8 @@ def simulate_pattern(spec, drive, rng):
         "setpoint_schedule": _setpoint_schedule,
         "metered_load": _metered_load,
         "coarse_reading": _coarse_reading,
+        "solar_power": _solar_power,
+        "rig_cycle": _rig_cycle,
     }
     if family not in simulate:
         raise ValueError(f"Unknown operational pattern: {family}")
@@ -1027,7 +1104,12 @@ def _program_cycle(spec, drive, rng, parts):
     paused = rng.random(most) < spec["pause_chance"]
     pause = rng.lognormal(np.log(spec["pause_length"]), 0.5, most) * period
     noise = _noise(spec, rng, length)
-    if spec["noise_memory"]:
+    if spec.get("noise_smoothing"):
+        alpha = 1 - math.exp(-1 / spec["noise_smoothing"])
+        for _ in range(2):
+            noise = lfilter([alpha], [1.0, alpha - 1], noise)
+        noise = noise / max(1e-12, float(np.std(noise)))
+    elif spec["noise_memory"]:
         memory = spec["noise_memory"]
         noise = lfilter([math.sqrt(1 - memory**2)], [1.0, -memory], noise)
     # Where each cycle starts, how long it runs, the idle time after it, and
@@ -1185,6 +1267,38 @@ def _coarse_reading(spec, drive, rng, parts):
     step = (high - low) / spec["levels"] if high > low else 1.0
     # The instrument's noise; the causal model stores the reading in its units.
     return value + spec["dither"] * step * noise
+
+
+def _solar_power(spec, drive, rng, parts):
+    length = len(drive)
+    within, day = _cycle_position(spec, length)
+    light = within < spec["day_fraction"]
+    arc = np.sin(np.pi * np.clip(within / spec["day_fraction"], 0, 1)) ** spec["power"]
+    day = day - day.min()
+    clear = rng.beta(spec["clear"][0], spec["clear"][1], int(day.max()) + 1)[day]
+    # Clouds pass on some days more than others; a cloudy moment dips the output.
+    # A smooth cloud cover: the further the wander above its threshold, the
+    # deeper the dip; clouds swell and pass rather than flicker.
+    cover = _wander(rng, length, spec["cloud_tau"], 1.0)
+    threshold = float(np.quantile(rng.normal(size=1000), 1 - spec["cloud_share"]))
+    shade = 1 / (1 + np.exp(-4 * (cover - threshold)))
+    jitter = _wander(rng, length, spec.get("jitter_tau", 1.5), 1.0)
+    dip = 1 - spec["cloud_depth"] * shade * (1 + spec.get("cloud_jitter", 0) * jitter)
+    dip = np.clip(dip, 0.0, 1.0)
+    ripple = _wander(rng, length, 10.0, spec["ripple"])
+    value = arc * clear * dip * (1 + ripple)
+    parts["driver"] = arc * clear
+    if spec["capacity"]:
+        value = np.minimum(value, spec["capacity"])
+    return np.where(light, np.maximum(value, 0.0), 0.0)
+
+
+def _rig_cycle(spec, drive, rng, parts):
+    value = _program_cycle(spec, drive, rng, parts)
+    spread = max(1e-9, float(np.ptp(spec["levels"])))
+    return value + spec["drift"] * spread * _wander(
+        rng, len(drive), spec["drift_tau"], 1.0
+    )
 
 
 def _resource_use(spec, drive, rng, parts):

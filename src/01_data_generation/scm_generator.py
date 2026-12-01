@@ -2378,7 +2378,15 @@ class OperationalSCMGenerator:
         )
         # A pattern that stores its own reading is recorded as it stored it.
         walk = walk or plant.get("family") in OWN_STORAGE
-        columns = [{"name": "outcome", "discrete": False, "exact": walk}]
+        columns = [
+            {
+                "name": "outcome",
+                "discrete": False,
+                "exact": walk,
+                # Stored by the pattern's own instrument: no sensor faults.
+                "own": plant.get("family") in OWN_STORAGE,
+            }
+        ]
         columns += [
             {"name": n["name"], "discrete": n["kind"] not in ("process", "formula")}
             for n in nodes
@@ -3273,9 +3281,12 @@ class OperationalSCMGenerator:
                     * trend_values
                     / peak
                 )
-        if plant and plant.get("family") in OWN_STORAGE and plant.get("levels"):
-            # The pattern's own instrument stores the reading in recorded units.
-            physical = store_decimal(physical, plant["levels"])
+        if plant and plant.get("family") in OWN_STORAGE:
+            # The pattern's own instrument stores the reading in recorded units
+            # (a program's "levels" are its phases; its storage is apart).
+            stored = plant.get("levels_stored", plant.get("levels"))
+            if isinstance(stored, (int, float)):
+                physical = store_decimal(physical, stored)
         data = {"time_index": np.arange(rows), "outcome": physical[warmup:]}
         for node in model["nodes"]:
             if node["visible"]:

@@ -187,12 +187,14 @@ SEASONAL_WANDER_PROBABILITY = 0.25
 # exact: nothing random in the values but when an on/off or multi-level source
 # changes state. No innovations, impulses, wander or sensor artifacts, no unit
 # or pattern on top, and every repetition of a cycle is the same.
+# Real records are either nearly noise-free or clearly noisy; "clean" and
+# "exact" tables were often too smooth to pass as real (blind-spot report #7).
 NOISE_PROFILE_WEIGHTS = {
-    "exact": 0.08,
-    "clean": 0.40,
-    "low": 0.26,
-    "moderate": 0.18,
-    "noisy": 0.08,
+    "exact": 0.03,
+    "clean": 0.25,
+    "low": 0.24,
+    "moderate": 0.26,
+    "noisy": 0.22,
 }
 # A clock cycle of the causal model repeats at least this often in a table
 # (was 3: a table of 2,056 rows could not hold a cycle longer than 685).
@@ -214,7 +216,11 @@ SHARED_STATE_PROBABILITY = 0.2  # One categorical mode drives multiple channels.
 PLANT_PROBABILITY = 0.85
 # A totalizer (running total of a flow) only counts up, so it is drawn for
 # TRENDING tables instead, with probability PLANT_PROBABILITY x its weight share.
-PLANT_WEIGHTS = {
+# The broad families: closed-loop units and patterns of operational data,
+# each a wide prior. BROAD_FACTOR scales them all, to make room for the
+# real-like families below (blind-spot report, trial #5).
+BROAD_FACTOR = 1.0
+BROAD_WEIGHTS = {
     "relay": 0.4,
     "pid": 0.25,
     "batch": 0.2,
@@ -236,15 +242,24 @@ PLANT_WEIGHTS = {
     "staircase": 0.4,
     "oscillation": 0.2,
     "resource_use": 0.5,
+}
+PLANT_WEIGHTS = {
+    **{family: weight * BROAD_FACTOR for family, weight in BROAD_WEIGHTS.items()},
     # A machine's operating program, repeated cycle after cycle (often exactly).
     "program_cycle": 0.8,
     # A setpoint: a level line, one change that never goes back, a straight
     # ramp, or a few changes with long holds; 60% without any noise.
     "setpoint_schedule": 0.25,
+    # Real-like families, each tuned against a kind of real record before it
+    # entered (src/13_dataset_similarity/family_check.py).
     # A building's or feeder's load as a meter records it (15-minute days).
     "metered_load": 1.6,
     # A slowly varying quantity read by a coarse instrument (few levels).
     "coarse_reading": 0.0,
+    # The output of a solar plant: arcs by day, nights at exactly zero.
+    "solar_power": 0.0,
+    # A test rig or press running one fixed program, noisy, with spikes.
+    "rig_cycle": 0.0,
 }
 # Recording layer, applied after simulation (see measurement_layer.py).
 REDUNDANT_SENSOR_PROBABILITY = 0.12  # Per table: 1-2 extra sensors on a signal.
