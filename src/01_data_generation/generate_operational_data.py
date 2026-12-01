@@ -242,7 +242,9 @@ PLANT_WEIGHTS = {
     # ramp, or a few changes with long holds; 60% without any noise.
     "setpoint_schedule": 0.25,
     # A building's or feeder's load as a meter records it (15-minute days).
-    "metered_load": 0.0,
+    "metered_load": 1.6,
+    # A slowly varying quantity read by a coarse instrument (few levels).
+    "coarse_reading": 0.0,
 }
 # Recording layer, applied after simulation (see measurement_layer.py).
 REDUNDANT_SENSOR_PROBABILITY = 0.12  # Per table: 1-2 extra sensors on a signal.

@@ -50,6 +50,7 @@ PATTERNS = (
     "program_cycle",
     "setpoint_schedule",
     "metered_load",
+    "coarse_reading",
 )
 # Patterns that can ride on a trend (a growing load, a drifting setpoint),
 # with the usual spread of their signal: a trend is sized against it.
@@ -80,6 +81,7 @@ DRIVER_SPREAD = {
     "program_cycle": 0.6,
     "setpoint_schedule": 1.0,
     "metered_load": 0.4,
+    "coarse_reading": 1.0,
 }
 # Patterns whose direction has a meaning: a count or a generation is not negative.
 UPRIGHT = ("daylight", "counts", "resource_use")
@@ -424,6 +426,8 @@ def _sample_family(rng, rows, family):
         return _sample_setpoint_schedule(rng, rows)
     if family == "metered_load":
         return _sample_metered_load(rng, rows)
+    if family == "coarse_reading":
+        return _sample_coarse_reading(rng, rows)
     raise ValueError(f"Unknown operational pattern: {family}")
 
 
@@ -550,7 +554,7 @@ def _sample_setpoint_schedule(rng, rows):
 METER_DAYS = {96: 5.0, 24: 1.0, 48: 1.0, 144: 1.5, 288: 1.0}
 # Patterns that store their own reading (a meter's resolution) and are not
 # damped, interpolated or rounded again by the recording layer.
-OWN_STORAGE = ("metered_load",)
+OWN_STORAGE = ("metered_load", "coarse_reading")
 
 
 def _stored(value, levels):
@@ -583,9 +587,33 @@ def _sample_metered_load(rng, rows):
         "noise_tail": float(rng.uniform(3.0, 8.0)),
         # The fluctuation is a quick, mean-reverting process (the load of
         # many consumers), not white: its memory from one point to the next.
-        "noise_memory": float(rng.uniform(0.5, 0.9)),
+        "noise_memory": float(rng.uniform(0.6, 0.95)),
+        # The share of the fluctuation that grows with the load: nights are
+        # somewhat quieter than days.
+        "noise_with_load": float(rng.uniform(0.0, 0.6)),
         # The meter's resolution: levels over the usual span.
         "levels": _log_uniform(rng, 30, 300),
+        "load_gain": float(rng.uniform(0.0, 0.5)),
+    }
+
+
+def _sample_coarse_reading(rng, rows):
+    """A slowly varying quantity read by a coarse instrument: a voltage on a
+    1 V step, a frequency on 0.01 Hz, a temperature on 0.1 degree."""
+    return {
+        # The quantity: a mean-reverting wander, in its own spreads.
+        "tau": _log_uniform(rng, 30, 3000),
+        "fast": 0.0 if rng.random() < 0.5 else _log_uniform(rng, 0.02, 0.5),
+        "fast_tau": _log_uniform(rng, 1, 20),
+        # Sometimes the setpoint moves, or the quantity ramps.
+        "moves": 0.0 if rng.random() < 0.7 else _log_uniform(rng, 0.5, 6),
+        "move_size": _log_uniform(rng, 0.3, 3),
+        "ramp": 0.0
+        if rng.random() < 0.8
+        else float(rng.choice([-1, 1]) * rng.uniform(0.5, 4)),
+        # Stored steps over the usual span, and the instrument's noise in steps.
+        "levels": _log_uniform(rng, 3, 30),
+        "dither": _log_uniform(rng, 0.05, 1.5),
         "load_gain": float(rng.uniform(0.0, 0.5)),
     }
 
@@ -644,6 +672,7 @@ def simulate_pattern(spec, drive, rng):
         "program_cycle": _program_cycle,
         "setpoint_schedule": _setpoint_schedule,
         "metered_load": _metered_load,
+        "coarse_reading": _coarse_reading,
     }
     if family not in simulate:
         raise ValueError(f"Unknown operational pattern: {family}")
@@ -1127,8 +1156,32 @@ def _metered_load(spec, drive, rng, parts):
     if spec.get("noise_memory"):
         memory = spec["noise_memory"]
         noise = lfilter([math.sqrt(1 - memory**2)], [1.0, -memory], noise)
-    value = value + spec["noise"] * (1 - spec["base"]) * noise
+    share = spec.get("noise_with_load", 0.0)
+    scale = (1 - share) + share * load * 2
+    value = value + spec["noise"] * (1 - spec["base"]) * scale * noise
     return _stored(value, spec["levels"]) if spec.get("levels") else value
+
+
+def _coarse_reading(spec, drive, rng, parts):
+    length = len(drive)
+    value = _wander(rng, length, spec["tau"], 1.0)
+    fast = _wander(rng, length, spec["fast_tau"], 1.0)
+    noise = rng.normal(size=length)
+    if spec["fast"]:
+        value = value + spec["fast"] * fast
+    if spec["moves"]:
+
+        def levels(count):
+            return np.cumsum(rng.normal(0, spec["move_size"], count))
+
+        value = value + _dwell_path(rng, length, 500 / spec["moves"], 0.8, levels)[0]
+    if spec["ramp"]:
+        value = value + spec["ramp"] * np.arange(length) / length
+    value = value + spec["load_gain"] * (np.clip(drive, 0.3, 3.0) - 1)
+    parts["driver"] = value
+    low, high = np.percentile(value, [1, 99])
+    step = (high - low) / spec["levels"] if high > low else 1.0
+    return np.round((value + spec["dither"] * step * noise) / step) * step
 
 
 def _resource_use(spec, drive, rng, parts):

@@ -163,10 +163,10 @@ def fit(args):
             "by_source": {s: round(float(v), 4) for s, v in by_source.items()},
         }
         log(
-            f"{args.name} {kind}: mean {result[kind]['mean']:.4f}, p95 "
-            f"{result[kind]['p95']:.4f}, AUC {result[kind]['auc']:.4f}, synthetic "
-            f"mean {result[kind]['synthetic_mean']:.4f}, synthetic below 0.01 "
-            f"{result[kind]['synthetic_below_0_01']:.3f}"
+            f"{args.name} {kind}: P(real|real) mean {result[kind]['mean']:.4f}, p95 "
+            f"{result[kind]['p95']:.4f}, AUC {result[kind]['auc']:.4f}, "
+            f"P(real|generated) mean {result[kind]['synthetic_mean']:.4f}, "
+            f"obviously generated {result[kind]['synthetic_below_0_01']:.3f}"
         )
         print(f"  {kind} by source:", result[kind]["by_source"])
     held.to_parquet(folder / "measure_real.parquet", index=False)

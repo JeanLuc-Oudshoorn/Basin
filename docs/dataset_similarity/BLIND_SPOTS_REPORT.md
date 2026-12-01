@@ -34,9 +34,9 @@ is `results/model/blind_spots/run_measure.sh NAME [SEED]` (default seed 11).
 - **Descriptors:** of the outcome only, as float32: the 56 descriptors of
   `series_features.py` on the latest 512 points and on block means of the
   whole table, and seven of exact shapes; never the number of rows.
-- **Reported:** mean and 95th percentile of P(real) on the held-out real
-  tables for both models; the AUC; the mean P(real) of the synthetic test
-  tables and the share below 0.01 (surely synthetic).
+- **Reported** for both models (see the notes under the tables):
+  P(real | real, held out), its mean and 95th percentile; P(real | generated,
+  held out), its mean; the share of obviously generated tables; the AUC.
 - **Decision:** averaged over the two models, a trial is kept when the mean
   falls and the 95th percentile does not rise, or when a clear synthetic
   giveaway disappears without the real side getting worse.
@@ -76,10 +76,23 @@ What that phase established:
 
 ## Baseline (the generator at the start of this phase)
 
-| Model | Mean | p95 | AUC | Synthetic mean | Synthetic below 0.01 |
+| Model | P(real \| real) mean | P(real \| real) p95 | AUC | P(real \| generated) mean | Obviously generated |
 |---|---|---|---|---|---|
 | LightGBM | 0.8430 | 0.9959 | 0.9806 | 0.1145 | 19.7% |
 | Random forest | 0.7571 | 0.9968 | 0.9746 | 0.1692 | 5.3% |
+
+Notes for this and the trial table:
+
+- **P(real | real)**: the classifier's probability that a table is real,
+  over the 12,078 held-out real tables; mean and 95th percentile (p95). Lower
+  is better: 0.5 would mean it cannot tell. The goal is a p95 of 0.60 to 0.75.
+- **P(real | generated)**: the same probability over the held-out generated
+  tables (about 8,500). Higher means the generated tables look more real.
+- **Obviously generated**: the share of held-out generated tables with
+  P(real) below 0.01, i.e. tables the classifier is practically certain are
+  generated. Lower is better.
+- **AUC**: how well the probability ranks held-out real above held-out
+  generated tables (1.0 perfectly, 0.5 not at all).
 
 The forest's analysis:
 
@@ -98,10 +111,15 @@ The forest's analysis:
 
 ## Trials
 
-| # | Change | LGBM mean | LGBM p95 | Forest mean | Forest p95 | Synthetic < 0.01 (LGBM / forest) | Kept |
+P(real | real) for LightGBM (LGBM) and the random forest (RF); obviously
+generated as LGBM / RF. Notes as under the baseline table.
+
+| # | Change | LGBM mean | LGBM p95 | RF mean | RF p95 | Obviously generated | Kept |
 |---|---|---|---|---|---|---|---|
 | 0 | Baseline | 0.8430 | 0.9959 | 0.7571 | 0.9968 | 19.7% / 5.3% | |
 | 1 | Stored resolution on 85% of columns, 6 to 5,000 levels | 0.8420 | 0.9966 | 0.7494 | 0.9961 | 16.6% / 1.0% | yes |
+| 1 | Same, sample seed 12 (noise check) | 0.8422 | 0.9963 | 0.7489 | 0.9962 | 16.8% / 1.1% | |
+| 2 | New pattern `metered_load` (weight 1.6) | 0.8396 | 0.9942 | 0.7431 | 0.9895 | 16.2% / 0.9% | yes |
 
 ### #1 Stored resolution like real records (kept)
 
@@ -112,4 +130,36 @@ at the 10th, 25th, 50th, 75th and 90th percentiles 9, 21, 134, 808, 1,786
 against 8, 19, 183, 744, 1,705 in the real tables (before: 10, 33, 493,
 1,512, 2,041). Result: both means lower (averaged -0.0044), the 95th
 percentile unchanged on average (+0.0007 LightGBM, -0.0007 forest), and the
-share of surely synthetic tables down from 5.3% to 1.0% for the forest. Kept.
+share of obviously generated tables down from 5.3% to 1.0% for the forest.
+Kept.
+
+**Noise of the measure:** the same generator drawn with seeds 11 and 12 gives
+means within 0.0005 and 95th percentiles within 0.0003 (LightGBM 0.8420 and
+0.8422, forest 0.7494 and 0.7489). Changes of about 0.002 can be read.
+
+### #2 Metered loads (kept)
+
+Electricity (17% of the held-out tables) and solar made up all of the 500
+surest real tables. A new pattern `metered_load`: a building's or a feeder's
+load as an electricity meter records it. Days of common lengths (96 points,
+15-minute metering, in about half of the tables; 24, 48, 144 or 288 in the
+others), an occupied-day block or knotted profile repeated with little
+change from day to day, optional rest days, a slow level drift, a
+fluctuation that is a quick mean-reverting process with heavy-tailed changes
+(AR(1) with memory 0.6 to 0.95, Student t innovations), partly larger by day
+than by night, and the meter's own stored resolution of 30 to 300 levels (the
+recording layer does not damp, interpolate or round it again).
+
+Inner loop (`family_check.py`, a random forest between 600 of these tables
+and the electricity tables of the training half): AUC 0.988 for the first
+form, down to 0.944 after six rounds. What the rounds showed: white noise is
+too rough and noise growing fully with the load too calm at night; a grid
+over memory, white share and size of the fluctuation put the electricity
+descriptors (correlation of successive changes -0.02, noise share 0.16,
+turning rate 0.46) at memory 0.5 to 0.9 without white noise; a coarser meter
+and days that differ less closed most of the rest. What remains is the day
+length: every electricity table has a 96-point day.
+
+Weight 1.6 (about 10% of the tables). Both means and both 95th percentiles
+fell; the forest's 95th percentile by 0.0066, the first clear movement of
+it. Electricity 0.927 to 0.898 (LightGBM), 0.876 to 0.808 (forest). Kept.
