@@ -43,6 +43,7 @@ DEFAULTS = {
         "naive",
         "holtwinters",
         "autotheta",
+        "autoarima",
         "chronos2",
         "timestral",
         "timeh2o",
@@ -79,6 +80,7 @@ DEFAULTS = {
         "capacitor_waveforms": 12,
         "composites_files_per_coupon": 6,
         "composites_paths_per_file": 6,
+        "ncmapss_flights_per_engine": 4,
     },
 }
 SCHEMA = pa.schema(

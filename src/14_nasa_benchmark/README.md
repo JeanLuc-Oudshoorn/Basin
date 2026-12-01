@@ -13,7 +13,7 @@ and 12 inspired the annealing generator and can no longer serve as a test.
 ## The three steps
 
 ```
-python src/14_nasa_benchmark/convert_nasa.py     # raw downloads -> standard tables (CPU, ~25 min)
+python src/14_nasa_benchmark/convert_nasa.py     # raw downloads -> standard tables (CPU, ~35 min)
 python src/14_nasa_benchmark/nasa_cases.py       # tables -> cases (CPU, ~2 min)
 python src/14_nasa_benchmark/nasa_benchmark.py   # run and score the models (GPU, in WSL)
 ```
@@ -27,12 +27,13 @@ python src/14_nasa_benchmark/nasa_benchmark.py   # run and score the models (GPU
 Options of the last step: `--models basin naive ...`, `--limit 66` (an even
 subset as a trial, written under `trials/`), `--resume RUN` (finish a run or
 add models to it), `--rescore RUN` (score saved forecasts again, no model
-run). A run of only `naive holtwinters autotheta` needs no GPU and stays on
+run). A run of only `naive holtwinters autotheta autoarima` needs no GPU and stays on
 Windows.
 
 Extra packages: `h5py` (the capacitor files are HDF5) and `statsforecast`
 (`uv pip install -e .[nasa]`; statsforecast 2.1 asks for pandas < 3, which
-the project overrides in `pyproject.toml`: its AutoTheta works with pandas 3). The IMS bearing download is a 7z archive of RAR
+the project overrides in `pyproject.toml`: its AutoTheta and AutoARIMA work
+with pandas 3). The IMS bearing download is a 7z archive of RAR
 archives; it is unpacked with `tar.exe`, which Windows ships (bsdtar; on
 Ubuntu the package `libarchive-tools`).
 
@@ -69,6 +70,7 @@ Choices made in the conversion:
   capacitors), source-meter characterisation curves (IGBT), X-ray images and
   strain files in an undocumented binary format (composites), the on-board
   health monitor's own predictions (HIRF), remaining-life labels (turbofan),
+  the simulation's virtual sensors and health parameters (N-CMAPSS),
   and the truncated copies of the FEMTO test bearings.
 - Columns that repeat another column value for value are dropped, and rows
   with missing values cut a table into its complete stretches.
@@ -86,6 +88,7 @@ Choices made in the conversion:
 | Capacitor stress (12) | 1,259 trend, 276 waveform | 2.2 M | mean, minimum and maximum of each charging capture (every 2 min); whole captures |
 | MOSFET aging (13) | 103 continuous, 414 waveform | 2.3 M | supply, drain-source voltage, drain current, two temperatures every 0.4 s; switching transients |
 | HIRF battery (15) | 53 continuous | 1.3 M | 53 flights of an electric model aircraft: motor speed, pack voltages, currents, temperatures at 10 Hz |
+| Turbofan in flight, N-CMAPSS (17) | 396 continuous | 3.9 M | whole flights at 1 Hz, 4 per engine from its first to its last (99 engines, simulated on real flight profiles): 4 flight conditions and 14 measured sensors; file DS08d cannot be read (32 bytes short in NASA's download, damaged index) |
 
 `catalog.json` holds the same per dataset, with every column name and the
 reader's notes.
@@ -108,15 +111,22 @@ up to five other sensors of the same table over those same points, and the
 - **Covariates**: up to five other sensors of the table that move at all,
   drawn at random, given for the context only. No model gets future values.
   Basin, Chronos-2 and Timestral use them. TimeH2O takes covariates only with
-  their future values, and naive, Holt-Winters and AutoTheta have no use for
-  past-only covariates: these four see the target alone.
+  their future values, and the four classical models have no use for
+  past-only covariates: these five see the target alone.
 - **At most 400 cases per dataset**, shared fairly between the physical units
   and the kinds of table, so that one battery with many log gaps or the many
   waveforms do not crowd out the rest.
 
-That gives 4,223 cases (400 per dataset, 223 for IGBT). All draws are seeded;
+That gives 4,623 cases (400 per dataset, 223 for IGBT). All draws are seeded;
 `prepared.json` records the counts and the checksum of `cases.parquet`, and
 every run records which cases it used.
+
+A dataset added later gets its cases with `nasa_cases.py --add`: the cases
+already prepared stay as they are, row for row, and the new dataset's cases
+follow them. Turbofan in flight (N-CMAPSS) was added this way on 2026-11-30
+to the 4,223 cases of the eleven datasets before it. Drawing everything again
+gives the same file: every draw is seeded per table, and thinning works per
+dataset.
 
 ## The models
 
@@ -127,6 +137,7 @@ every run records which cases it used.
 | Naive (last value) | CPU | a random walk with the context's steps |
 | Holt-Winters | CPU | the normal distribution of its own forecast error (the holdout stage's model) |
 | AutoTheta (statsforecast) | CPU | the ends of its 20% to 80% prediction intervals |
+| AutoARIMA (statsforecast) | CPU | the ends of its 20% to 80% prediction intervals |
 
 AutoTheta is the Theta method (the M3 competition's winner) with its variant
 chosen by fit: standard, optimised or dynamic, additive or multiplicative.
@@ -134,6 +145,14 @@ It needs no tuning. It is given the cycle length found in the history (the
 detection Holt-Winters uses) and removes that season first only if its own
 test finds one. A fit that fails is replaced by the naive forecast, and the
 run records how often (`naive_fallbacks` in `run.json`).
+
+AutoARIMA is the ARIMA model the Hyndman-Khandakar search picks: the
+differencing from unit-root tests, the orders by AICc. It brings a different
+family of models next to the two kinds of exponential smoothing (Holt-Winters
+and Theta). It gets no season: with statsforecast 2.1.1 its seasonal search
+takes about 2 s per history for a 12-point cycle and over a minute for a
+24-point one, against 40 to 100 ms without. Failed fits are counted as for
+AutoTheta.
 
 Prophet was the third classical model until 2026-11-30. Without a calendar
 and tuned seasons it failed badly on some cases (worse than naive overall),
@@ -143,7 +162,7 @@ so it no longer serves as a baseline.
 and after. The first call of every input shape (context length and number of
 covariates) is made once beforehand and not counted. The time covers
 everything from the numbers in memory to the forecast in memory; for
-Holt-Winters and AutoTheta that includes fitting. Batched throughput is not
+the classical models that includes fitting. Batched throughput is not
 measured yet.
 
 ## The scores
@@ -159,7 +178,7 @@ measured yet.
   one with small numbers; a forecast without spread scores its MASE.
 - **nMASE, nCRPS** per dataset: the mean over the dataset's cases, divided by
   the naive forecast's mean on the same cases. Below 1 beats naive.
-- **Overall**: the geometric mean over the eleven datasets, so each dataset
+- **Overall**: the geometric mean over the twelve datasets, so each dataset
   counts the same (GIFT-Eval's aggregation, with naive in place of seasonal
   naive since the tables name no season).
 

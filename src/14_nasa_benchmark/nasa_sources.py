@@ -913,6 +913,91 @@ def battery_hirf(root, options):
                     )
 
 
+# ---------------------------------------- 17 turbofan engines in flight (N-CMAPSS)
+
+# Files of the download that cannot be read, and why.
+NCMAPSS_UNREADABLE = {
+    "N-CMAPSS_DS08d-010.h5": "32 bytes shorter in the download than its own "
+    "header says, and its index of contents is damaged (checked 2026-11-30)",
+}
+
+
+def turbofan_flights(root, options):
+    """Simulated turbofan engines run to failure on real flight profiles (N-CMAPSS).
+
+    continuous: whole flights recorded at 1 Hz, `ncmapss_flights_per_engine`
+    per engine spread evenly over its life (its first to its last flight):
+    the four flight conditions (altitude, Mach number, throttle angle, fan
+    inlet temperature) and the 14 measured sensors. The development and the
+    test engines of nine of the ten files are used: DS08d cannot be read
+    (`NCMAPSS_UNREADABLE`). Left out as well: the 14 virtual sensors
+    and the 10 health parameters, which are internal states of the simulation
+    that no engine measures, and the remaining-life labels. There are no
+    per-flight summaries (trend): an engine flies at most about 100 flights,
+    too few rows for a case. Each file is unpacked by itself (2 to 4 GB) to
+    the work folder, read and deleted again.
+    """
+    import h5py
+
+    path = folder(root, 17) / "data_set.zip"
+    work = Path(options["work"]) / "ncmapss"
+    count = options["ncmapss_flights_per_engine"]
+    with zipfile.ZipFile(path) as archive:
+        members = sorted(
+            m
+            for m in archive.namelist()
+            if m.endswith(".h5") and PurePosixPath(m).name not in NCMAPSS_UNREADABLE
+        )
+        for member in members:
+            name = PurePosixPath(member).stem.removeprefix("N-CMAPSS_")
+            unpacked = work / PurePosixPath(member).name
+            if not unpacked.is_file():
+                work.mkdir(parents=True, exist_ok=True)
+                partial = unpacked.with_suffix(".partial")
+                with archive.open(member) as source, open(partial, "wb") as target:
+                    shutil.copyfileobj(source, target, 16 << 20)
+                partial.replace(unpacked)
+            try:
+                with h5py.File(unpacked, "r") as file:
+                    columns = [
+                        value.decode()
+                        for value in (*file["W_var"][:], *file["X_s_var"][:])
+                    ]
+                    for split in ("dev", "test"):
+                        yield from _engine_flights(
+                            file, split, name, columns, count, f"{path.name}/{member}"
+                        )
+            finally:
+                unpacked.unlink(missing_ok=True)
+
+
+def _engine_flights(file, split, name, columns, count, source):
+    """The chosen flights of every engine in one part (dev or test) of a file."""
+    labels = file[f"A_{split}"][:, :2].astype(np.int64)  # engine, flight
+    edges = np.flatnonzero((np.diff(labels, axis=0) != 0).any(axis=1)) + 1
+    starts = np.concatenate([[0], edges])
+    ends = np.concatenate([edges, [len(labels)]])
+    flights = {}
+    for start, end in zip(starts, ends):
+        engine, flight = labels[start]
+        flights.setdefault(int(engine), []).append((int(flight), start, end))
+    for engine, flown in sorted(flights.items()):
+        for flight, start, end in evenly(sorted(flown), count):
+            values = np.hstack(
+                [file[f"W_{split}"][start:end], file[f"X_s_{split}"][start:end]]
+            )
+            yield Table(
+                "turbofan_flights",
+                f"{name}_{split}_engine{engine:02d}_flight{flight:03d}",
+                CONTINUOUS,
+                f"{name} {split} engine {engine}",
+                columns,
+                values,
+                "1 s",
+                source,
+            )
+
+
 # The datasets in the order of NASA's list; the number is the download folder's.
 READERS = {
     "composites": (2, composites),
@@ -926,6 +1011,7 @@ READERS = {
     "capacitor_stress": (12, capacitor_stress),
     "mosfet_aging": (13, mosfet_aging),
     "battery_hirf": (15, battery_hirf),
+    "turbofan_flights": (17, turbofan_flights),
 }
 TITLES = {
     "composites": "CFRP Composites",
@@ -939,4 +1025,5 @@ TITLES = {
     "capacitor_stress": "Capacitor electrical stress",
     "mosfet_aging": "MOSFET thermal overstress",
     "battery_hirf": "HIRF battery (flights)",
+    "turbofan_flights": "Turbofan engines in flight (N-CMAPSS)",
 }

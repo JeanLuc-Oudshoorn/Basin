@@ -28,6 +28,7 @@ COLOURS = {
     "chronos2": "#eda100",
     "holtwinters": "#e87ba4",
     "autotheta": "#008300",
+    "autoarima": "#7a5c00",
     "naive": "#6250d6",
 }
 SPARE = "#e34948"

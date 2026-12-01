@@ -37,6 +37,7 @@ NAMES = {
     "naive": "Naive (last value)",
     "holtwinters": "Holt-Winters",
     "autotheta": "AutoTheta",
+    "autoarima": "AutoARIMA",
     "chronos2": "Chronos-2",
     "timestral": "Timestral",
     "timeh2o": "TimeH2O",

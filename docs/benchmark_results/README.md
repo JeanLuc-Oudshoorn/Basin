@@ -9,9 +9,9 @@ parameters).
 | Benchmark | What it measures | Basin | Timestral | TimeH2O-v1 | Chronos-2 |
 |---|---|---|---|---|---|
 | [Holdout set](HOLDOUT_SET.md) | Median MASE over 49,475 tables (lower is better) | **4.31** | 4.67 | 4.76 | 5.06 |
-| [FakeBench-TS](FAKEBENCH_TS.md) | RMSE against the best possible forecast of 10,000 random walks (1.000 is the best a forecast can expect) | 1.083 | **1.049** | 1.118 | 1.067 |
-| [NASA prognostics data](NASA_PROGNOSTICS.md) | Error of the median forecast on eleven real datasets, over that of the naive forecast (below 1 is better than naive) | 0.790 | **0.746** | 0.776 | 0.827 |
-| [NASA prognostics data](NASA_PROGNOSTICS.md) | Error of the quantiles (CRPS) on the same data, over that of the naive forecast | 0.685 | **0.497** | 0.517 | 0.548 |
+| [FakeBench-TS](FAKEBENCH_TS.md) | RMSE against the best possible forecast of 50,000 random walks (1.000 is the best a forecast can expect) | 1.079 | **1.047** | 1.115 | 1.058 |
+| [NASA prognostics data](NASA_PROGNOSTICS.md) | Error of the median forecast on twelve real datasets, over that of the naive forecast (below 1 is better than naive) | 0.791 | **0.744** | 0.777 | 0.826 |
+| [NASA prognostics data](NASA_PROGNOSTICS.md) | Error of the quantiles (CRPS) on the same data, over that of the naive forecast | 0.691 | **0.510** | 0.532 | 0.563 |
 | [Holdout set](HOLDOUT_SET.md) | Median time of one forecast on an RTX 5070 | **6.1 ms** | 47.7 ms | 144.4 ms | 17.1 ms |
 
 - **Holdout set.** Basin is the most accurate model, and its lead grows with
@@ -20,10 +20,12 @@ parameters).
 - **FakeBench-TS.** On series that cannot be forecast, all four models stay
   within 5% to 12% of the best possible score. Basin is third in accuracy,
   second in the quality of its uncertainty bands, and with Timestral the
-  least disturbed by covariates that carry no information.
+  least disturbed by covariates that carry no information. The classical
+  models (Holt-Winters, AutoTheta, AutoARIMA) add 15% to 30%. Basin is the
+  fastest there too (5.8 ms).
 - **NASA prognostics data.** On real measurements that had no part in
   training or in the synthetic data, Basin is third on the median forecast,
-  6% behind Timestral, and best on four of the eleven datasets. Its
+  6% behind Timestral, and best on four of the twelve datasets. Its
   quantiles are last of the four: on 5% of the cases its bands are far too
   wide. It is the fastest model there as well (6.0 ms).
 
@@ -33,7 +35,7 @@ parameters).
 |---|---|
 | [HOLDOUT_SET.md](HOLDOUT_SET.md) | Forecasts of the holdout tables: independent of the training data, from the same generator. Also compares Holt-Winters and the naive forecast. |
 | [FAKEBENCH_TS.md](FAKEBENCH_TS.md) | [FakeBench-TS](https://github.com/JeanLuc-Oudshoorn/fakebench-ts): random walks, where the best forecast is known exactly. Accuracy, uncertainty bands, meaningless covariates and speed. |
-| [NASA_PROGNOSTICS.md](NASA_PROGNOSTICS.md) | Eleven datasets of the NASA Prognostics Data Repository: real measurements with no part in training or in the synthetic data. Median forecast and quantiles per dataset and overall, against Holt-Winters, AutoTheta and the naive forecast, and the time of one forecast. |
+| [NASA_PROGNOSTICS.md](NASA_PROGNOSTICS.md) | Twelve datasets of the NASA Prognostics Data Repository: real measurements with no part in training or in the synthetic data. Median forecast and quantiles per dataset and overall, against Holt-Winters, AutoTheta, AutoARIMA and the naive forecast, and the time of one forecast. |
 
 ## Former benchmarks: real-world reference data
 

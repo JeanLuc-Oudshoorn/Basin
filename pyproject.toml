@@ -23,7 +23,7 @@ dependencies = [
 ]
 
 [tool.uv]
-# statsforecast 2.1 asks for pandas < 3. Its AutoTheta works with the pandas 3
+# statsforecast 2.1 asks for pandas < 3. Its AutoTheta and AutoARIMA work with the pandas 3
 # the rest of the project uses (checked with stage 14's tests).
 override-dependencies = ["pandas>=2.2"]
 
@@ -48,7 +48,8 @@ explicit = true
 data = ["numpy", "scipy", "pandas", "matplotlib", "pyarrow", "networkx"]
 validation = ["prophet>=1.1.5,<2", "numpy", "pandas", "pyarrow"]
 benchmarks = ["timestral", "h2ofm==0.43.1"]
-# Stage 14: reading the NASA downloads (HDF5 MATLAB files) and the AutoTheta baseline.
+# Stages 9 and 14: the NASA downloads (HDF5 MATLAB files) and the classical
+# models AutoTheta and AutoARIMA.
 nasa = ["h5py>=3", "statsforecast>=2.1,<3"]
 # Optional copy of training checkpoints in Azure Blob Storage (training.checkpoint_upload).
 cloud = ["azure-storage-blob>=12.19,<13"]

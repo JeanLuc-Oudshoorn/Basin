@@ -282,6 +282,7 @@
     "progress_every": 10000
   },
   "fakebench": {
+    "classical_workers": 10,
     "result_upload": {
       "container": "checkpoints",
       "prefix": null,
@@ -339,7 +340,7 @@
     "raw": "data/05_benchmarks/NASA",
     "processed": "data/05_benchmarks/NASA_processed",
     "results": "results/model/nasa_benchmark",
-    "models": ["basin", "naive", "holtwinters", "autotheta", "chronos2", "timestral", "timeh2o"],
+    "models": ["basin", "naive", "holtwinters", "autotheta", "autoarima", "chronos2", "timestral", "timeh2o"],
     "horizon": 112,
     "context_lengths": [128, 256, 512, 1024, 2048],
     "short_context_length": 64,

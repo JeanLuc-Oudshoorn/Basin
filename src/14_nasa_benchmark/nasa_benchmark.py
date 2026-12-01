@@ -1,7 +1,7 @@
 """Stage 14: forecasting on the NASA Prognostics Data Repository.
 
 Runs Basin, Timestral, TimeH2O and Chronos-2 and three classical forecasts
-(naive, Holt-Winters, AutoTheta) on the cases `nasa_cases.py` cut from eleven
+(naive, Holt-Winters, AutoTheta, AutoARIMA) on the cases `nasa_cases.py` cut from eleven
 NASA datasets: batteries, bearings, a milling machine, turbofan engines,
 power electronics, capacitors and composite coupons. Every case is one call
 to the model, which is timed. Scores: nMASE for the point forecast, nCRPS for
@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from classical_models import (
     CLASSICAL,
     LEVELS,
-    AutoThetaForecaster,
+    StatsforecastForecaster,
     holt_winters,
     naive,
 )
@@ -62,8 +62,7 @@ def build(name, config, options):
         single = {
             "naive": naive,
             "holtwinters": holt_winters,
-            "autotheta": None,
-        }[name] or AutoThetaForecaster()
+        }.get(name) or StatsforecastForecaster(name)
 
         def forecast(context, horizon, past_covariates=None):
             return single(context, horizon)
@@ -264,6 +263,56 @@ def machine_description():
     return text
 
 
+def earlier_run(options, name, prepared):
+    """(folder, record) of a complete run whose cases the prepared ones extend.
+
+    The prepared cases must have been made from that run's cases by
+    `nasa_cases.py --add`, which keeps those rows as they were: then its
+    forecasts are forecasts of the first cases prepared now.
+    """
+    folder = results_root(options) / name
+    record = json.loads((folder / "run.json").read_text(encoding="utf-8"))
+    if record.get("limit"):
+        raise ValueError(f"{folder} is a trial on a subset; only a full run extends")
+    stamp = record["prepared"].split(",")[0]
+    history = prepared.get("added")
+    while history:
+        if history["to_cases_created_utc"] == stamp:
+            return folder, record
+        history = history.get("earlier")
+    raise ValueError(
+        f"The prepared cases were not made from those of {folder} by adding "
+        "datasets (nasa_cases.py --add); run all cases instead"
+    )
+
+
+def extended_forecasts(forecaster, cases, path, earlier, log):
+    """Forecasts of every case: those of `earlier` (an .npz), then the rest.
+
+    `earlier` holds forecasts of the first cases; only the cases after them
+    are forecast, and both are saved together to `path`.
+    """
+    saved = np.load(earlier)
+    count = len(saved["case"])
+    if not np.array_equal(saved["case"], cases["case"].to_numpy()[:count]):
+        raise ValueError(f"{earlier} holds forecasts of other cases")
+    new = cases.iloc[count:].reset_index(drop=True)
+    log(
+        f"{count} forecasts taken from {earlier.parent.parent.name}; {len(new)} to make"
+    )
+    piece = path.with_name(path.stem + ".added.npz")
+    quantiles, seconds = forecast_cases(forecaster, new, piece, log)
+    np.savez_compressed(
+        path,
+        case=cases["case"].to_numpy(),
+        levels=LEVELS,
+        quantiles=np.concatenate([saved["quantiles"], quantiles]),
+        seconds=np.concatenate([saved["seconds"], seconds]),
+    )
+    piece.unlink(missing_ok=True)
+    return seconds
+
+
 def run(config, args, log=print, benchmark=NASA):
     options = settings(config, benchmark)
     cases, prepared = prepared_cases(options, benchmark)
@@ -272,7 +321,34 @@ def run(config, args, log=print, benchmark=NASA):
     names = sorted(args.models or options["models"], key=lambda name: name != "basin")
     learned = [name for name in names if name not in CLASSICAL]
     loaded = {}
-    if args.resume:
+    earlier = None
+    if getattr(args, "extend", None):
+        earlier, before = earlier_run(options, args.extend, prepared)
+        output = results_root(options) / f"{args.extend}_extended"
+        stamp = f"{prepared['created_utc']}, sha256 {prepared['cases_sha256'][:12]}"
+        if (output / "run.json").is_file():
+            # Continue an extension that was stopped.
+            record = json.loads((output / "run.json").read_text(encoding="utf-8"))
+            if record["prepared"] != stamp:
+                raise ValueError(
+                    f"{output} was run on other cases than are prepared now"
+                )
+        else:
+            output.mkdir(parents=True, exist_ok=True)
+            record = {
+                "prepared": stamp,
+                "cases": len(cases),
+                "limit": None,
+                "models": {},
+                "extends": {
+                    "run": args.extend,
+                    "cases": before["cases"],
+                    "prepared": before["prepared"],
+                },
+            }
+            if before.get("basin"):
+                record["basin"] = before["basin"]
+    elif args.resume:
         output = results_root(options) / args.resume
         record = json.loads((output / "run.json").read_text(encoding="utf-8"))
         cases = limited(cases, record.get("limit"))
@@ -291,7 +367,14 @@ def run(config, args, log=print, benchmark=NASA):
         torch.set_num_threads(config["training"].get("cpu_threads", 4))
         if torch.cuda.is_available():
             configure_cuda_memory(config["training"])
-    if not args.resume:
+    if earlier is not None and "basin" in names:
+        loaded["basin"] = build("basin", config, options)
+        if loaded["basin"].details != record.get("basin"):
+            raise ValueError(
+                f"Basin's weights are not those of {earlier.name}: "
+                f"{loaded['basin'].details} against {record.get('basin')}"
+            )
+    if not args.resume and earlier is None:
         if "basin" in names:
             loaded["basin"] = build("basin", config, options)
             record["basin"] = loaded["basin"].details
@@ -319,9 +402,12 @@ def run(config, args, log=print, benchmark=NASA):
             continue
         forecaster = loaded.pop(name, None) or build(name, config, options)
         started = perf_counter()
-        _, seconds = forecast_cases(
-            forecaster, cases, path, lambda text, name=name: log(f"{name}: {text}")
-        )
+        named = lambda text, name=name: log(f"{name}: {text}")  # noqa: E731
+        before_path = None if earlier is None else earlier / "forecasts" / path.name
+        if before_path is not None and before_path.is_file():
+            seconds = extended_forecasts(forecaster, cases, path, before_path, named)
+        else:
+            _, seconds = forecast_cases(forecaster, cases, path, named)
         record["models"][name] = {
             "inputs": "target history and the case's past covariates"
             if forecaster.uses_covariates
@@ -330,6 +416,16 @@ def run(config, args, log=print, benchmark=NASA):
             "run_seconds": round(perf_counter() - started, 1),
         }
         fallbacks = getattr(getattr(forecaster, "model", None), "fallbacks", None)
+        if before_path is not None and before_path.is_file():
+            before = json.loads((earlier / "run.json").read_text(encoding="utf-8"))
+            earlier_entry = before["models"].get(name, {})
+            record["models"][name]["extends"] = {
+                "cases_taken": int(record["extends"]["cases"]),
+                "cases_forecast": len(seconds),
+                "earlier_run_seconds": earlier_entry.get("run_seconds"),
+            }
+            if fallbacks is not None:
+                fallbacks += earlier_entry.get("naive_fallbacks", 0)
         if fallbacks is not None:
             record["models"][name]["naive_fallbacks"] = int(fallbacks)
         log(
@@ -379,6 +475,12 @@ def main(benchmark=NASA, script=__file__, description=__doc__):
         metavar="RUN",
         help="score the saved forecasts of this run folder again; runs no model",
     )
+    parser.add_argument(
+        "--extend",
+        metavar="RUN",
+        help="the cases of this run plus datasets added since (nasa_cases.py "
+        "--add): forecast only the added cases, into RUN_extended",
+    )
     args = parser.parse_args()
     config = json.loads(Path(args.config).read_text(encoding="utf-8"))
     if args.rescore:
@@ -400,6 +502,7 @@ def main(benchmark=NASA, script=__file__, description=__doc__):
     extra = ["--models", *args.models] if args.models else []
     extra += ["--limit", str(args.limit)] if args.limit else []
     extra += ["--resume", args.resume] if args.resume else []
+    extra += ["--extend", args.extend] if args.extend else []
     with run_context(config, benchmark.section):
         if launch_wsl(script, args.config, extra_args=extra):
             return
