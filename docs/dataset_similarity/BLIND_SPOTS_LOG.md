@@ -48,6 +48,20 @@ Tool: `src/13_dataset_similarity/blind_spots.py` (steps `real`, `sample`,
 | Reference after 4b | 0.8649 | 0.9971 | 0.9529 | 0.9793 | |
 | 5. Interpolated recording, rounded before joining | 0.8644 | 0.9971 | 0.9526 | 0.9792 | (became 5b) |
 | 5b. Interpolated recording, joined before rounding | 0.8620 | 0.9969 | 0.9498 | 0.9785 | yes |
+| 6. Daily loads: white noise, days nearly alike | 0.8633 | 0.9971 | 0.9520 | 0.9787 | no |
+| 7. More noise-dominated tables (profile noisy 8% to 14%) | 0.8612 | 0.9971 | 0.9502 | 0.9785 | no (mixed) |
+| 8. Daily loads: occupied-day profiles | 0.8619 | 0.9968 | 0.9503 | 0.9784 | (became 8b) |
+| 8b. Same, noise mostly the same by day and night | 0.8624 | 0.9966 | 0.9511 | 0.9785 | no |
+| 9. Daylight: longer days (long nights at zero), weight 0.3 to 0.4 | 0.8618 | 0.9970 | 0.9496 | 0.9787 | no |
+| 10. Daylight: inverter clipping | 0.8620 | 0.9970 | 0.9502 | 0.9784 | no |
+| 11. Relays: oversized actuators (fast rise, slow fall) | 0.8626 | 0.9972 | 0.9513 | 0.9783 | no |
+| 12. Stored step set by the reading's movement | 0.8703 | 0.9971 | 0.9587 | 0.9803 | no (worse) |
+| 13. Sensor noise floor in 30% of columns | 0.8672 | 0.9971 | 0.9528 | 0.9796 | no (worse) |
+| 14. More cyclic families, fewer held values and drifts | 0.8649 | 0.9971 | 0.9522 | 0.9796 | no (worse) |
+| 15. Units that stand still now and then | 0.8625 | 0.9972 | 0.9520 | 0.9782 | no |
+| 16. Coarse resolution 30% to 50%, instrument noise 40% to 60% | 0.8642 | 0.9972 | 0.9513 | 0.9791 | no (worse) |
+| 17. An oscillation that sets in (hunting) | 0.8631 | 0.9969 | 0.9515 | 0.9787 | no |
+| 18. Programs: noisy plateaus, quiet rests at the floor, upright | 0.8609 | 0.9968 | 0.9499 | 0.9782 | yes |
 
 ### Baseline: what gives real tables away
 
@@ -147,3 +161,193 @@ straight lines. In trial 5 the stored resolution was applied before joining:
 93% of the moving points were on exact lines against 27% in 3W, whose export
 writes the joined values with its own digits. With the joining first (5b):
 mean 0.8649 to 0.8620 (halves 0.8614 and 0.8625), 3W 0.838 to 0.818.
+
+### 6. Daily loads with white noise and alike days (discarded)
+
+Electricity (4,055 tables, 16%) stays near 0.94. Against generated daily loads
+with the same 96-point day, electricity has white noise on the profile (the
+correlation of successive changes is -0.03 against +0.30), days that differ
+less (amplitude change 0.08 against 0.16) and no spikes. White noise in half
+of the daily loads (was 30%) and a day-to-day spread from 0.005 (was 0.02):
+mean 0.8633 (+0.0013), electricity unchanged. What keeps electricity apart is
+its 96-point day itself: 16% of the real tables have it, 1.4% of the generated
+ones. Matching one source's sampling rate is not a goal here.
+
+### 7. More noise-dominated tables (discarded)
+
+Tables whose point-to-point noise is more than half their spread are 20% of
+the real tables (MDS, tablet compression, NEATS, Tennessee Eastman, hydraulic,
+MetroPT3) and 14% of the generated ones. Noise profile "noisy" 8% to 14% of
+the tables, "clean" 40% to 34%: mean 0.8612 (-0.0008), 95th percentile 0.9971
+(+0.0002), halves 0.8614 and 0.8609. Mixed and within the spread: not kept.
+
+### 8 and 8b. Occupied-day profiles (discarded)
+
+Electricity's days look like a building's: a quiet base at night, a steep rise
+in the morning to a full plateau, rough metering noise, a steep fall in the
+evening. The day profiles of `daily_load` are three to nine random knots, and
+the generated loads with a 96-point day came out smooth (permutation entropy
+0.67 against 0.96). A second profile form, an occupied day (a block with an
+optional midday dip), for half of the daily loads, with white noise in 60% of
+them. Trial 8 (noise growing with the load in 70%): mean 0.8619, electricity
+0.942 to 0.9415; against electricity the new loads differed most in volatility
+clustering (0.47 against 0.19): rough days and calm nights, where electricity
+is about as rough at night. Trial 8b (noise growing with the load in 30%):
+mean 0.8624, electricity 0.941. Not kept.
+
+What holds electricity at 0.94 is above all how common it is: 16% of the real
+tables are electricity with a 96-point day, against about 1% of the generated
+tables. With 2,900 of them in training, the classifier cuts out that cluster
+even where generated tables of the same kind lie. Pushing it down would mean
+building the generator's mix around one source; the probability of being real
+measures how common a kind of table is in the real set, not only whether the
+generator can make it.
+
+### 9 and 10. Solar (discarded)
+
+Solar (959 tables, one farm) stays at 0.99. Against the generated `daylight`
+tables it differs above all in its nights: 80 to 90 points at exactly zero in
+10-minute data, where most generated days are 24 points long. Trial 9 shifted
+the day lengths of `daylight` towards 96, 144 and 288 points and its weight
+from 0.3 to 0.4: mean 0.8618, solar 0.989. Even against generated days with
+long nights solar stays perfectly separable, by its flat-topped days
+(bimodality 0.86); trial 10 capped 40% of the daylight sources at 55 to 95% of
+their clear-sky peak (inverter clipping): mean 0.8620, solar 0.990. Neither
+kept: like electricity, one consistent source of 959 tables forms a cluster
+that a few hundred generated tables of the same kind do not reach.
+
+### 11. Oversized relays (discarded)
+
+MetroPT3 (an air compressor, 7%) against the generated relays: the pressure
+channels fall slowly and rise fast (rise share 0.13 against 0.50), the
+current rests at zero half the time. A relay's on- and off-times were drawn
+independently from the same range, so the typical relay rises as long as it
+falls. A setting `relay_oversized_probability` (half of the relays: an
+actuator sized well above the demand, on for 3 to 60 points, off 2 to 15
+times as long): mean 0.8626 (+0.0006), MetroPT3 unchanged. Not kept.
+
+### 12. Stored step set by the reading's movement (discarded, worse)
+
+Looking for differences shared by many sources rather than one, the largest
+distances between the real and generated distributions (Kolmogorov-Smirnov,
+0.22 to 0.27, in 14 to 16 of the 17 sources each) all concern how often a
+reading repeats a value: distinct values, flat share, mode share, exact
+repeats. Real tables mostly hold 100 to 260 distinct values in 512 points
+with 6% to 21% of the points equal to the previous one; generated ones are
+either very fine or very coarse. A new option set the stored step of half of
+the stored columns to 0.15 to 2 times the reading's median change from one
+point to the next. Mean 0.8703 (+0.0083), MDS 0.888 to 0.905: the option
+replaced the coarse resolution of trial 1 where it applied, halving the
+flicker (4.9% to 3.3% of tables), and rounding a smooth signal at about its
+own step makes a regular staircase. The repeat gap narrowed only a little
+(KS 0.248 to 0.228). What lies under it is the noise at the finest scale:
+real readings are about twice as rough (median noise share 0.16 against
+0.08), and that roughness is what makes stored values repeat and flicker.
+
+### 13. A sensor noise floor (discarded, worse)
+
+White noise of 0.5% to 15% of the span in 30% of the continuous columns
+(a setting `sensor_noise_probability`): mean 0.8672 (+0.0052). The smooth real
+sources became easier to tell (3W 0.819 to 0.835, ETT, caster, Kelmarsh), the
+noisiest a little harder (Tennessee Eastman 0.860 to 0.851). The noise at the
+finest scale is two-humped in the real tables: 15% have almost none (noise
+share below 0.005), and most of the others are clearly noisy (0.1 to 0.4: 36%;
+above 0.7: 14%). Generated tables lie in between more often (0.005 to 0.1: 38%
+against 23% real). Noise added everywhere moves tables into that middle.
+Closing this gap means making noise either absent or substantial across many
+families at once; not attempted.
+
+### 14. More cyclic families (discarded, worse)
+
+Strong regular cycles (coarse seasonal strength above 0.8) are 21% of the real
+tables and 8% to 10% of the generated ones. Weights shifted towards the
+cyclic families (`daily_load` 1.2 to 1.5, `program_cycle` 0.8 to 1.1,
+`daylight` 0.3 to 0.4, `oscillation` 0.2 to 0.3; `held_value` 1.0 to 0.85,
+`smooth_drift` 0.7 to 0.6): mean 0.8649 (+0.0029). The cyclic sources did not
+move; the others rose.
+
+### A second lens: distance to the nearest generated table
+
+Trials 6 to 14 show the limit of the classifier's confidence as a guide: the
+large uniform sources (electricity, solar, hydraulic, MetroPT3) stay sure
+whatever is added, because the probability reflects density (thousands of
+near-alike real tables against a few hundred similar generated ones). For
+every held-out real table, the distance to the nearest generated table in the
+descriptors (each rank-normalised over both sets) separates "never made" from
+"rarely made". By that lens solar and tablet compression lie close to
+generated tables; the real tables farthest from any generated one come from
+hydraulic, MetroPT3, NEATS, Kelmarsh, battery and Pronto (one in five of their
+held-out tables is in the farthest tenth). Among the farthest, a shared
+theme: the series changes character between running and standing still
+(NEATS torque oscillating, then flat, then oscillating again; MetroPT3 off
+with sporadic spikes, then cycling; Tennessee Eastman flat, then oscillating).
+
+### 15. Units that stand still now and then (discarded)
+
+In 85% of the trend-free tables a unit or pattern replaces the outcome, and
+none of them ever stopped (the causal model's own shutdown reaches a unit
+only as a change of demand). A setting `intermittent_probability` (12% of the
+tables with a unit): one to three idle stretches of 3% to 40% of the table,
+reading zero, the last value or a fraction of it, at once or after a
+coast-down, sometimes with a little noise; causal (only the value at the stop
+is used). Mean 0.8625 (+0.0005): NEATS 0.742 to 0.733 and Kelmarsh 0.742 to
+0.734, but Tennessee Eastman and tablet compression up by 0.013 each. Not
+kept.
+
+### 16. More coarse readings (discarded, worse)
+
+Over all held-out real tables, the descriptors that push most towards "real"
+after the cycle length are those of repeated values (straight share, exact
+repeats, flat share, value grid, distinct values), and the flicker of trial 1
+is still three times rarer than in real tables (5% against 15%). Coarse
+resolution on 50% of the stored columns (was 30%) and instrument noise on 60%
+(was 40%): mean 0.8642 (+0.0022). MDS 0.888 to 0.880 and tablet compression
+0.843 to 0.819, but the smooth sources rose (3W 0.819 to 0.838, ETT, caster,
+Kelmarsh). With a fixed total, moving generated tables towards one kind of
+real table takes them from another.
+
+Also seen in the global view: a missing share of zero pushes every real table
+towards "real". The real tables were cut from unbroken stretches and have no
+gaps by construction, while 15% of the generated tables have missing values.
+That is a property of how the real tables were made, not a blind spot of the
+generator; missing values were left as they are.
+
+### 17. An oscillation that sets in (discarded)
+
+Among the real tables far from any generated one: an oscillation that starts
+in a calm series and grows to a steady size (3W, Tennessee Eastman, NEATS
+torque): a control loop that starts hunting, a drill string in stick-slip.
+A setting `hunting_probability` (10% of the tables with a unit): from a
+random moment, an oscillation of 4 to 100 points grows in over 10 to 300
+points to 0.3 to 3 times the reading's earlier spread (sine, rounded square or
+saw); half of them stop again. Mean 0.8631 (+0.0011). Not kept.
+
+### Programs against the hydraulic rig and MetroPT3, a closer look
+
+Held-out real tables that are both surely real (above 0.98) and far from any
+generated table are mostly electricity (448), the hydraulic rig (272) and
+MetroPT3 (132, its H1 channel: a long shallow straight fall, a short drop to
+zero, a jump back). Their nearest generated tables were relays and batch
+units, not programs. A quicker loop: 3,000 program tables alone, and the
+share of 1,189 held-out program-like real tables (hydraulic pressures,
+MetroPT3 H1, TP2, reservoirs, motor current) with a program nearer than 1.5
+times their nearest real table: 9.3% for the programs of trial 4b. Fewer
+phases or more uneven ones: 8.8%. Low-passed noise on the plateaus: 9.0%. A
+classifier between the two showed the programs to be too clean: exact repeats
+0.093 against 0.016, flat share 0.28 against 0.04, half the distinct values,
+and too little time at the floor (0.023 against 0.129). The floor was lost to
+the sign of the unit's gain: half of the programs were recorded upside down,
+their rest a ceiling. Trial 18: programs with a rest keep a positive gain,
+programs that are not exact always carry noise (mostly white), 70% have a
+rest (was 55%), read without noise in 80% (was 60%), and rests last one to
+four times longer: 9.5%, floor share 0.055.
+
+Trial 18 on the full measure: mean 0.8620 to 0.8609, 95th percentile 0.9969 to
+0.9968, both halves lower (0.8597 and 0.8621 against 0.8614 and 0.8625);
+hydraulic 0.942 to 0.940, MetroPT3 0.918 to 0.916, NEATS and Kelmarsh lower,
+no large source higher. Kept: both numbers fell, as the rule asks, but the
+gain is about the size of the noise.
+
+A test of the annealing generator (`test_the_main_generator_share_has_knobs`)
+had failed since trial 5b by seed luck: its third table drew the "exact"
+noise profile, which never has a unit. The test now leaves that profile out.

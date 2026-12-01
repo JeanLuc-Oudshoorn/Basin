@@ -325,6 +325,17 @@ class SetpointAndProgramTests(unittest.TestCase):
                 signal(spec, drive=drive)[:1200], signal(spec, drive=later)[:1200]
             )
 
+    def test_a_resting_program_is_recorded_upright(self):
+        seen = 0
+        for seed in range(60):
+            spec = sample_plant(
+                np.random.default_rng(seed), LENGTH, {"program_cycle": 1.0}, 1
+            )
+            if spec["rest"] >= 0:
+                self.assertGreater(spec["output_gain"], 0)
+                seen += 1
+        self.assertGreater(seen, 10)
+
     def test_a_program_rests_at_its_floor(self):
         for seed in range(40):
             spec = drawn("program_cycle", seed, level_jitter=0.0)

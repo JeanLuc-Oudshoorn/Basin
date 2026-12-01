@@ -289,7 +289,8 @@ def sample_plant(rng, rows, weights, first_export_index):
         )
     elif family in PATTERNS:
         spec.update(sample_pattern(rng, rows, family), process_noise=0.0)
-        if family in UPRIGHT:
+        # A machine that rests reads its floor at rest, not its ceiling.
+        if family in UPRIGHT or spec.get("rest", -1) >= 0:
             spec["output_gain"] = abs(spec["output_gain"])
         if family == "random_walk":
             spec["load_coupling"] = 0.0  # Nothing drives a random walk.

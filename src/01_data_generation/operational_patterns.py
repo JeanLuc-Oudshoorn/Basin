@@ -412,7 +412,7 @@ def _sample_program_cycle(rng, rows):
         period = float(max(12, round(period)))
     levels = rng.uniform(-1.0, 1.5, count)
     rest = -1
-    if rng.random() < 0.55:
+    if rng.random() < 0.7:
         # One phase is a rest: the machine is off, at its floor (often zero)
         # and below every working level.
         levels = rng.uniform(0.3, 1.5, count)
@@ -427,11 +427,16 @@ def _sample_program_cycle(rng, rows):
         period = float(round(rng.uniform(longest / 2, longest)))
     # An exact program is often quiet: then every cycle is the same to the
     # last digit, and it is recorded as it is (see scm_generator).
-    quiet = rng.random() < (0.5 if exact else 0.3)
+    quiet = exact and rng.random() < 0.5
+    durations = rng.dirichlet(np.full(count, rng.uniform(0.5, 3.0)))
+    if rest >= 0:
+        # A machine rests a good part of its cycle.
+        durations[rest] *= rng.uniform(1.0, 4.0)
+        durations = durations / durations.sum()
     return {
         "period": period,
         "offset": float(rng.uniform(0, 1)),
-        "durations": rng.dirichlet(np.full(count, rng.uniform(0.5, 3.0))).tolist(),
+        "durations": durations.tolist(),
         "levels": levels.tolist(),
         "transitions": transitions.tolist(),
         # A ramp takes this share of its phase; a settling curve this time
@@ -464,9 +469,9 @@ def _sample_program_cycle(rng, rows):
         "noise_with_level": bool(rng.random() < 0.4),
         # The rest phase, and whether the sensor then reads it without noise.
         "rest": rest,
-        "rest_quiet": bool(rng.random() < 0.6),
+        "rest_quiet": bool(rng.random() < 0.8),
         "noise_memory": 0.0
-        if rng.random() < 0.5
+        if rng.random() < 0.8
         else float(1 - _log_uniform(rng, 0.01, 0.6)),
     }
 
