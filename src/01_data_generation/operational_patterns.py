@@ -49,6 +49,7 @@ PATTERNS = (
     "resource_use",
     "program_cycle",
     "setpoint_schedule",
+    "metered_load",
 )
 # Patterns that can ride on a trend (a growing load, a drifting setpoint),
 # with the usual spread of their signal: a trend is sized against it.
@@ -78,6 +79,7 @@ DRIVER_SPREAD = {
     "resource_use": 0.5,
     "program_cycle": 0.6,
     "setpoint_schedule": 1.0,
+    "metered_load": 0.4,
 }
 # Patterns whose direction has a meaning: a count or a generation is not negative.
 UPRIGHT = ("daylight", "counts", "resource_use")
@@ -132,8 +134,37 @@ def _cycle(rng, rows, cycles=CALENDAR_CYCLES, free=0.15):
     return float(rng.choice(lengths, p=weights / weights.sum()))
 
 
-def _profile(rng):
-    """A day's shape as saved knots: a quiet stretch and some busy ones."""
+def _block_profile(rng):
+    """An occupied day: a quiet base, a steep rise to the full load in the
+    morning, sometimes a dip at midday, and a steep fall in the evening."""
+    low = float(rng.uniform(0.0, 0.35))
+    start = float(rng.uniform(0.15, 0.4))
+    rise = float(rng.uniform(0.005, 0.05))
+    end = min(0.92, start + float(rng.uniform(0.3, 0.55)))
+    fall = float(rng.uniform(0.005, 0.06))
+    positions, values = [start, start + rise], [low, 1.0]
+    if rng.random() < 0.3:
+        middle, width = (start + end) / 2, float(rng.uniform(0.01, 0.04))
+        positions += [middle - width, middle, middle + width]
+        values += [1.0, float(rng.uniform(0.6, 0.9)), 1.0]
+    positions += [end, end + fall]
+    values += [1.0, low]
+    return {
+        "form": "block",
+        "positions": positions,
+        "values": values,
+        "hold": False,
+        "smoothing": float(rng.uniform(0.0, 0.02)),
+    }
+
+
+def _profile(rng, block=0.0):
+    """A day's shape as saved knots: a quiet stretch and some busy ones.
+
+    With chance `block`, an occupied day (`_block_profile`) instead.
+    """
+    if block and rng.random() < block:
+        return _block_profile(rng)
     count = int(rng.integers(3, 9))
     positions = np.sort(rng.uniform(0, 1, count))
     values = rng.uniform(0.15, 1.0, count)
@@ -391,6 +422,8 @@ def _sample_family(rng, rows, family):
         return _sample_program_cycle(rng, rows)
     if family == "setpoint_schedule":
         return _sample_setpoint_schedule(rng, rows)
+    if family == "metered_load":
+        return _sample_metered_load(rng, rows)
     raise ValueError(f"Unknown operational pattern: {family}")
 
 
@@ -513,6 +546,50 @@ def _sample_setpoint_schedule(rng, rows):
     }
 
 
+# Day lengths of metered loads: 15-minute metering is the common case.
+METER_DAYS = {96: 5.0, 24: 1.0, 48: 1.0, 144: 1.5, 288: 1.0}
+# Patterns that store their own reading (a meter's resolution) and are not
+# damped, interpolated or rounded again by the recording layer.
+OWN_STORAGE = ("metered_load",)
+
+
+def _stored(value, levels):
+    """A reading stored with `levels` steps over its usual span."""
+    low, high = np.percentile(value, [1, 99])
+    step = (high - low) / levels if high > low else 0.0
+    return np.round(value / step) * step if step > 0 else value
+
+
+def _sample_metered_load(rng, rows):
+    """A building's or a feeder's load as an electricity meter records it."""
+    lengths = [p for p in METER_DAYS if p <= max(24.0, rows / 3)] or [24]
+    weights = np.array([METER_DAYS[p] for p in lengths])
+    return {
+        "period": float(rng.choice(lengths, p=weights / weights.sum())),
+        "offset": float(rng.uniform(0, 1)),
+        "profile": _profile(rng, block=0.6),
+        # Night load against the day's full load.
+        "base": float(rng.uniform(0.05, 0.6)),
+        "day_spread": _log_uniform(rng, 0.005, 0.12),
+        "rest_days": int(rng.choice([0, 1, 2], p=[0.45, 0.15, 0.4])),
+        "rest_factor": float(rng.uniform(0.3, 0.95)),
+        "week_shift": int(rng.integers(7)),
+        # Weather and occupancy move the whole level slowly.
+        "drift": 0.0 if rng.random() < 0.3 else _log_uniform(rng, 0.02, 0.25),
+        "drift_tau": _log_uniform(rng, 200, 3000),
+        # Metering noise against the day's swing, about constant in size and
+        # heavy-tailed (Student t): many small changes, a few large ones.
+        "noise": _log_uniform(rng, 0.06, 0.25),
+        "noise_tail": float(rng.uniform(3.0, 8.0)),
+        # The fluctuation is a quick, mean-reverting process (the load of
+        # many consumers), not white: its memory from one point to the next.
+        "noise_memory": float(rng.uniform(0.5, 0.9)),
+        # The meter's resolution: levels over the usual span.
+        "levels": _log_uniform(rng, 30, 300),
+        "load_gain": float(rng.uniform(0.0, 0.5)),
+    }
+
+
 def sample_companion(rng, spec):
     """A second sensor on what drives the pattern: its own gain, delay and noise.
 
@@ -566,6 +643,7 @@ def simulate_pattern(spec, drive, rng):
         "resource_use": _resource_use,
         "program_cycle": _program_cycle,
         "setpoint_schedule": _setpoint_schedule,
+        "metered_load": _metered_load,
     }
     if family not in simulate:
         raise ValueError(f"Unknown operational pattern: {family}")
@@ -1023,6 +1101,34 @@ def _setpoint_schedule(spec, drive, rng, parts):
     if spec["noise"]:
         value = value + spec["noise"] * noise
     return value
+
+
+def _metered_load(spec, drive, rng, parts):
+    length = len(drive)
+    within, day = _cycle_position(spec, length)
+    shape = _profile_values(spec["profile"])
+    load = shape[(within * len(shape)).astype(int)]
+    size = _per_cycle(rng, day, spec["day_spread"])
+    if spec["rest_days"]:
+        resting = (day + spec["week_shift"]) % 7 < spec["rest_days"]
+        size = np.where(resting, size * spec["rest_factor"], size)
+    level = np.exp(_wander(rng, length, spec["drift_tau"], spec["drift"] or 1.0))
+    if not spec["drift"]:
+        level = np.ones(length)
+    demand = np.clip(drive, 0.3, 3.0) ** spec["load_gain"]
+    value = level * demand * (spec["base"] + (1 - spec["base"]) * load * size)
+    parts["driver"] = value
+    tail = spec.get("noise_tail", 0.0)
+    noise = (
+        rng.standard_t(tail, length) / math.sqrt(tail / (tail - 2))
+        if tail
+        else rng.normal(size=length)
+    )
+    if spec.get("noise_memory"):
+        memory = spec["noise_memory"]
+        noise = lfilter([math.sqrt(1 - memory**2)], [1.0, -memory], noise)
+    value = value + spec["noise"] * (1 - spec["base"]) * noise
+    return _stored(value, spec["levels"]) if spec.get("levels") else value
 
 
 def _resource_use(spec, drive, rng, parts):

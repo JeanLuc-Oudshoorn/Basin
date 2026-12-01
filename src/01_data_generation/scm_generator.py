@@ -94,7 +94,7 @@ try:
         sample_observation,
         sample_row_gaps,
     )
-    from .operational_patterns import TREND_SPREAD
+    from .operational_patterns import OWN_STORAGE, TREND_SPREAD
     from .plant_mechanisms import (
         CONSTANT_ALLOWED,
         DEFAULT_PLANT_WEIGHTS,
@@ -114,7 +114,7 @@ except ImportError:
         sample_observation,
         sample_row_gaps,
     )
-    from operational_patterns import TREND_SPREAD
+    from operational_patterns import OWN_STORAGE, TREND_SPREAD
     from plant_mechanisms import (
         CONSTANT_ALLOWED,
         DEFAULT_PLANT_WEIGHTS,
@@ -478,6 +478,7 @@ class OperationalSCMGenerator:
         nonseasonal_wander_probability=0.0,
         seasonal_wander_probability=0.0,
         resolution_probability=0.0,
+        resolution_levels=None,
         coarse_resolution_probability=0.0,
         resolution_dither_probability=0.0,
         interpolated_recording_probability=0.0,
@@ -762,6 +763,18 @@ class OperationalSCMGenerator:
             raise ValueError("max_prehistory_rows must be an integer of at least 64")
         self.max_prehistory_rows = max_prehistory_rows
         self.reject_constant_outcome = bool(reject_constant_outcome)
+        # Levels of stored resolution over a column's span (low, high),
+        # log-uniform; None keeps measurement_layer.RESOLUTION_LEVELS.
+        if resolution_levels is not None and not (
+            len(resolution_levels) == 2
+            and 2 <= resolution_levels[0] <= resolution_levels[1]
+        ):
+            raise ValueError(
+                "resolution_levels must be (low, high) with 2 <= low <= high"
+            )
+        self.resolution_levels = (
+            None if resolution_levels is None else tuple(map(float, resolution_levels))
+        )
         self.calendar_periods = bool(calendar_periods)
         # A clock cycle of the causal model repeats at least this often in a
         # table; 3 is the original limit.
@@ -2357,6 +2370,8 @@ class OperationalSCMGenerator:
             and plant.get("exact")
             and not plant.get("noise")
         )
+        # A pattern that stores its own reading is recorded as it stored it.
+        walk = walk or plant.get("family") in OWN_STORAGE
         columns = [{"name": "outcome", "discrete": False, "exact": walk}]
         columns += [
             {"name": n["name"], "discrete": n["kind"] not in ("process", "formula")}
@@ -2383,6 +2398,7 @@ class OperationalSCMGenerator:
                     "redundant_sensor_probability": self.redundant_sensor_probability,
                     "measurement_probability": self.measurement_probability,
                     "resolution_probability": self.resolution_probability,
+                    "resolution_levels": self.resolution_levels,
                     "coarse_resolution_probability": self.coarse_resolution_probability,
                     "resolution_dither_probability": self.resolution_dither_probability,
                     "interpolated_recording_probability": self.interpolated_recording_probability,

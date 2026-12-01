@@ -546,7 +546,7 @@ fixed numbers of basic-shape tables per run (`BASIC_*_TABLES` in the runner,
 generator makes about 26,000 exactly flat outcomes, 22,000 single steps, 4,000
 exactly straight lines and 34,000 exact cycles of 500 to 1,000 points
 (measured on 25,000 tables; see
-[the blind-spot log](dataset_similarity/BLIND_SPOTS_LOG.md)).
+[the blind-spot report](dataset_similarity/BLIND_SPOTS_REPORT.md)).
 
 With `TRENDING_PATTERN_PROBABILITY=0.5`, half of the trending proposals carry a
 pattern that rides on the table's trend (`held_value`, `daily_load`,

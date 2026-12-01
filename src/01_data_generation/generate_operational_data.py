@@ -241,6 +241,8 @@ PLANT_WEIGHTS = {
     # A setpoint: a level line, one change that never goes back, a straight
     # ramp, or a few changes with long holds; 60% without any noise.
     "setpoint_schedule": 0.25,
+    # A building's or feeder's load as a meter records it (15-minute days).
+    "metered_load": 0.0,
 }
 # Recording layer, applied after simulation (see measurement_layer.py).
 REDUNDANT_SENSOR_PROBABILITY = 0.12  # Per table: 1-2 extra sensors on a signal.
@@ -253,7 +255,11 @@ MISSINGNESS_PROBABILITY = 0.15  # Per table: one missing-value mechanism (NaN).
 MISSINGNESS_WEIGHTS = {"mcar": 0.35, "mar": 0.25, "structural": 0.40}
 ROW_GAP_PROBABILITY = 0.04  # Rows absent from the file: the series jumps.
 # Stored resolution, per continuous column: a fixed number of distinct levels over the signal's range (measurement_layer.RESOLUTION_LEVELS).
-RESOLUTION_PROBABILITY = 0.6
+RESOLUTION_PROBABILITY = 0.85
+# Levels of that stored resolution over a column's span, log-uniform. Real
+# records mostly hold 20 to 1,000 levels (median about 160); full float
+# precision gave generated tables away at once.
+RESOLUTION_LEVELS = (6, 5000)
 # Among those columns: the share stored with only 2 to 40 levels over the signal's
 # span (measurement_layer.COARSE_RESOLUTION_LEVELS), and the share whose
 # instrument adds noise of about one stored step before rounding, so that a
@@ -419,6 +425,7 @@ def generator_settings():
         nonseasonal_wander_probability=NONSEASONAL_WANDER_PROBABILITY,
         seasonal_wander_probability=SEASONAL_WANDER_PROBABILITY,
         resolution_probability=RESOLUTION_PROBABILITY,
+        resolution_levels=RESOLUTION_LEVELS,
         coarse_resolution_probability=COARSE_RESOLUTION_PROBABILITY,
         resolution_dither_probability=RESOLUTION_DITHER_PROBABILITY,
         interpolated_recording_probability=INTERPOLATED_RECORDING_PROBABILITY,

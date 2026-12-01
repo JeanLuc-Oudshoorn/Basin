@@ -294,7 +294,8 @@ def sample_observation(rng, columns, settings):
             # A historian stores a reading with a fixed number of digits. This
             # is the normal state of recorded data, not a fault of the sensor.
             drawn = spec["artifacts"].setdefault(column["name"], [])
-            low, high = RESOLUTION_LEVELS
+            # Levels over the span; a setting can narrow the range.
+            low, high = settings.get("resolution_levels") or RESOLUTION_LEVELS
             levels, phase = _log_uniform(rng, low, high), float(rng.uniform(0, 1))
             stored = {"kind": "quantize", "levels": levels, "phase": phase}
             chance = settings.get("coarse_resolution_probability", 0)
