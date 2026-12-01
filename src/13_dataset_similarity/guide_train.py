@@ -109,6 +109,9 @@ def fit(args):
     import lightgbm
     from scipy.stats import spearmanr
 
+    sys.path.insert(0, str(GENERATION))
+    from parameter_guide import FAMILIES
+
     folder = OUTPUT / "trials" / args.name
     matrix = np.load(folder / "guide_vectors.npy")
     score = np.load(folder / "guide_oof.npy")
@@ -156,10 +159,15 @@ def fit(args):
                 "spearman": float(rho),
                 "r2": float(r2),
                 "predicted_quantiles": quantiles,
+                "families": list(FAMILIES),
             },
             indent=2,
         )
     )
+    for written in (GUIDE / "guide.txt", GUIDE / "guide.json"):
+        # Line ends as the repository keeps them, whatever the platform.
+        text = written.read_bytes().replace(b"\r\n", b"\n").rstrip(b"\n")
+        written.write_bytes(text + b"\n")
     log(f"guide written to {GUIDE}; predicted log-odds quantiles {quantiles}")
 
 

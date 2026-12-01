@@ -144,6 +144,7 @@ generated as LGBM / RF. Notes as under the baseline table.
 | 19 | `empirical_profile` 2 to 5 | 0.7857 | 0.9863 | 0.7004 | 0.9810 | 1.2% / 0.0% | no (forest mean and p95 up) |
 | 20 | Surrogates follow the record's steps and trend | 0.7855 | 0.9881 | 0.6982 | 0.9818 | 1.1% / 0.0% | no (p95 up) |
 | 20b | Same, steps only for records without a cycle | 0.7836 | 0.9863 | 0.6963 | 0.9800 | 1.1% / 0.0% | yes |
+| 21 | Guide retrained on #20b, judges surrogates too | 0.7812 | 0.9851 | 0.6970 | 0.9786 | 1.9% / 0.0% | yes |
 
 ### #1 Stored resolution like real records (kept)
 
@@ -597,3 +598,22 @@ records without a cycle: means 0.7869 to 0.7836 and 0.6989 to 0.6963, 95th
 percentiles 0.9860 to 0.9863 and 0.9794 to 0.9800 (within the band on
 average); split by recording 0.7620 to 0.7599 and 0.6705 to 0.6696, 95th
 percentiles 0.9842 to 0.9846 and 0.9704 to 0.9703. Kept.
+
+### #21 The guide retrained (kept)
+
+The parameter vector gains the knobs of `empirical_profile` and seven
+numbers of the bank record it draws from (cycle length, share at the floor,
+resolution, slope, size of the remainder, cycle-to-cycle spread, source).
+New fields are appended: a guide reads the first numbers it was trained on.
+`guide.json` lists the families a guide judges; the first guide, without
+the list, keeps leaving `empirical_profile` alone, so #20b's models could be
+rebuilt from their seeds exactly.
+
+Trained on #20b (45,753 tables, drawn under the first guide): out-of-fold
+Spearman 0.39 (R2 0.16; the first: 0.49), the quarter it rates best 0.263
+against 0.173 overall. It replaces the first guide; `GUIDE_CENTRE` -1.43 (its
+90th percentile). LightGBM mean 0.7836 to 0.7812, forest 0.6963 to 0.6970;
+95th percentiles 0.9863 to 0.9851 and 0.9800 to 0.9786; split by recording
+0.7599 to 0.7571 and 0.6696 to 0.6694, 95th percentiles 0.9846 to 0.9831 and
+0.9703 to 0.9688. 50,000 tables in 500 s (561 s before: it redraws less).
+Kept.

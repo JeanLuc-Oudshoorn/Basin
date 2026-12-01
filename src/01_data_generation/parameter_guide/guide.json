@@ -1,12 +1,41 @@
 {
-  "trial": "m15_solar",
-  "tables": 44762,
-  "spearman": 0.4907357509622368,
-  "r2": 0.2699623627022364,
+  "trial": "m20b_steps_acyclic",
+  "tables": 45753,
+  "spearman": 0.38928901758806916,
+  "r2": 0.16433761512114387,
   "predicted_quantiles": {
-    "0.25": -2.8491711150159507,
-    "0.5": -2.4063320528643155,
-    "0.75": -2.0314750115752,
-    "0.9": -1.7133761240140648
-  }
+    "0.25": -2.2849845002322073,
+    "0.5": -2.057001497537081,
+    "0.75": -1.7890419798800126,
+    "0.9": -1.4336336306033846
+  },
+  "families": [
+    "none",
+    "relay",
+    "pid",
+    "batch",
+    "step_response",
+    "totalizer",
+    "stick_slip",
+    "interlock",
+    "coupled_storage",
+    "rotating_machine",
+    "held_value",
+    "daily_load",
+    "daylight",
+    "duty_cycle",
+    "random_walk",
+    "smooth_drift",
+    "counts",
+    "staircase",
+    "oscillation",
+    "resource_use",
+    "program_cycle",
+    "setpoint_schedule",
+    "metered_load",
+    "coarse_reading",
+    "solar_power",
+    "rig_cycle",
+    "empirical_profile"
+  ]
 }

@@ -12,7 +12,9 @@ a floor chance: nothing becomes impossible.
 so it works before simulation. The guide itself is a LightGBM text file.
 """
 
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 
@@ -43,6 +45,7 @@ FAMILIES = (
     "coarse_reading",
     "solar_power",
     "rig_cycle",
+    "empirical_profile",
 )
 PROFILES = ("none", "clean", "low", "moderate", "noisy", "exact")
 TRENDS = (
@@ -143,6 +146,36 @@ PLANT_KEYS = (
     "cloud_depth",
     "cloud_share",
 )
+# Appended later (a guide reads the first num_feature() numbers it knows):
+# the knobs of empirical_profile and the record it draws from.
+EMPIRICAL_KEYS = (
+    "profile_gain",
+    "noise_gain",
+    "tilt",
+    "rank_map",
+    "step_map",
+    "slope_gain",
+    "spread_gain",
+    "load_gain",
+)
+SOURCES = (
+    "mds",
+    "3w",
+    "electricity",
+    "hydraulic",
+    "neats",
+    "metropt3",
+    "tablet_compression",
+    "kelmarsh",
+    "solar",
+    "tennessee_eastman",
+    "boiler",
+    "battery",
+    "caster",
+    "batadal",
+    "pronto",
+    "skab",
+)
 
 
 def _code(value, options):
@@ -210,8 +243,30 @@ def model_vector(model):
         float(bool(stored.get("decimal"))),
         float(stored.get("dither", 0.0)),
         *[_number(plant.get(key)) for key in PLANT_KEYS],
+        *[_number(plant.get(key)) for key in EMPIRICAL_KEYS],
+        *_record(plant),
     ]
     return np.asarray(vector, dtype=np.float64)
+
+
+def _record(plant):
+    """The bank record an empirical_profile draws from (NaN otherwise)."""
+    if plant.get("family") != "empirical_profile":
+        return [math.nan] * 7
+    try:
+        from .operational_patterns import empirical_bank
+    except ImportError:
+        from operational_patterns import empirical_bank
+    bank, entry = empirical_bank(), plant["entry"]
+    return [
+        float(bank["period"][entry]),
+        float(bank["floor_share"][entry]),
+        float(bank["levels"][entry]),
+        float(bank["slope"][entry]),
+        float(bank["remainder_sd"][entry]),
+        float(bank["cycle_size"][entry]),
+        _code(str(bank["sources"][entry]), SOURCES),
+    ]
 
 
 class ParameterGuide:
@@ -224,15 +279,20 @@ class ParameterGuide:
         import lightgbm
 
         self.booster = lightgbm.Booster(model_file=str(path))
+        self.width = self.booster.num_feature()
         self.strength, self.centre, self.floor = strength, centre, floor
+        # The families the guide was trained on (guide.json beside it); the
+        # first guide knew all but empirical_profile.
+        facts = Path(path).with_suffix(".json")
+        known = json.loads(facts.read_text()) if facts.is_file() else {}
+        self.families = set(known.get("families", FAMILIES[:-1]))
 
     def chance(self, model):
         # A family the guide was not trained on is not judged by it.
-        if model.get("plant", {}).get("family", "none") not in FAMILIES:
+        if model.get("plant", {}).get("family", "none") not in self.families:
             return 1.0
-        predicted = float(
-            self.booster.predict(model_vector(model)[None, :], num_threads=1)[0]
-        )
+        vector = model_vector(model)[: self.width]
+        predicted = float(self.booster.predict(vector[None, :], num_threads=1)[0])
         return min(
             1.0,
             max(self.floor, math.exp(self.strength * (predicted - self.centre))),
