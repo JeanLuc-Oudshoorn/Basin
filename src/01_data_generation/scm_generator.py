@@ -454,6 +454,8 @@ class OperationalSCMGenerator:
         aggregate_copy_probability=0.0,
         sign_inversion_probability=0.03,
         full_length_probability=0.0,
+        long_rows_probability=0.0,
+        long_rows_min=1536,
         prehistory_probability=0.0,
         max_prehistory_rows=2048,
         row_gap_probability=0.0,
@@ -575,6 +577,7 @@ class OperationalSCMGenerator:
             "pairwise_interaction_probability",
             "additive_interaction_probability",
             "full_length_probability",
+            "long_rows_probability",
             "prehistory_probability",
             "row_gap_probability",
             "seasonal_table_probability",
@@ -613,6 +616,9 @@ class OperationalSCMGenerator:
         ):
             raise ValueError("visible_covariate_lambda must be finite and nonnegative")
         self.visible_covariate_lambda = float(visible_covariate_lambda)
+        if long_rows_probability and not min_rows <= long_rows_min <= max_rows:
+            raise ValueError("long_rows_min must lie between min_rows and max_rows")
+        self.long_rows_min = int(long_rows_min)
         if max_dominant_drivers is not None and (
             isinstance(max_dominant_drivers, bool)
             or not isinstance(max_dominant_drivers, int)
@@ -1810,6 +1816,12 @@ class OperationalSCMGenerator:
         recorded, row_gaps = rows, None
         if self.full_length_probability and r.random() < self.full_length_probability:
             recorded = rows = self.max_rows
+            if self.prehistory_probability and r.random() < self.prehistory_probability:
+                rows += int(r.integers(64, self.max_prehistory_rows + 1))
+        elif self.long_rows_probability and r.random() < self.long_rows_probability:
+            # Nearly a full context: most real records are cut a little short
+            # of it (a third of the real tables hold 1,536 to 2,047 rows).
+            recorded = rows = int(r.integers(self.long_rows_min, self.max_rows))
             if self.prehistory_probability and r.random() < self.prehistory_probability:
                 rows += int(r.integers(64, self.max_prehistory_rows + 1))
         if self.row_gap_probability and r.random() < self.row_gap_probability:

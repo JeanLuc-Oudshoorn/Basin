@@ -23,6 +23,9 @@ its outcome, in standardised units:
   increments           101 quantiles of its steps from one row to the next
                        (rises against falls, stillness against jumps)
   slope                its straight-line trend per row
+  phase_quantiles      for a record with a cycle: 21 quantiles of its values
+                       in each of 24 phases of the cycle (night at zero,
+                       midday spread wide); NaN otherwise
 
 The generator draws spectral surrogates: a new series with the record's
 spectrum and random phases, rank-mapped onto its value distribution.
@@ -52,6 +55,8 @@ PROFILE_POINTS = 256
 QUANTILES = np.linspace(0.005, 0.995, 25)
 SPECTRUM_BINS = np.geomspace(1 / 4096, 0.5, 65)
 MARGINAL = np.linspace(0.0, 1.0, 101)
+PHASES = 24
+PHASE_LEVELS = np.linspace(0.0, 1.0, 21)
 
 
 def _acf(x, lag):
@@ -95,6 +100,7 @@ def describe(values):
     profile = np.zeros(1)
     cycle_level = cycle_size = 0.0
     remainder = z.copy()
+    phase_quantiles = np.full((PHASES, len(PHASE_LEVELS)), np.nan)
     if period and strength >= 0.3 and n // period >= 2:
         cycles = n // period
         block = z[n - cycles * period :].reshape(cycles, period)
@@ -105,6 +111,13 @@ def describe(values):
         cycle_size = float(np.std(np.log(np.clip(sizes, 1e-3, None))))
         phase = (np.arange(n) - (n - cycles * period)) % period
         remainder = z - profile[phase]
+        bins = np.minimum(PHASES - 1, (phase / period * PHASES).astype(int))
+        for b in range(PHASES):
+            inside = z[bins == b]
+            if len(inside) >= 2:
+                phase_quantiles[b] = np.quantile(inside, PHASE_LEVELS)
+        if not np.isfinite(phase_quantiles).all():
+            phase_quantiles[:] = np.nan
     # The remainder's spectrum in log-spaced bands; empty bands stay NaN.
     centred = remainder - remainder.mean()
     power = np.abs(np.fft.rfft(centred)) ** 2 / n
@@ -187,6 +200,7 @@ def describe(values):
         "marginal": marginal.astype(np.float32),
         "increments": increments.astype(np.float32),
         "slope": slope,
+        "phase_quantiles": phase_quantiles.astype(np.float32),
     }
 
 
@@ -252,6 +266,8 @@ def main():
         spectrum_bins=SPECTRUM_BINS,
         marginal=np.stack([e["marginal"] for e in entries]),
         increments=np.stack([e["increments"] for e in entries]),
+        phase_quantiles=np.stack([e["phase_quantiles"] for e in entries]),
+        phase_levels=PHASE_LEVELS,
         marginal_levels=MARGINAL,
         sources=sources,
         **{name: np.array([e[name] for e in entries]) for name in scalars},

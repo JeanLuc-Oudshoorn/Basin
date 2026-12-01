@@ -13,6 +13,12 @@ MAX_ROWS = 2056  # Inclusive.
 # exactly the context length. Give that length a point mass instead of leaving
 # it one value among ~2000; the rest stay uniform between MIN_ROWS and MAX_ROWS.
 FULL_LENGTH_PROBABILITY = 0.5
+# Among the other tables: this share holds nearly a full context (LONG_ROWS_MIN
+# to MAX_ROWS - 1 rows), the rest stay uniform. Real records are mostly cut a
+# little short of the context: a third of the real tables hold 1,536 to 2,047
+# rows, only 1% hold 1,024 to 1,535 (the uniform draw alone gave 15% each).
+LONG_ROWS_PROBABILITY = 0.0
+LONG_ROWS_MIN = 1536
 # Among full-length tables: simulate this many EARLIER rows and discard them, so
 # the table is the tail of a longer history (mid-life trends, running cycles).
 PREHISTORY_PROBABILITY = 0.5
@@ -475,6 +481,8 @@ def generator_settings():
         aggregate_copy_probability=AGGREGATE_COPY_PROBABILITY,
         sign_inversion_probability=SIGN_INVERSION_PROBABILITY,
         full_length_probability=FULL_LENGTH_PROBABILITY,
+        long_rows_probability=LONG_ROWS_PROBABILITY,
+        long_rows_min=LONG_ROWS_MIN,
         prehistory_probability=PREHISTORY_PROBABILITY,
         max_prehistory_rows=MAX_PREHISTORY_ROWS,
         row_gap_probability=ROW_GAP_PROBABILITY,

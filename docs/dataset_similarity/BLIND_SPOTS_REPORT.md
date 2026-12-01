@@ -145,6 +145,9 @@ generated as LGBM / RF. Notes as under the baseline table.
 | 20 | Surrogates follow the record's steps and trend | 0.7855 | 0.9881 | 0.6982 | 0.9818 | 1.1% / 0.0% | no (p95 up) |
 | 20b | Same, steps only for records without a cycle | 0.7836 | 0.9863 | 0.6963 | 0.9800 | 1.1% / 0.0% | yes |
 | 21 | Guide retrained on #20b, judges surrogates too | 0.7812 | 0.9851 | 0.6970 | 0.9786 | 1.9% / 0.0% | yes |
+| 22 | Surrogates of cyclic records take their values phase by phase | 0.7809 | 0.9850 | 0.6960 | 0.9780 | 2.4% / 0.0% | yes |
+| 23 | Table lengths as in the real collection + per-cycle fits in the bank | 0.7838 | 0.9868 | 0.6986 | 0.9768 | 2.5% / 0.1% | no (means up) |
+| 23a | Per-cycle fits alone | 0.7812 | 0.9859 | 0.6961 | 0.9782 | 1.9% / 0.1% | no (p95 up) |
 
 ### #1 Stored resolution like real records (kept)
 
@@ -617,3 +620,49 @@ against 0.173 overall. It replaces the first guide; `GUIDE_CENTRE` -1.43 (its
 0.7599 to 0.7571 and 0.6696 to 0.6694, 95th percentiles 0.9846 to 0.9831 and
 0.9703 to 0.9688. 50,000 tables in 500 s (561 s before: it redraws less).
 Kept.
+
+### #22 Values phase by phase (kept)
+
+The p95 is held up by the records with a strong cycle (solar 0.957,
+hydraulic 0.90, metropt3 0.89, electricity 0.85). One value distribution
+for a whole solar record cannot put its zeros at night only. The bank keeps,
+for each record with a cycle, 21 quantiles of its values in each of 24
+phases of the cycle (2,243 records). 80% of such surrogates are rank-mapped
+within their phase onto that phase's distribution, blended smoothly between
+neighbouring phases (no staircase); a low day keeps a low rank through the
+day. Means 0.7812 to 0.7809 and 0.6970 to 0.6960, 95th percentiles 0.9851
+to 0.9850 and 0.9786 to 0.9780; split by recording 0.7571 to 0.7526 and
+0.6694 to 0.6665 (95th percentiles 0.9831 to 0.9829, 0.9688 to 0.9693).
+Kept, though small.
+
+### Why the surrogates still lose (after #22)
+
+Surrogates score a mean P(real) of 0.265 (all generated tables: 0.171), the
+real tables they imitate about 0.78; solar surrogates 0.23 against 0.96 for
+real solar. Drawn alone and set against their own source, solar surrogates
+are told apart perfectly (AUC 1.0), electricity at 0.91. Real solar is
+extremely regular: exactly two mean crossings a day (crossing rate 0.014 in
+every table), correlation at half a day -0.30, smooth from row to row
+(correlation of the steps 0.59; surrogates about 0).
+
+A finding about the measure: the coarse view averages blocks of
+`rows // 512` rows (at most four), so a table's length sets the time scale
+of its coarse descriptors. Real tables: 35% hold 1,536 to 2,047 rows (blocks
+of three; every solar table holds 1,993), 1% hold 1,024 to 1,535; generated:
+15% and 15%.
+
+### #23 and #23a Table lengths and per-cycle fits (not kept)
+
+#23 changed two things. `long_rows_probability` (new setting, default 0):
+among tables not at full length, this share holds 1,536 to 2,055 rows (0.6;
+expected block shares close to the real ones). And the bank fitted each
+cycle its own level and size against the mean profile, with the memory from
+cycle to cycle, so a cloudy day is a lower arc rather than noise (solar's
+remainder: median size 0.50 to 0.22). Solar improved (0.959 to 0.946, forest
+0.933 to 0.907) but tablet compression and Tennessee Eastman worsened: means
+0.7809 to 0.7838 and 0.6960 to 0.6986. #23a, per-cycle fits alone: 0.7812,
+0.9859, 0.6961, 0.9782, slightly worse than #22. The per-cycle fits are
+reverted; the length setting stays in the code at 0 and is tested alone
+next. (The test run before #23 had failed: the new setting's range check
+rejected generators with short tables; it now applies only when the setting
+is used, and trials start only when the tests pass.)

@@ -838,6 +838,7 @@ def _sample_empirical_profile(rng, rows):
         "tilt": float(rng.normal(0.0, 0.15)),
         "rank_map": bool(rng.random() < 0.9),
         "step_map": bool(rng.random() < 0.7),
+        "phase_map": bool(rng.random() < 0.8),
         "slope_gain": float(rng.choice([-1.0, 1.0], p=[0.3, 0.7]) * jitter(0.3)),
         "spread_gain": jitter(0.05),
         # The stored resolution of the record, a little coarser or finer.
@@ -1472,6 +1473,40 @@ def _rank_map(values, quantiles, levels):
     return np.interp(rank, levels, quantiles)
 
 
+def _phase_map(values, within, quantiles, levels):
+    """Values mapped by rank within their phase of the cycle onto that
+    phase's distribution, blended smoothly between neighbouring phases."""
+    phases = len(quantiles)
+    bins = np.minimum(phases - 1, (within * phases).astype(int))
+    rank = np.empty(len(values))
+    for b in range(phases):
+        inside = np.flatnonzero(bins == b)
+        if len(inside):
+            ordered = np.sort(values[inside])
+            rank[inside] = (
+                np.searchsorted(ordered, values[inside], "left")
+                + np.searchsorted(ordered, values[inside], "right")
+            ) / (2 * len(inside))
+    # The quantile function of every phase at each point's rank.
+    position = rank * (len(levels) - 1)
+    low = np.minimum(len(levels) - 2, position.astype(int))
+    part = position - low
+    # Each point between the centres of two neighbouring phases.
+    place = within * phases - 0.5
+    left = np.floor(place).astype(int)
+    weight = place - left
+    left, right = left % phases, (left + 1) % phases
+
+    def at(phase):
+        q = quantiles[phase]
+        return (
+            q[np.arange(len(values)), low] * (1 - part)
+            + q[np.arange(len(values)), low + 1] * part
+        )
+
+    return at(left) * (1 - weight) + at(right) * weight
+
+
 def _empirical_profile(spec, drive, rng, parts):
     """A spectral surrogate of a real record: its cycle, phase-locked, plus a
     remainder with its spectrum and random phases, rank-mapped onto its value
@@ -1497,6 +1532,7 @@ def _empirical_profile(spec, drive, rng, parts):
     shaped = shaped / max(1e-12, float(np.std(shaped)))
     value = spec["noise_gain"] * float(bank["remainder_sd"][entry]) * shaped
     period = float(bank["period"][entry])
+    within = None
     if period >= 2:
         profile = bank["profiles"][bank["offsets"][entry] : bank["offsets"][entry + 1]]
         position = np.arange(length) / period + spec["phase"]
@@ -1516,7 +1552,14 @@ def _empirical_profile(spec, drive, rng, parts):
     value = value + spec.get("slope_gain", 0.0) * float(bank["slope"][entry]) * (
         np.arange(length) - length / 2
     )
-    if spec["rank_map"]:
+    by_phase = bank["phase_quantiles"][entry].astype(float)
+    if spec.get("phase_map") and within is not None and np.isfinite(by_phase).all():
+        # The record's values phase by phase: a night at its floor, a midday
+        # spread wide.
+        middle = float(np.median(bank["marginal"][entry]))
+        by_phase = middle + spec["spread_gain"] * (by_phase - middle)
+        value = _phase_map(value, within, by_phase, bank["phase_levels"])
+    elif spec["rank_map"]:
         # The record's own value distribution, a little stretched or squeezed.
         marginal = bank["marginal"][entry].astype(float)
         middle = float(np.median(marginal))
