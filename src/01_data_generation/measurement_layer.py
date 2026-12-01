@@ -57,6 +57,12 @@ PROTECTED_TAIL = 80  # Final outcome rows always observed: evaluation labels.
 # Stored resolution: distinct levels over a signal's range, log-uniform. From a
 # status-like reading with a handful of levels to one with five digits.
 RESOLUTION_LEVELS = (6, 20000)
+# Coarse stored resolution (setting coarse_resolution_probability): levels over
+# the span, log-uniform. Two or three levels hold a quiet signal with noise.
+COARSE_RESOLUTION_LEVELS = (2, 40)
+# Instrument noise before rounding (setting resolution_dither_probability):
+# its standard deviation in stored steps, log-uniform.
+DITHER_STEPS = (0.15, 1.2)
 
 
 def _log_uniform(rng, low, high):
@@ -268,8 +274,19 @@ def sample_observation(rng, columns, settings):
             drawn = spec["artifacts"].setdefault(column["name"], [])
             low, high = RESOLUTION_LEVELS
             levels, phase = _log_uniform(rng, low, high), float(rng.uniform(0, 1))
+            stored = {"kind": "quantize", "levels": levels, "phase": phase}
+            chance = settings.get("coarse_resolution_probability", 0)
+            if chance and rng.random() < chance:
+                # Few digits for what the signal does: a reading that sits on
+                # two or three neighbouring levels most of the time.
+                stored["levels"] = _log_uniform(rng, *COARSE_RESOLUTION_LEVELS)
+            chance = settings.get("resolution_dither_probability", 0)
+            if chance and rng.random() < chance:
+                # The instrument's own noise, about one stored step in size:
+                # a reading near a level boundary flickers between the two.
+                stored["dither"] = _log_uniform(rng, *DITHER_STEPS)
             if not any(a["kind"] == "quantize" for a in drawn):
-                drawn.append({"kind": "quantize", "levels": levels, "phase": phase})
+                drawn.append(stored)
     chance = settings["missingness_probability"]
     if chance and rng.random() < chance:
         spec["missing"].append(
@@ -350,6 +367,8 @@ def _apply_artifacts(clean, artifacts, rng):
             elif kind == "quantize":
                 step = span / spec["levels"]
                 origin = low + spec["phase"] * step
+                if spec.get("dither"):
+                    value = value + rng.normal(0, spec["dither"] * step, rows)
                 value = origin + step * np.round((value - origin) / step)
             elif kind == "stuck":
                 # The transmitter freezes on its last reading, then recovers.

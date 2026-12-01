@@ -249,6 +249,12 @@ MISSINGNESS_WEIGHTS = {"mcar": 0.35, "mar": 0.25, "structural": 0.40}
 ROW_GAP_PROBABILITY = 0.04  # Rows absent from the file: the series jumps.
 # Stored resolution, per continuous column: a fixed number of distinct levels over the signal's range (measurement_layer.RESOLUTION_LEVELS).
 RESOLUTION_PROBABILITY = 0.6
+# Among those columns: the share stored with only 2 to 40 levels over the signal's
+# span (measurement_layer.COARSE_RESOLUTION_LEVELS), and the share whose
+# instrument adds noise of about one stored step before rounding, so that a
+# reading near a level boundary flickers between neighbouring levels.
+COARSE_RESOLUTION_PROBABILITY = 0.3
+RESOLUTION_DITHER_PROBABILITY = 0.4
 # Per continuous column: the reading follows the process with a response time of 0.7 to 15 points (a damped transmitter, or a logger that stores interval means).
 DAMPING_PROBABILITY = 0.3
 # Among the nodes whose noise changes size: the share in which calm and busy stretches come and go (the others grow, cycle or change once).
@@ -402,6 +408,8 @@ def generator_settings():
         nonseasonal_wander_probability=NONSEASONAL_WANDER_PROBABILITY,
         seasonal_wander_probability=SEASONAL_WANDER_PROBABILITY,
         resolution_probability=RESOLUTION_PROBABILITY,
+        coarse_resolution_probability=COARSE_RESOLUTION_PROBABILITY,
+        resolution_dither_probability=RESOLUTION_DITHER_PROBABILITY,
         damping_probability=DAMPING_PROBABILITY,
         volatility_burst_share=VOLATILITY_BURST_SHARE,
         trending_pattern_probability=TRENDING_PATTERN_PROBABILITY,
