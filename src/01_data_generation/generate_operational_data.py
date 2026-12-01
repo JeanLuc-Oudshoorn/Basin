@@ -273,7 +273,7 @@ PLANT_WEIGHTS = {
     # A slowly varying quantity read by a coarse instrument (few levels).
     "coarse_reading": 0.0,
     # The output of a solar plant: arcs by day, nights at exactly zero.
-    "solar_power": 0.0,
+    "solar_power": 0.6,
     # A test rig or press running one fixed program, noisy, with spikes.
     "rig_cycle": 0.0,
 }

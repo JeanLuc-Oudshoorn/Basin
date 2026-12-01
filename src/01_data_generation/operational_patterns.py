@@ -572,36 +572,108 @@ def _stored(value, levels):
     return np.round(value / step) * step if step > 0 else value
 
 
+# Ranges of the tunable families: knob -> (kind, low, high). Kinds: "lin" and
+# "log" uniform draws, "prob" a yes/no with chance `low`, "int" a whole number.
+# family_tune.py moves these towards a kind of real record (blind-spot report).
+KNOBS = {
+    "metered_load": {
+        "base": ("lin", 0.05, 0.6),
+        "day_spread": ("log", 0.005, 0.12),
+        "weekend": ("prob", 0.55, None),
+        "rest_factor": ("lin", 0.3, 0.95),
+        "drifting": ("prob", 0.7, None),
+        "drift": ("log", 0.02, 0.25),
+        "drift_tau": ("log", 200, 3000),
+        "noise": ("log", 0.06, 0.25),
+        "noise_tail": ("lin", 3.0, 8.0),
+        "noise_memory": ("lin", 0.6, 0.95),
+        "noise_with_load": ("lin", 0.0, 0.6),
+        "levels": ("log", 50, 400),
+        "load_gain": ("lin", 0.0, 0.5),
+        "block": ("prob", 0.25, None),
+        "quiet": ("lin", 0.0, 0.35),
+        "busy_floor": ("lin", 0.15, 0.9),
+        "knots": ("int", 3, 8),
+    },
+    "solar_power": {
+        "fine_day": ("prob", 0.6522, None),
+        "day_fraction": ("lin", 0.3424, 0.4944),
+        "power": ("lin", 0.6, 1.3),
+        "clipped": ("prob", 0.1805, None),
+        "capacity": ("lin", 0.671, 0.8646),
+        "cloud_jitter": ("lin", 0.0, 0.2),
+        "jitter_tau": ("log", 10, 40),
+        "clear_a": ("lin", 3.2285, 7.7898),
+        "clear_b": ("lin", 0.7335, 1.6458),
+        "cloud_depth": ("lin", 0.5, 0.95),
+        "cloud_tau": ("log", 3, 20),
+        "cloud_share": ("lin", 0.1101, 0.4824),
+        "ripple": ("log", 0.0037, 0.0169),
+        "levels": ("log", 203.7036, 1054.2617),
+    },
+}
+
+
+def _knob(rng, family, name):
+    """One draw of a tunable knob of `family` (see KNOBS)."""
+    kind, low, high = KNOBS[family][name]
+    if kind == "log":
+        return _log_uniform(rng, low, high)
+    if kind == "lin":
+        return float(rng.uniform(low, high))
+    if kind == "prob":
+        return bool(rng.random() < low)
+    return int(rng.integers(int(low), int(high) + 1))
+
+
+def _day_profile(rng, block, quiet, busy_floor, knots):
+    """A day's shape: an occupied block or knots, quiet at `quiet`, busy
+    stretches between `busy_floor` and 1."""
+    if block:
+        profile = _block_profile(rng)
+        profile["values"] = [quiet if v < 0.5 else v for v in profile["values"]]
+        return profile
+    positions = np.sort(rng.uniform(0, 1, knots))
+    values = rng.uniform(busy_floor, 1.0, knots)
+    values[int(rng.integers(knots))] = quiet
+    return {
+        "positions": positions.tolist(),
+        "values": values.tolist(),
+        "hold": bool(rng.random() < 0.55),
+        "smoothing": float(rng.uniform(0.01, 0.2)),
+    }
+
+
 def _sample_metered_load(rng, rows):
     """A building's or a feeder's load as an electricity meter records it."""
     lengths = [p for p in METER_DAYS if p <= max(24.0, rows / 3)] or [min(METER_DAYS)]
     weights = np.array([METER_DAYS[p] for p in lengths])
+    knob = {name: _knob(rng, "metered_load", name) for name in KNOBS["metered_load"]}
     return {
         "period": float(rng.choice(lengths, p=weights / weights.sum())),
         "offset": float(rng.uniform(0, 1)),
-        "profile": _profile(rng, block=0.25),
+        "profile": _day_profile(
+            rng, knob["block"], knob["quiet"], knob["busy_floor"], knob["knots"]
+        ),
         # Night load against the day's full load.
-        "base": float(rng.uniform(0.05, 0.6)),
-        "day_spread": _log_uniform(rng, 0.005, 0.12),
-        "rest_days": int(rng.choice([0, 1, 2], p=[0.45, 0.15, 0.4])),
-        "rest_factor": float(rng.uniform(0.3, 0.95)),
+        "base": knob["base"],
+        "day_spread": knob["day_spread"],
+        "rest_days": 2 if knob["weekend"] else 0,
+        "rest_factor": knob["rest_factor"],
         "week_shift": int(rng.integers(7)),
         # Weather and occupancy move the whole level slowly.
-        "drift": 0.0 if rng.random() < 0.3 else _log_uniform(rng, 0.02, 0.25),
-        "drift_tau": _log_uniform(rng, 200, 3000),
-        # Metering noise against the day's swing, about constant in size and
-        # heavy-tailed (Student t): many small changes, a few large ones.
-        "noise": _log_uniform(rng, 0.06, 0.25),
-        "noise_tail": float(rng.uniform(3.0, 8.0)),
-        # The fluctuation is a quick, mean-reverting process (the load of
-        # many consumers), not white: its memory from one point to the next.
-        "noise_memory": float(rng.uniform(0.6, 0.95)),
-        # The share of the fluctuation that grows with the load: nights are
-        # somewhat quieter than days.
-        "noise_with_load": float(rng.uniform(0.0, 0.6)),
+        "drift": knob["drift"] if knob["drifting"] else 0.0,
+        "drift_tau": knob["drift_tau"],
+        # The fluctuation: a quick, mean-reverting, heavy-tailed process (the
+        # load of many consumers), partly larger by day than by night.
+        "noise": knob["noise"],
+        "noise_tail": knob["noise_tail"],
+        "noise_memory": knob["noise_memory"],
+        "noise_with_load": knob["noise_with_load"],
         # The meter's resolution: levels over the usual span.
-        "levels": _log_uniform(rng, 50, 400),
-        "load_gain": float(rng.uniform(0.0, 0.5)),
+        "levels": knob["levels"],
+        "load_gain": knob["load_gain"],
+        "knobs": knob,
     }
 
 
@@ -632,28 +704,33 @@ SOLAR_DAYS = {144: 3.0, 96: 2.0, 288: 2.0, 48: 1.0, 24: 1.0}
 
 def _sample_solar_power(rng, rows):
     """The output of a solar plant: arcs by day, nights at exactly zero."""
+    knob = {name: _knob(rng, "solar_power", name) for name in KNOBS["solar_power"]}
     lengths = [p for p in SOLAR_DAYS if p <= max(24.0, rows / 3)] or [min(SOLAR_DAYS)]
     weights = np.array([SOLAR_DAYS[p] for p in lengths])
+    period = float(rng.choice(lengths, p=weights / weights.sum()))
+    if knob["fine_day"] and 144 <= max(24.0, rows / 3):
+        period = 144.0  # 10-minute data, the common case of plant records.
     return {
-        "period": float(rng.choice(lengths, p=weights / weights.sum())),
+        "period": period,
         "offset": float(rng.uniform(0, 1)),
-        "day_fraction": float(rng.uniform(0.3, 0.55)),
+        "day_fraction": knob["day_fraction"],
         # Broad days: a low exponent gives the flat-topped arc of a plant.
-        "power": float(rng.uniform(0.3, 1.2)),
+        "power": knob["power"],
         # Inverters cap the output at a share of the clear-sky peak.
-        "capacity": 0.0 if rng.random() < 0.85 else float(rng.uniform(0.6, 0.95)),
+        "capacity": knob["capacity"] if knob["clipped"] else 0.0,
         # Under clouds the output jumps about; on clear days it is smooth.
-        "cloud_jitter": float(rng.uniform(0.1, 0.6)),
-        "jitter_tau": _log_uniform(rng, 3, 12),
+        "cloud_jitter": knob["cloud_jitter"],
+        "jitter_tau": knob["jitter_tau"],
         # Clear and overcast days (beta law of the day's clearness).
-        "clear": [float(rng.uniform(2, 10)), float(rng.uniform(0.4, 2.0))],
+        "clear": [knob["clear_a"], knob["clear_b"]],
         # Passing clouds within a day: dips that come and go.
-        "cloud_depth": float(rng.uniform(0.2, 0.9)),
-        "cloud_tau": _log_uniform(rng, 3, 60),
-        "cloud_share": float(rng.uniform(0.0, 0.6)),
+        "cloud_depth": knob["cloud_depth"],
+        "cloud_tau": knob["cloud_tau"],
+        "cloud_share": knob["cloud_share"],
         # A small smooth fluctuation: no two clear days are the same.
-        "ripple": _log_uniform(rng, 0.002, 0.03),
-        "levels": _log_uniform(rng, 100, 2000),
+        "ripple": knob["ripple"],
+        "levels": knob["levels"],
+        "knobs": knob,
     }
 
 
@@ -1279,13 +1356,17 @@ def _solar_power(spec, drive, rng, parts):
     # Clouds pass on some days more than others; a cloudy moment dips the output.
     # A smooth cloud cover: the further the wander above its threshold, the
     # deeper the dip; clouds swell and pass rather than flicker.
+    # Smoothed twice: clouds swell and pass, the cover has no corners.
     cover = _wander(rng, length, spec["cloud_tau"], 1.0)
+    alpha = 1 - math.exp(-1 / spec["cloud_tau"])
+    cover = lfilter([alpha], [1.0, alpha - 1], cover - cover[0]) + cover[0]
+    cover = cover / max(1e-9, float(np.std(cover)))
     threshold = float(np.quantile(rng.normal(size=1000), 1 - spec["cloud_share"]))
-    shade = 1 / (1 + np.exp(-4 * (cover - threshold)))
+    shade = 1 / (1 + np.exp(-2.5 * (cover - threshold)))
     jitter = _wander(rng, length, spec.get("jitter_tau", 1.5), 1.0)
     dip = 1 - spec["cloud_depth"] * shade * (1 + spec.get("cloud_jitter", 0) * jitter)
     dip = np.clip(dip, 0.0, 1.0)
-    ripple = _wander(rng, length, 10.0, spec["ripple"])
+    ripple = _wander(rng, length, 40.0, spec["ripple"])
     value = arc * clear * dip * (1 + ripple)
     parts["driver"] = arc * clear
     if spec["capacity"]:

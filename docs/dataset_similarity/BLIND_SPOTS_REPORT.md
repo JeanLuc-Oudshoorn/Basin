@@ -133,6 +133,10 @@ generated as LGBM / RF. Notes as under the baseline table.
 | 10 | Parameter evidence: fewer missing values and sign-inverted copies, metered knots and 96-point days, long programs, pulse cycles | 0.8243 | 0.9937 | 0.7321 | 0.9898 | 7.9% / 0.2% | yes |
 | 11 | Parameter evidence, second round (trend kinds, seasonal share, sensor bounds, episodes, daily loads down, ...) | 0.8214 | 0.9938 | 0.7288 | 0.9891 | 6.3% / 0.2% | yes |
 | 12 | Third tilt: noise families, recording artifacts, removed rows, noise profiles, PID/staircases up, random walks/metered down | 0.8198 | 0.9935 | 0.7279 | 0.9893 | 6.3% / 0.2% | yes |
+| 13 | `coarse_reading` again, at weight 0.9 | 0.8190 | 0.9939 | 0.7274 | 0.9908 | 5.8% / 0.3% | no (p95 up) |
+| 14 | Finer day lengths in all calendars (96 and 144 up, 24 and 48 down) | 0.8187 | 0.9935 | 0.7281 | 0.9895 | 6.5% / 0.1% | no (no gain) |
+| 15 | `solar_power` (reworked, weight 0.6) | 0.8206 | 0.9923 | 0.7298 | 0.9856 | 6.8% / 0.5% | yes (p95; see text) |
+| 15b | Same, daily loads 0.6 to 0.3 | 0.8207 | 0.9922 | 0.7295 | 0.9858 | 7.3% / 0.4% | no (no difference) |
 
 ### #1 Stored resolution like real records (kept)
 
@@ -393,3 +397,65 @@ gate that discards most drawn tables is not viable, so the acceptance test
 is ruled out. Drawing 50,000 tables took 528 s at the baseline and 534 to
 541 s in trials #1 to #11 (other jobs ran alongside): the changes cost about
 1% to 2%.
+
+### #13 Coarse readings at half weight (not kept)
+
+MDS improved again (0.815 to 0.796 LightGBM, 0.731 to 0.711 forest) and both
+means fell a little, but the forest's 95th percentile rose by 0.0015
+(average +0.001, beyond the noise band): more coarse readings take share from
+the region around electricity and solar, which sets the 95th percentile.
+
+### #14 Finer day lengths (not kept)
+
+Detected day lengths: 96 points in 14.9% of the real tables (electricity)
+against 6.3% generated, 144 points 4.0% against 1.3% (solar), but 24 and 48
+points in 0.1% of the real tables against 2.9% and 1.8% generated. All
+calendars shifted towards finer days (patterns' calendar 24: 4 to 1.5,
+48: 2 to 1, 96: 3 to 6, 144: 2 to 4, 288: 1 to 1.5; daylight and metered days
+alike; the causal model's own calendar cycles too). Averaged mean -0.0004,
+95th percentile +0.0001, electricity 0.887 to 0.886: no gain. The day length
+alone is not what makes electricity recognisable (generated 96-point tables
+were already judged generated).
+
+### A cross-entropy tuner for a family (`family_tune.py`)
+
+Ranges of a family's knobs (`operational_patterns.KNOBS`) moved towards the
+quarter of drawn tables that a forest finds most like a real source, eight to
+ten rounds of 800 tables, ranges shrinking at most a quarter per round. For
+`metered_load` against electricity the AUC stayed at 0.92 to 0.94: the knobs
+do not reach what sets electricity apart. For `solar_power` against solar it
+stayed at 1.0. Looking at the values themselves helped more: real solar days
+are rounded arcs with deep, smooth cloud dips; the generated clouds, a
+first-order random cover, made jagged dips (all of the finest-scale noise,
+0.14 against 0.04 real). A twice-smoothed cover fixed the finest scale, but
+one farm of 959 tables at one geometry stays perfectly separable on its own.
+
+### #15 Solar plants, reworked (kept as an exception)
+
+`solar_power` with tuned ranges, rounded arcs and smooth clouds at weight
+0.6. Solar 0.989 to 0.971 (LightGBM) and 0.978 to 0.944 (forest), both 95th
+percentiles lower (0.9935 to 0.9923, 0.9893 to 0.9856), but both means a
+little higher (+0.0008, +0.0019): the added weight dilutes everything else.
+Taking the share from daily loads instead (#15b, daily loads 0.6 to 0.3)
+changed nothing. Kept against the letter of the rule, as a stated judgement:
+the user named the 95th percentile as the goal, solar is the one source that
+pins it, and under the split by recording the 95th percentiles fall further
+(0.9922 to 0.9909, 0.9856 to 0.9773) with the forest's mean unchanged.
+
+### A second measure: real tables split by recording
+
+The real tables were cut from consecutive pieces of the same recordings, and
+the half split is by table, so nearly every held-out real table has a
+sibling from the same recording in training; a classifier can recognise the
+recording. Split instead by recording (source, stretch and channel: 7,865
+recordings), a first check showed the hydraulic rig (17 recordings) falling
+from 0.93 to 0.60 and solar staying at 0.99 (137 recordings); the numbers
+below use the split built into `blind_spot_measure.py`. From
+trial #15 on, `fit` reports this measure too; the table split stays the
+primary one.
+
+| Generator | LGBM mean | LGBM p95 | RF mean | RF p95 |
+|---|---|---|---|---|
+| Baseline, split by recording | 0.8246 | 0.9953 | 0.7335 | 0.9957 |
+| #12, split by recording | 0.7951 | 0.9922 | 0.7039 | 0.9856 |
+| #15, split by recording | 0.7978 | 0.9909 | 0.7043 | 0.9773 |

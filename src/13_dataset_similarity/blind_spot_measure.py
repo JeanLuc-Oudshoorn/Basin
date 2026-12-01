@@ -40,6 +40,9 @@ TRAIN_GENERATED = 40_000
 TEST_GENERATED = 10_000
 SEED = 7
 SPLIT = OUTPUT / "real" / "split_half.parquet"
+# A second split: by recording (source, stretch and channel), so that no
+# recording has tables on both sides and a classifier cannot recognise one.
+RECORDING_SPLIT = OUTPUT / "real" / "split_recording.parquet"
 
 
 def split(args):
@@ -53,6 +56,27 @@ def split(args):
     usable["split"] = ["train"] * half + ["holdout"] * (len(usable) - half)
     usable[["table", "split"]].to_parquet(SPLIT, index=False)
     log(f"split: {usable['split'].value_counts().to_dict()}")
+    listing = pd.read_parquet(
+        Path(__file__).resolve().parents[2]
+        / "data"
+        / "01_real_tables"
+        / "real_v3"
+        / "tables.parquet",
+        columns=["table", "stretch"],
+    )
+    usable = usable.merge(listing, on="table", how="left")
+    recording = (
+        usable["source"]
+        + "|"
+        + usable["stretch"].fillna("")
+        + "|"
+        + usable["channel"].astype(str)
+    )
+    rank = recording.map(lambda r: hashlib.sha256(f"rec:{r}".encode()).hexdigest())
+    cut = rank.sort_values().iloc[len(rank) // 2]
+    usable["split"] = np.where(rank < cut, "train", "holdout")
+    usable[["table", "split"]].to_parquet(RECORDING_SPLIT, index=False)
+    log(f"split by recording: {usable['split'].value_counts().to_dict()}")
 
 
 def load_real():
@@ -169,6 +193,34 @@ def fit(args):
             f"obviously generated {result[kind]['synthetic_below_0_01']:.3f}"
         )
         print(f"  {kind} by source:", result[kind]["by_source"])
+    # The second measure: real tables split by recording.
+    by_recording = pd.read_parquet(RECORDING_SPLIT).set_index("table")["split"]
+    side = index["table"].map(by_recording).fillna("unused").to_numpy()
+    real_train, real_hold = (
+        np.flatnonzero(side == "train"),
+        np.flatnonzero(side == "holdout"),
+    )
+    data_r = pd.concat(
+        [
+            real_features.iloc[real_train][FEATURE_NAMES],
+            features.iloc[train][FEATURE_NAMES],
+        ],
+        ignore_index=True,
+    )
+    label_r = np.r_[np.ones(len(real_train)), np.zeros(len(train))]
+    for kind, model in models(args.workers).items():
+        model.fit(data_r.to_numpy(), label_r)
+        p_r = model.predict_proba(
+            real_features.iloc[real_hold][FEATURE_NAMES].to_numpy()
+        )[:, 1]
+        result[kind]["by_recording"] = {
+            "mean": float(p_r.mean()),
+            "p95": float(np.quantile(p_r, 0.95)),
+        }
+        log(
+            f"{args.name} {kind} split by recording: P(real|real) mean "
+            f"{p_r.mean():.4f}, p95 {np.quantile(p_r, 0.95):.4f}"
+        )
     held.to_parquet(folder / "measure_real.parquet", index=False)
     synthetic.to_parquet(folder / "measure_synthetic.parquet")
     (folder / "measure.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
