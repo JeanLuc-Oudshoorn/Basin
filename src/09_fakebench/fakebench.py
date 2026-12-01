@@ -51,16 +51,25 @@ from train import RWKVForecaster, launch_wsl
 from transform import load_config, run_context, timed, write_json
 from variate_attention import configure_variate_execution
 
-MODELS = ("basin", "chronos2", "timestral", "timeh2o", "autotheta")
-# Models that run on the processor; the others run on the GPU.
-CPU_MODELS = ("autotheta",)
-# v1 (2,100 walks) is published in the FakeBench-TS repository. v3 has 10,000
-# walks, covariates and true quantiles; it is generated locally:
-#   python -m fakebench_ts generate   (in benchmarks/fakebench-ts, a few minutes)
+# Classical models: fitted to every series on the processor, by
+# `fakebench.classical_workers` processes side by side, in batches of
+# `CPU_BATCH` series; the others run on the GPU.
+CPU_MODELS = ("holtwinters", "autotheta", "autoarima")
+MODELS = ("basin", "chronos2", "timestral", "timeh2o", *CPU_MODELS)
+CPU_BATCH = 256
+# v1 (2,100 walks) is published in the FakeBench-TS repository. v3 (10,000
+# walks) and v4 (50,000: v3 five times over) have covariates and true
+# quantiles; they are generated locally (in benchmarks/fakebench-ts):
+#   python -m fakebench_ts generate --workers 8   (v4, a few minutes)
 DATASETS = {
-    name: PACKAGE.parent / "data" / f"fakebench_{name}.parquet" for name in ("v1", "v3")
+    name: PACKAGE.parent / "data" / f"fakebench_{name}.parquet"
+    for name in ("v1", "v3", "v4")
 }
-DEFAULT_DATASET = "v3"
+DATASETS["v3"] = PACKAGE.parent / "fakebench_data" / "fakebench_v3.parquet"
+if not DATASETS["v3"].is_file():
+    # Generated while v3 was the default, it is in data/.
+    DATASETS["v3"] = PACKAGE.parent / "data" / "fakebench_v3.parquet"
+DEFAULT_DATASET = "v4"
 COMPLETED = "results.json"  # written by scoring, so it marks a finished run
 
 
@@ -139,7 +148,7 @@ def build(name, config, *, batch_size=16, probabilistic=False):
     """The same published models, revisions and cache as the holdout stage.
 
     `probabilistic` asks Basin for its quantiles and gives it the covariates,
-    as the published models get them; it suits a dataset that has both (v3).
+    as the published models get them; it suits a dataset that has both (v3, v4).
     """
     settings = config.get("holdout", {})
     shared = {
@@ -165,6 +174,9 @@ def build(name, config, *, batch_size=16, probabilistic=False):
         )
     if name == "timeh2o":
         return fakebench_models.timeh2o(**settings.get("timeh2o", {}), **shared)
+    if name in CPU_MODELS:
+        workers = config.get("fakebench", {}).get("classical_workers", 8)
+        return fakebench_models.load_factory(name)(workers=workers)
     return fakebench_models.load_factory(name)()
 
 
@@ -348,7 +360,12 @@ def run(config, args, store=None):
                 loaded[name] = load(name)
         with timed(f"forecast {name}", cuda=True):
             forecasts, timing = fakebench_models.timed_run(
-                loaded[name], dataset, batch_size=args.batch_size, limit=args.limit
+                loaded[name],
+                dataset,
+                batch_size=max(args.batch_size, CPU_BATCH)
+                if name in CPU_MODELS
+                else args.batch_size,
+                limit=args.limit,
             )
         # Say where the model ran next to its timings.
         if torch.cuda.is_available() and name not in CPU_MODELS:
@@ -364,9 +381,14 @@ def run(config, args, store=None):
         if fallbacks is not None:
             record["models"][name] += f"; {fallbacks} series forecast naively"
             record.setdefault("naive_fallbacks", {})[name] = int(fallbacks)
-        del loaded[name]
+        # Stop a classical model's worker processes, and free this model's
+        # forecasts (saved) before the next model makes its own.
+        getattr(loaded.pop(name), "close", lambda: None)()
+        del forecasts
         torch.cuda.empty_cache()
     write_json(output / "run.json", record)
+    # Scoring reads the data again; one copy in memory is enough.
+    del dataset
     fakebench_cli.main(
         [
             "score",
@@ -404,7 +426,7 @@ def main():
         "--dataset",
         choices=sorted(DATASETS),
         default=DEFAULT_DATASET,
-        help=f"default: {DEFAULT_DATASET} (10,000 walks); v1 is the earlier set "
+        help=f"default: {DEFAULT_DATASET} (50,000 walks); v3 has 10,000; v1 is the earlier set "
         "of 2,100 walks",
     )
     parser.add_argument("--batch-size", type=int, default=16)
