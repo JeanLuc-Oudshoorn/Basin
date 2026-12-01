@@ -93,6 +93,7 @@ try:
         recorded_window,
         sample_observation,
         sample_row_gaps,
+        store_decimal,
     )
     from .operational_patterns import OWN_STORAGE, TREND_SPREAD
     from .plant_mechanisms import (
@@ -113,6 +114,7 @@ except ImportError:
         recorded_window,
         sample_observation,
         sample_row_gaps,
+        store_decimal,
     )
     from operational_patterns import OWN_STORAGE, TREND_SPREAD
     from plant_mechanisms import (
@@ -479,6 +481,7 @@ class OperationalSCMGenerator:
         seasonal_wander_probability=0.0,
         resolution_probability=0.0,
         resolution_levels=None,
+        decimal_step_probability=0.0,
         coarse_resolution_probability=0.0,
         resolution_dither_probability=0.0,
         interpolated_recording_probability=0.0,
@@ -763,6 +766,9 @@ class OperationalSCMGenerator:
             raise ValueError("max_prehistory_rows must be an integer of at least 64")
         self.max_prehistory_rows = max_prehistory_rows
         self.reject_constant_outcome = bool(reject_constant_outcome)
+        if not 0 <= decimal_step_probability <= 1:
+            raise ValueError("decimal_step_probability must lie in [0, 1]")
+        self.decimal_step_probability = float(decimal_step_probability)
         # Levels of stored resolution over a column's span (low, high),
         # log-uniform; None keeps measurement_layer.RESOLUTION_LEVELS.
         if resolution_levels is not None and not (
@@ -2399,6 +2405,7 @@ class OperationalSCMGenerator:
                     "measurement_probability": self.measurement_probability,
                     "resolution_probability": self.resolution_probability,
                     "resolution_levels": self.resolution_levels,
+                    "decimal_step_probability": self.decimal_step_probability,
                     "coarse_resolution_probability": self.coarse_resolution_probability,
                     "resolution_dither_probability": self.resolution_dither_probability,
                     "interpolated_recording_probability": self.interpolated_recording_probability,
@@ -3266,6 +3273,9 @@ class OperationalSCMGenerator:
                     * trend_values
                     / peak
                 )
+        if plant and plant.get("family") in OWN_STORAGE and plant.get("levels"):
+            # The pattern's own instrument stores the reading in recorded units.
+            physical = store_decimal(physical, plant["levels"])
         data = {"time_index": np.arange(rows), "outcome": physical[warmup:]}
         for node in model["nodes"]:
             if node["visible"]:

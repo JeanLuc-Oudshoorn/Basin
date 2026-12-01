@@ -603,17 +603,17 @@ def _sample_coarse_reading(rng, rows):
     return {
         # The quantity: a mean-reverting wander, in its own spreads.
         "tau": _log_uniform(rng, 30, 3000),
-        "fast": 0.0 if rng.random() < 0.5 else _log_uniform(rng, 0.02, 0.5),
+        "fast": 0.0 if rng.random() < 0.75 else _log_uniform(rng, 0.02, 0.5),
         "fast_tau": _log_uniform(rng, 1, 20),
         # Sometimes the setpoint moves, or the quantity ramps.
-        "moves": 0.0 if rng.random() < 0.7 else _log_uniform(rng, 0.5, 6),
+        "moves": 0.0 if rng.random() < 0.5 else _log_uniform(rng, 0.5, 6),
         "move_size": _log_uniform(rng, 0.3, 3),
         "ramp": 0.0
         if rng.random() < 0.8
         else float(rng.choice([-1, 1]) * rng.uniform(0.5, 4)),
         # Stored steps over the usual span, and the instrument's noise in steps.
         "levels": _log_uniform(rng, 3, 30),
-        "dither": _log_uniform(rng, 0.05, 1.5),
+        "dither": _log_uniform(rng, 0.02, 0.6),
         "load_gain": float(rng.uniform(0.0, 0.5)),
     }
 
@@ -1159,14 +1159,16 @@ def _metered_load(spec, drive, rng, parts):
     share = spec.get("noise_with_load", 0.0)
     scale = (1 - share) + share * load * 2
     value = value + spec["noise"] * (1 - spec["base"]) * scale * noise
-    return _stored(value, spec["levels"]) if spec.get("levels") else value
+    # Stored at the meter's resolution by the causal model, in its units.
+    return value
 
 
 def _coarse_reading(spec, drive, rng, parts):
     length = len(drive)
     value = _wander(rng, length, spec["tau"], 1.0)
     fast = _wander(rng, length, spec["fast_tau"], 1.0)
-    noise = rng.normal(size=length)
+    # Calm and busy stretches: the reading flickers more at some times.
+    noise = _noise(spec, rng, length)
     if spec["fast"]:
         value = value + spec["fast"] * fast
     if spec["moves"]:
@@ -1181,7 +1183,8 @@ def _coarse_reading(spec, drive, rng, parts):
     parts["driver"] = value
     low, high = np.percentile(value, [1, 99])
     step = (high - low) / spec["levels"] if high > low else 1.0
-    return np.round((value + spec["dither"] * step * noise) / step) * step
+    # The instrument's noise; the causal model stores the reading in its units.
+    return value + spec["dither"] * step * noise
 
 
 def _resource_use(spec, drive, rng, parts):

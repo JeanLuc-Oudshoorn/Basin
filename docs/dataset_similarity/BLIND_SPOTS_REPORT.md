@@ -120,6 +120,7 @@ generated as LGBM / RF. Notes as under the baseline table.
 | 1 | Stored resolution on 85% of columns, 6 to 5,000 levels | 0.8420 | 0.9966 | 0.7494 | 0.9961 | 16.6% / 1.0% | yes |
 | 1 | Same, sample seed 12 (noise check) | 0.8422 | 0.9963 | 0.7489 | 0.9962 | 16.8% / 1.1% | |
 | 2 | New pattern `metered_load` (weight 1.6) | 0.8396 | 0.9942 | 0.7431 | 0.9895 | 16.2% / 0.9% | yes |
+| 3 | Stored values on decimal steps aligned to zero (half of stored columns) | 0.8339 | 0.9940 | 0.7416 | 0.9897 | 15.3% / 0.8% | yes |
 
 ### #1 Stored resolution like real records (kept)
 
@@ -163,3 +164,22 @@ length: every electricity table has a 96-point day.
 Weight 1.6 (about 10% of the tables). Both means and both 95th percentiles
 fell; the forest's 95th percentile by 0.0066, the first clear movement of
 it. Electricity 0.927 to 0.898 (LightGBM), 0.876 to 0.808 (forest). Kept.
+
+### #3 Decimal storage steps (kept)
+
+Against MDS, generated tables differed in a floating-point detail: MDS
+voltages and powers are whole numbers, exact in floating point, so their
+4-point block means lie on a clean grid (`coarse_quantum_fit` 1); generated
+values were grid points with an arbitrary step and offset, never exact, and
+block means came apart by the last bits. A historian stores a value with a
+fixed number of decimals: on a step of 1, 2, 2.5 or 5 x 10^m in recorded
+units, aligned to zero. With whole-number steps the values are exact, as
+real readings of 478 V are; with a step of 0.01 they are not, as 59.99 Hz is
+not. New setting `decimal_step_probability` (0.5 of the stored columns, after
+a first check with all of them gave clean whole-number grids in 45% of the
+tables against 26% real; at 0.5: 34% against 26%, and short-window grids 72%
+against 73%). The own-storage patterns (`metered_load`) now store their
+reading on a decimal step in recorded units, in the causal model.
+
+LightGBM mean 0.8396 to 0.8339, forest 0.7431 to 0.7416, 95th percentiles
+unchanged on average; MDS 0.853 to 0.831 (LightGBM). Kept.

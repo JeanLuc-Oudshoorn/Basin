@@ -69,6 +69,29 @@ COARSE_RESOLUTION_LEVELS = (2, 40)
 DITHER_STEPS = (0.15, 1.2)
 
 
+def decimal_step(step):
+    """The nearest step a historian would store with: 1, 2, 2.5 or 5 x 10^m."""
+    if not step > 0:
+        return step
+    power = 10.0 ** np.floor(np.log10(step))
+    choices = np.array([1.0, 2.0, 2.5, 5.0, 10.0]) * power
+    return float(choices[np.argmin(np.abs(np.log(choices / step)))])
+
+
+def store_decimal(values, levels):
+    """Values stored on a decimal step aligned to zero, `levels` over the span.
+
+    Whole-number steps keep the values exact in floating point, as real
+    readings of 478 V or 37 kW are; a step like 0.01 does not, as 59.99 Hz
+    is not exact either.
+    """
+    low, high = np.nanpercentile(values, [1, 99])
+    step = decimal_step((high - low) / levels) if high > low else 0.0
+    if not step > 0:
+        return values
+    return np.round(values / step) * step
+
+
 def _log_uniform(rng, low, high):
     return float(np.exp(rng.uniform(np.log(low), np.log(high))))
 
@@ -308,6 +331,10 @@ def sample_observation(rng, columns, settings):
                 # The instrument's own noise, about one stored step in size:
                 # a reading near a level boundary flickers between the two.
                 stored["dither"] = _log_uniform(rng, *DITHER_STEPS)
+            chance = settings.get("decimal_step_probability", 0)
+            if chance and rng.random() < chance:
+                # Stored on a decimal step aligned to zero, as historians do.
+                stored["decimal"] = True
             if not any(a["kind"] == "quantize" for a in drawn):
                 drawn.append(stored)
         chance = settings.get("interpolated_recording_probability", 0)
@@ -399,6 +426,8 @@ def _apply_artifacts(clean, artifacts, rng):
             elif kind == "quantize":
                 step = span / spec["levels"]
                 origin = low + spec["phase"] * step
+                if spec.get("decimal"):
+                    step, origin = decimal_step(step), 0.0
                 if spec.get("dither"):
                     value = value + rng.normal(0, spec["dither"] * step, rows)
                 value = origin + step * np.round((value - origin) / step)
