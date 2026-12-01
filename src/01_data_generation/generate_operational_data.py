@@ -328,6 +328,15 @@ TRENDING_PATTERN_PROBABILITY = 0.5
 CALENDAR_PERIODS = True
 # Per cycle of a season of the causal model: every repetition gets its own size (lognormal, spread 0.05 to 0.6).
 CYCLE_JITTER_PROBABILITY = 0.5
+# A guide that predicts, from a drawn causal model's parameters alone, how
+# real its table will look, and redraws unpromising models before they are
+# simulated (parameter_guide.py; trained by src/13_dataset_similarity/
+# guide_train.py). Chance to keep = clip(exp(strength x (prediction -
+# centre)), floor, 1). None draws every model as it comes.
+PARAMETER_GUIDE = Path(__file__).resolve().parent / "parameter_guide" / "guide.txt"
+GUIDE_STRENGTH = 1.0
+GUIDE_CENTRE = -1.71  # The guide's 90th percentile on trial #15's tables.
+GUIDE_FLOOR = 0.1
 # Resample tables whose outcome never moves (or moves by less than float32 can
 # hold). Flat STRETCHES inside a table (shutdown, stuck sensor, clipping) stay.
 REJECT_CONSTANT_OUTCOME = True
@@ -476,6 +485,10 @@ def generator_settings():
         resolution_levels=RESOLUTION_LEVELS,
         decimal_step_probability=DECIMAL_STEP_PROBABILITY,
         trend_kind_weights=TREND_KIND_WEIGHTS,
+        parameter_guide=PARAMETER_GUIDE,
+        guide_strength=GUIDE_STRENGTH,
+        guide_centre=GUIDE_CENTRE,
+        guide_floor=GUIDE_FLOOR,
         coarse_resolution_probability=COARSE_RESOLUTION_PROBABILITY,
         resolution_dither_probability=RESOLUTION_DITHER_PROBABILITY,
         interpolated_recording_probability=INTERPOLATED_RECORDING_PROBABILITY,

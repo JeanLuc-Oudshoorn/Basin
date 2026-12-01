@@ -137,6 +137,8 @@ generated as LGBM / RF. Notes as under the baseline table.
 | 14 | Finer day lengths in all calendars (96 and 144 up, 24 and 48 down) | 0.8187 | 0.9935 | 0.7281 | 0.9895 | 6.5% / 0.1% | no (no gain) |
 | 15 | `solar_power` (reworked, weight 0.6) | 0.8206 | 0.9923 | 0.7298 | 0.9856 | 6.8% / 0.5% | yes (p95; see text) |
 | 15b | Same, daily loads 0.6 to 0.3 | 0.8207 | 0.9922 | 0.7295 | 0.9858 | 7.3% / 0.4% | no (no difference) |
+| 16 | `metered_load` 1.4 to 2.4 | 0.8232 | 0.9917 | 0.7299 | 0.9856 | 7.2% / 0.4% | no (mean up) |
+| 17 | Parameter guide (redraws unpromising models before simulating) | 0.7993 | 0.9901 | 0.7078 | 0.9844 | 1.8% / 0.0% | yes |
 
 ### #1 Stored resolution like real records (kept)
 
@@ -459,3 +461,51 @@ primary one.
 | Baseline, split by recording | 0.8246 | 0.9953 | 0.7335 | 0.9957 |
 | #12, split by recording | 0.7951 | 0.9922 | 0.7039 | 0.9856 |
 | #15, split by recording | 0.7978 | 0.9909 | 0.7043 | 0.9773 |
+
+### #16 More metered loads (not kept)
+
+After #15, electricity leads the top 5% of the held-out real tables
+(LightGBM: 339 of 604), recognised by one regular daily rhythm in the coarse
+view (correlation at a lag of 64 block means -0.24 for the surest tables,
++0.08 for typical generated ones; seasonal strength, mid-frequency power,
+short spells above the mean). `metered_load` 1.4 to 2.4: electricity 0.889
+to 0.880 and 0.802 to 0.781, but the LightGBM mean rose by 0.0026 and the
+95th percentiles hardly moved. Weight shifts have about run their course for
+the 95th percentile.
+
+### A parameter guide (built for trial #17)
+
+Drawing a causal model's parameters takes about 2.2 ms, simulating it about
+56 ms (86 ms for a finished table). A guide that predicts from the parameters
+alone how real the table will look can turn down unpromising draws before
+they cost a simulation; this is not the annealing gate, which discards most
+finished tables. `parameter_guide.py`: `model_vector` (family, profile, trend
+kind, operation, volatility, topology, cycle shape, noise family, rows,
+cycles, noise sizes, recording choices, 32 numeric parameters of the unit or
+pattern) and `ParameterGuide` (a LightGBM regression; chance to keep =
+clip(exp(strength x (prediction - centre)), floor, 1); the model is redrawn
+otherwise). `guide_train.py` rebuilds every original table of a trial from
+its seed, gives every generated table an out-of-fold P(real) (five folds
+against the real training half), and fits the guide to its log-odds.
+
+Trained on trial #15 (44,762 tables): out of fold, the guide's prediction
+ranks the tables' realism with a Spearman correlation of 0.49 (R2 0.27); the
+quarter it rates best has a mean P(real) of 0.234 against 0.140 overall.
+Settings (`PARAMETER_GUIDE`, `GUIDE_STRENGTH` 1, `GUIDE_CENTRE` -1.71, the
+guide's 90th percentile, `GUIDE_FLOOR` 0.1): the best tenth is always kept,
+the median about half the time, nothing below a tenth of the time.
+A table took 100 ms instead of 72 ms in a first timing of 80 tables; over
+the 50,000 tables of trial #17 the draw took 591 s against about 535 s
+before: about 10% slower.
+
+### #17 The parameter guide (kept)
+
+Both means fell by about 0.02, ten times the step of a weight tilt (0.8206
+to 0.7993, 0.7298 to 0.7078), both 95th percentiles fell (0.9923 to 0.9901,
+0.9856 to 0.9844), obviously generated tables 6.8% to 1.8%, and every source
+improved. Split by recording: means 0.7978 to 0.7716 and 0.7043 to 0.6795,
+95th percentiles 0.9909 to 0.9874 and 0.9773 to 0.9759. Kept. The guide
+belongs to the generator it was trained on: after changes elsewhere it
+should be trained again (`guide_train.py` on a fresh trial). The annealing
+generator's main-generator share inherits the guide through the runner's
+settings.

@@ -1,0 +1,178 @@
+"""Train the parameter guide of the training generator from a blind-spot trial.
+
+    python src/13_dataset_similarity/guide_train.py vectors --name T --seed 11
+    python src/13_dataset_similarity/guide_train.py oof --name T
+    python src/13_dataset_similarity/guide_train.py fit --name T
+
+`vectors` rebuilds the causal model of every original table of trial T from
+its seed (the sample's seeds and trend quota are reproducible) and stores its
+parameter vector (parameter_guide.model_vector). `oof` gives every usable
+generated table an out-of-fold P(real) (LightGBM, real training half against
+the other folds of generated tables). `fit` trains a LightGBM regression from
+the vector to the log-odds of that probability, reports how well it predicts
+on tables it has not seen, and writes the guide to
+src/01_data_generation/parameter_guide/guide.txt.
+
+The trial must have been drawn with the generator as it is now.
+"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import argparse
+import json
+import math
+from concurrent.futures import ProcessPoolExecutor
+
+import numpy as np
+import pandas as pd
+from blind_spots import FEATURE_NAMES, GENERATION, OUTPUT, SHAPE, SHORT, WINDOW, log
+
+GUIDE = GENERATION / "parameter_guide"
+
+
+def rebuild(jobs):
+    sys.path.insert(0, str(GENERATION))
+    from blind_spots import worker_generator
+    from parameter_guide import model_vector
+
+    generator = worker_generator()
+    rows = []
+    for seed, trend_free in jobs:
+        generator.rng = np.random.default_rng(seed)
+        model, _ = generator._sample_accepted_model(trend_free)
+        rows.append((str(seed), model_vector(model)))
+    return rows
+
+
+def vectors(args):
+    sys.path.insert(0, str(GENERATION))
+    import generate_operational_data as runner
+
+    folder = OUTPUT / "trials" / args.name
+    tables = pd.read_parquet(folder / "tables.parquet")
+    rng = np.random.default_rng(args.seed)
+    seeds = rng.integers(0, 2**63, size=args.tables)
+    profiles = np.zeros(args.tables, dtype=bool)
+    profiles[: math.ceil(args.tables * runner.TREND_FREE_FRACTION)] = True
+    rng.shuffle(profiles)
+    jobs = [(int(s), bool(p)) for s, p in zip(seeds, profiles)]
+    blocks = [jobs[i : i + 50] for i in range(0, len(jobs), 50)]
+    with ProcessPoolExecutor(args.workers) as pool:
+        found = dict(row for part in pool.map(rebuild, blocks) for row in part)
+    original = (tables["copy"] == "original").to_numpy()
+    width = len(next(iter(found.values())))
+    matrix = np.full((len(tables), width), np.nan)
+    for i in np.flatnonzero(original):
+        matrix[i] = found[str(tables["seed"].iloc[i])]
+    np.save(folder / "guide_vectors.npy", matrix)
+    log(f"vectors: {original.sum():,} originals rebuilt")
+
+
+def oof(args):
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from blind_spot_measure import load_real, models
+
+    folder = OUTPUT / "trials" / args.name
+    index, real_features = load_real()
+    tables = pd.read_parquet(folder / "tables.parquet")
+    features = pd.read_parquet(folder / "features.parquet")
+    usable = np.flatnonzero(
+        (tables["rows"].to_numpy() >= WINDOW)
+        & (features[SHAPE[0]].notna() | features[SHORT[0]].notna()).to_numpy()
+    )
+    real_train = np.flatnonzero((index["split"] == "train").to_numpy())
+    folds = np.random.default_rng(7).integers(0, 5, len(usable))
+    score = np.full(len(tables), np.nan)
+    for fold in range(5):
+        train, test = usable[folds != fold], usable[folds == fold]
+        data = np.concatenate(
+            [
+                real_features.iloc[real_train][FEATURE_NAMES].to_numpy(),
+                features.iloc[train][FEATURE_NAMES].to_numpy(),
+            ]
+        )
+        label = np.r_[np.ones(len(real_train)), np.zeros(len(train))]
+        model = models(args.workers)["lgbm"].fit(data, label)
+        score[test] = model.predict_proba(
+            features.iloc[test][FEATURE_NAMES].to_numpy()
+        )[:, 1]
+    np.save(folder / "guide_oof.npy", score)
+    log(
+        f"oof: {np.isfinite(score).sum():,} tables scored, mean {np.nanmean(score):.4f}"
+    )
+
+
+def fit(args):
+    import lightgbm
+    from scipy.stats import spearmanr
+
+    folder = OUTPUT / "trials" / args.name
+    matrix = np.load(folder / "guide_vectors.npy")
+    score = np.load(folder / "guide_oof.npy")
+    keep = np.isfinite(score) & np.isfinite(matrix).any(axis=1)
+    x, p = matrix[keep], np.clip(score[keep], 1e-4, 1 - 1e-4)
+    y = np.log(p / (1 - p))
+    folds = np.random.default_rng(7).integers(0, 5, len(y))
+    predicted = np.zeros(len(y))
+    parameters = dict(
+        objective="regression",
+        learning_rate=0.05,
+        num_leaves=31,
+        min_data_in_leaf=40,
+        feature_fraction=0.8,
+        bagging_fraction=0.8,
+        bagging_freq=1,
+        verbose=-1,
+        seed=7,
+        num_threads=args.workers,
+    )
+    for fold in range(5):
+        booster = lightgbm.train(
+            parameters, lightgbm.Dataset(x[folds != fold], y[folds != fold]), 400
+        )
+        predicted[folds == fold] = booster.predict(x[folds == fold])
+    rho = spearmanr(predicted, y).statistic
+    r2 = 1 - np.mean((predicted - y) ** 2) / np.var(y)
+    top = predicted >= np.quantile(predicted, 0.75)
+    log(
+        f"guide: {len(y):,} tables, out-of-fold Spearman {rho:.3f}, R2 {r2:.3f}; "
+        f"mean P(real) of the predicted best quarter {p[top].mean():.4f} "
+        f"against {p.mean():.4f} overall"
+    )
+    booster = lightgbm.train(parameters, lightgbm.Dataset(x, y), 400)
+    GUIDE.mkdir(exist_ok=True)
+    booster.save_model(str(GUIDE / "guide.txt"))
+    quantiles = {
+        str(q): float(np.quantile(predicted, q)) for q in (0.25, 0.5, 0.75, 0.9)
+    }
+    (GUIDE / "guide.json").write_text(
+        json.dumps(
+            {
+                "trial": args.name,
+                "tables": int(len(y)),
+                "spearman": float(rho),
+                "r2": float(r2),
+                "predicted_quantiles": quantiles,
+            },
+            indent=2,
+        )
+    )
+    log(f"guide written to {GUIDE}; predicted log-odds quantiles {quantiles}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("step", choices=("vectors", "oof", "fit"))
+    parser.add_argument("--name", required=True)
+    parser.add_argument("--seed", type=int, default=11)
+    parser.add_argument("--tables", type=int, default=50000)
+    parser.add_argument("--workers", type=int, default=10)
+    args = parser.parse_args()
+    {"vectors": vectors, "oof": oof, "fit": fit}[args.step](args)
+
+
+if __name__ == "__main__":
+    main()

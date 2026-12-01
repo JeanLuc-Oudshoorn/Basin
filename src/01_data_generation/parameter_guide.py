@@ -1,0 +1,236 @@
+"""A guide that steers which causal models are simulated, before simulating.
+
+Drawing a causal model's parameters takes about 2 ms; simulating it takes
+about 85 ms. A small LightGBM model predicts, from the parameters alone, how
+real the resulting table will look (the log-odds of P(real | generated),
+learned from the blind-spot measure). A drawn model is kept with a chance
+that grows with that prediction, and redrawn otherwise, so that the tables
+that are simulated lean towards the kinds real records hold. Every kind keeps
+a floor chance: nothing becomes impossible.
+
+`model_vector` turns a sampled model into numbers; it reads only the model,
+so it works before simulation. The guide itself is a LightGBM text file.
+"""
+
+import math
+
+import numpy as np
+
+FAMILIES = (
+    "none",
+    "relay",
+    "pid",
+    "batch",
+    "step_response",
+    "totalizer",
+    "stick_slip",
+    "interlock",
+    "coupled_storage",
+    "rotating_machine",
+    "held_value",
+    "daily_load",
+    "daylight",
+    "duty_cycle",
+    "random_walk",
+    "smooth_drift",
+    "counts",
+    "staircase",
+    "oscillation",
+    "resource_use",
+    "program_cycle",
+    "setpoint_schedule",
+    "metered_load",
+    "coarse_reading",
+    "solar_power",
+    "rig_cycle",
+)
+PROFILES = ("none", "clean", "low", "moderate", "noisy", "exact")
+TRENDS = (
+    "none",
+    "linear",
+    "accelerating",
+    "decelerating",
+    "broken",
+    "multiplicative",
+    "saturating",
+    "exponential_wear",
+    "onset",
+    "logistic",
+    "maintenance_sawtooth",
+    "level_shifts",
+)
+OPERATIONS = ("none", "shutdown", "reset", "episode")
+VOLATILITY = ("none", "growth", "cyclic", "regime", "bursts")
+TOPOLOGIES = ("sparse", "fork", "diamond", "dense")
+SHAPES = (
+    "none",
+    "harmonics",
+    "sine",
+    "pulse",
+    "sawtooth",
+    "triangle",
+    "full_rectified",
+    "half_rectified",
+    "parabolic",
+    "multi_peak",
+    "random_spectrum",
+)
+NOISES = (
+    "normal",
+    "student_t",
+    "laplace",
+    "uniform",
+    "skewed",
+    "poisson",
+    "beta",
+    "weibull",
+    "quantization",
+    "perlin",
+    "pink",
+    "brown",
+    "student_t_mixture",
+    "normal_mixture",
+    "heterogeneous_mixture",
+    "contamination",
+)
+ARTIFACTS = (
+    "damping",
+    "noise",
+    "quantize",
+    "clip",
+    "deadband",
+    "hold",
+    "stuck",
+    "spikes",
+    "dropout",
+    "drift",
+    "recalibration",
+    "interpolated",
+)
+# Numeric parameters of the units and patterns that the vector carries
+# (missing ones are NaN): the knobs with the most say over a table's look.
+PLANT_KEYS = (
+    "output_gain",
+    "load_coupling",
+    "load_width",
+    "load_tau",
+    "process_noise",
+    "period",
+    "noise",
+    "noise_memory",
+    "levels",
+    "base",
+    "day_spread",
+    "drift",
+    "power",
+    "day_fraction",
+    "on_time",
+    "off_time",
+    "dwell",
+    "rate",
+    "busy",
+    "exact",
+    "rest",
+    "spike_decay",
+    "timing_jitter",
+    "level_jitter",
+    "tau",
+    "dither",
+    "moves",
+    "memory",
+    "tail",
+    "ramp_share",
+    "cloud_depth",
+    "cloud_share",
+)
+
+
+def _code(value, options):
+    return float(options.index(value)) if value in options else -1.0
+
+
+def _number(value):
+    if isinstance(value, bool):
+        return float(value)
+    if isinstance(value, (int, float)):
+        return float(value)
+    if (
+        isinstance(value, list)
+        and value
+        and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value)
+    ):
+        return float(np.mean(value))
+    return math.nan
+
+
+def model_vector(model):
+    """The numbers that describe a sampled model, before it is simulated."""
+    outcome = model.get("outcome", {})
+    plant = model.get("plant", {})
+    seasons = outcome.get("seasons", [])
+    first = seasons[0] if seasons else {}
+    observation = model.get("observation", {})
+    artifacts = observation.get("artifacts", {}).get("outcome", [])
+    kinds = {a["kind"] for a in artifacts}
+    stored = next((a for a in artifacts if a["kind"] == "quantize"), {})
+    vector = [
+        _code(plant.get("family", "none"), FAMILIES),
+        _code(model.get("noise_profile", {}).get("name", "none"), PROFILES),
+        _code(outcome.get("trend", {}).get("kind", "none"), TRENDS),
+        _code(outcome.get("operation", {}).get("mode", "none"), OPERATIONS),
+        _code(outcome.get("volatility", {}).get("mode", "none"), VOLATILITY),
+        _code(model.get("topology", "sparse"), TOPOLOGIES),
+        _code(
+            first.get("fourier", {}).get("family", "harmonics") if first else "none",
+            SHAPES,
+        ),
+        _code(outcome.get("noise", {}).get("kind", "normal"), NOISES),
+        float(model.get("rows", 0)),
+        float(model.get("recorded_rows", model.get("rows", 0))),
+        float(bool(model.get("trend_free", False))),
+        float(len(seasons)),
+        float(first.get("period", 0.0)),
+        float(first.get("amplitude", 0.0)),
+        float(outcome.get("white_noise_scale", 0.0)),
+        float(outcome.get("noise", {}).get("scale", 0.0)),
+        float(outcome.get("persistence", 0.0)),
+        float(outcome.get("heteroskedasticity", 0.0)),
+        float(len(outcome.get("edges", []))),
+        float(sum(outcome.get("outcome_ar_weights", []))),
+        float("wander" in outcome),
+        float("ringing" in outcome),
+        float(bool(outcome.get("event_parent"))),
+        float(outcome.get("quantization_step", 0.0) > 0),
+        float("sensor" in outcome),
+        float(bool(observation.get("missing"))),
+        float("row_gaps" in model),
+        float(bool(observation.get("redundant"))),
+        *[float(kind in kinds) for kind in ARTIFACTS],
+        float(stored.get("levels", math.nan)),
+        float(bool(stored.get("decimal"))),
+        float(stored.get("dither", 0.0)),
+        *[_number(plant.get(key)) for key in PLANT_KEYS],
+    ]
+    return np.asarray(vector, dtype=np.float64)
+
+
+class ParameterGuide:
+    """Keep a drawn model with a chance that grows with its predicted realism.
+
+    chance = clip(exp(strength * (predicted log-odds - centre)), floor, 1)
+    """
+
+    def __init__(self, path, strength=1.0, centre=0.0, floor=0.1):
+        import lightgbm
+
+        self.booster = lightgbm.Booster(model_file=str(path))
+        self.strength, self.centre, self.floor = strength, centre, floor
+
+    def chance(self, model):
+        predicted = float(
+            self.booster.predict(model_vector(model)[None, :], num_threads=1)[0]
+        )
+        return min(
+            1.0,
+            max(self.floor, math.exp(self.strength * (predicted - self.centre))),
+        )

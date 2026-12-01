@@ -483,6 +483,10 @@ class OperationalSCMGenerator:
         resolution_levels=None,
         decimal_step_probability=0.0,
         trend_kind_weights=None,
+        parameter_guide=None,
+        guide_strength=1.0,
+        guide_centre=0.0,
+        guide_floor=0.1,
         coarse_resolution_probability=0.0,
         resolution_dither_probability=0.0,
         interpolated_recording_probability=0.0,
@@ -787,6 +791,15 @@ class OperationalSCMGenerator:
         if total <= 0:
             raise ValueError("At least one trend kind must have positive weight")
         self.trend_kind_weights = [weights[k] / total for k in kinds]
+        # A guide that redraws unpromising models before they are simulated
+        # (parameter_guide.py); None draws every model as it comes.
+        self.parameter_guide = None if parameter_guide is None else str(parameter_guide)
+        self.guide_strength = float(guide_strength)
+        self.guide_centre = float(guide_centre)
+        if not 0 < guide_floor <= 1:
+            raise ValueError("guide_floor must lie in (0, 1]")
+        self.guide_floor = float(guide_floor)
+        self._guide = None
         # Levels of stored resolution over a column's span (low, high),
         # log-uniform; None keeps measurement_layer.RESOLUTION_LEVELS.
         if resolution_levels is not None and not (
@@ -3848,12 +3861,42 @@ class OperationalSCMGenerator:
         figure.savefig(path, dpi=130)
         figure.clear()
 
+    def _guided_model(self, trend_free):
+        """A sampled model, redrawn while the parameter guide turns it down.
+
+        Drawing parameters costs about 2 ms against about 85 ms to simulate,
+        so the guide steers which models are simulated at little cost.
+        """
+        if self.parameter_guide is None:
+            return self.sample_model(trend_free=trend_free)
+        if self._guide is None:
+            try:
+                from .parameter_guide import ParameterGuide
+            except ImportError:
+                from parameter_guide import ParameterGuide
+            self._guide = ParameterGuide(
+                self.parameter_guide,
+                self.guide_strength,
+                self.guide_centre,
+                self.guide_floor,
+            )
+        for _ in range(50):
+            model = self.sample_model(trend_free=trend_free)
+            if self.rng.random() < self._guide.chance(model):
+                return model
+        return model
+
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        state["_guide"] = None  # Loaded again in each worker process.
+        return state
+
     def _sample_accepted_model(self, trend_free, progress=None, completed=0):
         """Accept moderate trends too; linear and shape R-squared are distinct."""
         for attempt in range(100):
             if progress:
                 progress.update(completed)
-            model = self.sample_model(trend_free=trend_free)
+            model = self._guided_model(trend_free)
             clean = self._simulate_process(model)
             # Screen the process itself on the rows that will be recorded;
             # sensor artifacts and missing values are applied after acceptance.
