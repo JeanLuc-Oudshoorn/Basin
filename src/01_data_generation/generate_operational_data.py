@@ -108,7 +108,7 @@ SEASONAL_SHAPE_DRIFT_PROBABILITY = 0.15  # Smoothly evolve between two sampled s
 # defaults. Existing amplitude, cyclic timing and alternating peaks still apply.
 FOURIER_WEIGHTS = {
     "sine": 1,
-    "pulse": 2,
+    "pulse": 4,  # Was 2: pulse-shaped cycles look most like real ones.
     "sawtooth": 1,
     "triangle": 1,
     "full_rectified": 1,
@@ -267,7 +267,9 @@ PLANT_WEIGHTS = {
 REDUNDANT_SENSOR_PROBABILITY = 0.12  # Per table: 1-2 extra sensors on a signal.
 MEASUREMENT_PROBABILITY = 0.2  # 20% per continuous column: 1-3 sensor artifacts.
 ARTIFACT_WEIGHTS = {}  # noise/quantize/clip/deadband/hold/stuck/spikes/dropout/...
-MISSINGNESS_PROBABILITY = 0.15  # Per table: one missing-value mechanism (NaN).
+MISSINGNESS_PROBABILITY = (
+    0.06  # Per table: one missing-value mechanism (NaN); was 0.15.
+)
 # mcar: independent of all values. mar: depends on an observed column, the clock
 # or the previous reading. structural: periodic gaps, slower sampling, late
 # start, early end, whole-logger outage, out-of-range values not reported.
@@ -326,7 +328,9 @@ COARSE_COPY_PROBABILITY = 0.03  # Extra thinned copy, only for originals with >5
 AGGREGATE_COPY_PROBABILITY = (
     0.03  # One causal min/max/mean copy; windows 2-5, >512 rows.
 )
-SIGN_INVERSION_PROBABILITY = 0.05  # Extra copy negating all values except time_index.
+SIGN_INVERSION_PROBABILITY = (
+    0.02  # Extra copy negating all values except time_index; was 0.05.
+)
 # Tables of the simplest shapes, a fixed number per run on top of NUM_TABLES
 # (basic_shapes.py). Each holds one exact shape, without noise or covariates.
 # 0 writes none. The causal model now makes these shapes itself, in tables

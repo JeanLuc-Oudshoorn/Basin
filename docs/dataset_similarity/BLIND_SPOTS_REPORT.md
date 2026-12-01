@@ -130,6 +130,7 @@ generated as LGBM / RF. Notes as under the baseline table.
 | 7 | Noise profiles: exact 8%->3%, clean 40%->25%, moderate 18%->26%, noisy 8%->22% (on #3) | 0.8327 | 0.9944 | 0.7403 | 0.9901 | 14.1% / 0.7% | yes |
 | 8 | Broad family weights tilted by their density ratio | 0.8303 | 0.9944 | 0.7383 | 0.9898 | 12.3% / 0.6% | yes |
 | 9 | Second tilt (square root), noise profiles, lifecycle trends 35%->50%, multiplicative 22%->15% | 0.8284 | 0.9941 | 0.7375 | 0.9902 | 11.0% / 0.3% | yes |
+| 10 | Parameter evidence: fewer missing values and sign-inverted copies, metered knots and 96-point days, long programs, pulse cycles | 0.8243 | 0.9937 | 0.7321 | 0.9898 | 7.9% / 0.2% | yes |
 
 ### #1 Stored resolution like real records (kept)
 
@@ -308,3 +309,40 @@ the lowest (0.67 to 0.79): `LIFECYCLE_TREND_PROBABILITY` 0.35 to 0.5,
 `MULTIPLICATIVE_TREND_PROBABILITY` 0.22 to 0.15. Means 0.8303 to 0.8284 and
 0.7383 to 0.7375, 95th percentiles unchanged on average, obviously generated
 12.3% to 11.0%. Kept.
+
+### #10 Evidence from the parameters of each table (kept)
+
+From trial #9 on, every sampled table records its unit's or pattern's
+parameters. The density ratio p/(1-p) against each parameter, per family
+(groups of at least 30 tables; 1 is the average):
+
+- Tables with missing values: 0.4 to 0.5 in every family. The real tables
+  have no gaps by construction; 15% of the generated ones had them.
+- Sign-inverted copies: 0.64 to 0.75.
+- Metered loads: 96-point days 1.01, other day lengths 0.23 to 0.43;
+  knotted day profiles 1.21, the occupied-day block 0.37.
+- Programs: shorter than 61 points 0.48, longer than 191 points 1.1 to 1.2.
+- Plain causal-model outcomes: pulse-shaped cycles 1.98, other shapes 0.7 to
+  0.9; linear, accelerating and decelerating trends 0.56 to 0.67, level
+  shifts 1.81.
+
+Changes, all reductions or shifts, nothing removed: missing values 15% to 6%
+of the tables, sign-inverted copies 5% to 2%, metered loads with the
+occupied-day block 60% to 25% and the 96-point day weight 5 to 8, programs
+shorter than 60 points 25% to 10% (calendar lengths 15% to 10%), the pulse
+cycle shape weight 2 to 4. Means 0.8284 to 0.8243 and 0.7375 to 0.7321, both
+95th percentiles a little lower, obviously generated 11.0% to 7.9%. Kept.
+
+Missing values matter for a model in use; 6% of the tables still have them.
+
+### Where the 95th percentile comes from
+
+The top 5% of the held-out real tables (about 604) by LightGBM on trial #9:
+electricity 345, solar 148, hydraulic 88, the rest scattered; by the forest:
+solar 214, hydraulic 156, electricity 152, MDS 54. But even with the four
+largest clusters (solar, hydraulic, electricity, MetroPT3) taken out of the
+held-out set altogether, the 95th percentile would only fall to 0.985
+(LightGBM) and 0.971 (forest): every source has a tail of tables the
+classifier is nearly sure of. A 95th percentile of 0.60 to 0.75 needs
+generated tables near nearly every real table; hand-made families and
+weight shifts lower the mean, but are unlikely to get there.

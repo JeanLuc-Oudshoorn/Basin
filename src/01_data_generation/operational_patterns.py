@@ -444,9 +444,9 @@ def _sample_program_cycle(rng, rows):
     count = int(rng.integers(2, 9))
     longest = max(12.0, min(1000.0, rows / 1.5))
     draw = rng.random()
-    if draw < 0.15:
+    if draw < 0.1:
         period = _cycle(rng, rows)
-    elif draw < 0.4:
+    elif draw < 0.2:
         period = _log_uniform(rng, 12, min(60.0, longest))
     else:
         # Most programs take a while: a test-rig cycle, a compressor's run.
@@ -559,7 +559,7 @@ def _sample_setpoint_schedule(rng, rows):
 
 
 # Day lengths of metered loads: 15-minute metering is the common case.
-METER_DAYS = {96: 5.0, 24: 1.0, 48: 1.0, 144: 1.5, 288: 1.0}
+METER_DAYS = {96: 8.0, 24: 1.0, 48: 1.0, 144: 1.5, 288: 1.0}
 # Patterns that store their own reading (a meter's resolution) and are not
 # damped, interpolated or rounded again by the recording layer.
 OWN_STORAGE = ("metered_load", "coarse_reading", "solar_power", "rig_cycle")
@@ -579,7 +579,7 @@ def _sample_metered_load(rng, rows):
     return {
         "period": float(rng.choice(lengths, p=weights / weights.sum())),
         "offset": float(rng.uniform(0, 1)),
-        "profile": _profile(rng, block=0.6),
+        "profile": _profile(rng, block=0.25),
         # Night load against the day's full load.
         "base": float(rng.uniform(0.05, 0.6)),
         "day_spread": _log_uniform(rng, 0.005, 0.12),
