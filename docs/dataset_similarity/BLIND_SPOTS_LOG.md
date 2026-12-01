@@ -39,6 +39,8 @@ Tool: `src/13_dataset_similarity/blind_spots.py` (steps `real`, `sample`,
 | Baseline, seed 1 | 0.8734 | 0.9972 | 0.9638 | 0.9812 | |
 | Baseline, seed 2 | 0.8731 | 0.9975 | 0.9636 | 0.9817 | |
 | 1. Coarse resolution and instrument noise | 0.8667 | 0.9972 | 0.9571 | 0.9795 | yes |
+| 2. Operating programs (first form), on 1 | 0.8676 | 0.9973 | 0.9562 | 0.9802 | no |
+| 3. Setpoint lines and steps, no basic tables, on 1 | 0.8667 | 0.9971 | 0.9565 | 0.9797 | yes (not worse) |
 
 ### Baseline: what gives real tables away
 
@@ -66,3 +68,30 @@ the columns with a stored resolution have 2 to 40 levels
 (`COARSE_RESOLUTION_PROBABILITY`), and 40% get instrument noise of 0.15 to 1.2
 stored steps before rounding (`RESOLUTION_DITHER_PROBABILITY`). Mean 0.8734 to
 0.8667; MDS 0.921 to 0.890, tablet compression 0.890 to 0.848.
+
+### 2. Operating programs, first form (discarded)
+
+A new pattern `program_cycle`: a machine's program of phases (set levels
+reached by a step, sometimes with a spike, a ramp or a settling curve),
+repeated cycle after cycle, often exactly. Weight 0.8 put it in 7% of the
+tables. Mean 0.8676 (+0.0009): no gain. Against the hydraulic rig its tables
+differed in ways that can be put right: the rest phase was often not the
+lowest level (floor rest share 0.016 against 0.12), cycles were short (a
+median of 22 points where hydraulic and MetroPT3 run 100 to 600), and 35% had
+no noise at all, where the rig's plateaus carry a little. The code stays at
+weight 0 for a second form.
+
+### 3. Setpoint lines and steps from the causal model (kept)
+
+The user's wish: the generator should make plain lines and single steps
+itself, instead of a fixed number of extra tables per run. A new pattern
+`setpoint_schedule`, a value someone sets: a level line (20%), one change
+that never goes back (35%), a straight ramp over the whole table or with a
+hold before or after it (25%), or two to four changes with long holds (20%).
+60% have no noise and are recorded as set (neither damped nor rounded);
+constant outcomes are allowed for this pattern only. Weight 0.25 (about 2% of
+the tables; the basic tables were 0.35% of a run). The basic-table counts are
+now 0 (`basic_shapes.py` stays for annealing recipes). These shapes are rare in
+real tables (near-flat 0.9% of real tables against 0.4% generated, single steps
+under 0.1% on both sides), so the change was held to "not worse" rather than
+"better": mean 0.8667 (unchanged), 95th percentile 0.9971 (-0.0001).

@@ -200,6 +200,102 @@ class RecordingTests(unittest.TestCase):
         stored = _apply_artifacts(self.clean, [spec], np.random.default_rng(1))
         self.assertLess(len(np.unique(stored)), 40)
 
+    def test_instrument_noise_makes_a_coarse_reading_flicker(self):
+        quiet = 5.0 + 0.01 * np.random.default_rng(2).normal(size=LENGTH)
+        spec = {"kind": "quantize", "levels": 3.0, "phase": 0.5, "dither": 0.8}
+        stored = _apply_artifacts(quiet, [spec], np.random.default_rng(1))
+        levels = np.unique(stored)
+        self.assertGreaterEqual(len(levels), 2)
+        self.assertLessEqual(len(levels), 8)
+        # It moves often, and back and forth between neighbouring levels.
+        self.assertGreater((np.diff(stored) != 0).mean(), 0.2)
+
+    def test_coarse_resolution_and_instrument_noise_are_settings(self):
+        columns = [{"name": "outcome", "discrete": False}]
+        base = {
+            "next_index": 1,
+            "redundant_sensor_probability": 0.0,
+            "measurement_probability": 0.0,
+            "resolution_probability": 1.0,
+            "artifact_weights": {"noise": 1.0},
+            "missingness_probability": 0.0,
+            "missingness_weights": {"mcar": 1.0},
+        }
+        for seed in range(20):
+            plain = sample_observation(np.random.default_rng(seed), columns, base)
+            (stored,) = plain["artifacts"]["outcome"]
+            self.assertNotIn("dither", stored)
+            self.assertGreaterEqual(stored["levels"], 6)
+        settings = {
+            **base,
+            "coarse_resolution_probability": 1.0,
+            "resolution_dither_probability": 1.0,
+        }
+        for seed in range(20):
+            drawn_spec = sample_observation(
+                np.random.default_rng(seed), columns, settings
+            )
+            (stored,) = drawn_spec["artifacts"]["outcome"]
+            self.assertLessEqual(stored["levels"], 40)
+            self.assertGreater(stored["dither"], 0)
+
+
+class SetpointAndProgramTests(unittest.TestCase):
+    def test_a_quiet_setpoint_is_a_line_a_single_step_or_a_ramp(self):
+        seen = set()
+        for seed in range(60):
+            spec = drawn("setpoint_schedule", seed, noise=0.0)
+            values = signal(spec)
+            moves = np.flatnonzero(np.diff(values) != 0)
+            seen.add(spec["form"])
+            if spec["form"] == "flat":
+                self.assertEqual(len(moves), 0)
+            elif spec["form"] == "step":
+                # One jump, and it never goes back.
+                self.assertEqual(len(moves), 1)
+            elif spec["form"] == "slope" and spec["ramp"] == "whole":
+                bend = np.diff(values, 2)
+                self.assertLess(np.abs(bend).max(), 1e-9)
+        self.assertEqual(seen, {"flat", "step", "slope", "changes"})
+
+    def test_an_exact_quiet_program_repeats_to_the_last_digit(self):
+        found = 0
+        for seed in range(40):
+            spec = drawn("program_cycle", seed, noise=0.0)
+            if not spec["exact"] or spec["period"] != round(spec["period"]):
+                continue
+            period = int(spec["period"])
+            if period > LENGTH // 3:
+                continue
+            values = signal(spec, drive=1 + 0.5 * np.sin(np.arange(LENGTH) / 50))
+            np.testing.assert_array_equal(values[period:], values[:-period])
+            found += 1
+        self.assertGreater(found, 3)
+
+    def test_a_program_does_not_look_ahead(self):
+        for seed in range(10):
+            spec = drawn("program_cycle", seed)
+            drive = np.ones(LENGTH)
+            later = drive.copy()
+            later[1200:] = 2.5
+            np.testing.assert_array_equal(
+                signal(spec, drive=drive)[:1200], signal(spec, drive=later)[:1200]
+            )
+
+    def test_a_program_rests_at_its_floor(self):
+        for seed in range(40):
+            spec = drawn("program_cycle", seed, level_jitter=0.0)
+            if spec["rest"] < 0:
+                continue
+            values = signal(spec)
+            floor = spec["levels"][spec["rest"]]
+            self.assertTrue(all(level >= floor for level in spec["levels"]))
+            # Stopped at once (a ramp or a coast-down only approaches it), and
+            # then read without noise: exactly at the floor.
+            stopped = spec["transitions"][spec["rest"]] == "step"
+            if stopped and (spec["noise"] == 0 or spec["rest_quiet"]):
+                self.assertGreater((values == floor).mean(), 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

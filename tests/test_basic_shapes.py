@@ -142,13 +142,15 @@ class BasicShapeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unknown shapes"):
                 shapes.write_run_tables(temporary, {"wave": 1}, 7, "abc123")
 
-    def test_the_training_generator_asks_for_basic_tables(self):
+    def test_the_training_generator_makes_basic_shapes_itself(self):
         import generate_operational_data as settings
 
         counts = settings.basic_table_counts()
         self.assertEqual(set(counts), set(shapes.ALL_SHAPES))
-        self.assertEqual(counts["flat"] + counts["slope"], 1000)
-        self.assertEqual(counts["step"], 2000)
+        self.assertTrue(all(count >= 0 for count in counts.values()))
+        # Level lines, single steps and ramps come from the causal model's
+        # setpoint pattern instead of a fixed number of extra tables.
+        self.assertGreater(settings.PLANT_WEIGHTS["setpoint_schedule"], 0)
 
     def test_unknown_shapes_are_refused(self):
         with self.assertRaisesRegex(ValueError, "Unknown shape"):

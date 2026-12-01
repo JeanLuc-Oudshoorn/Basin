@@ -111,6 +111,9 @@ _EXPORTS = {
     **{pattern: {"driver": 0.35, "companion": 0.5} for pattern in DRIVER_SPREAD},
     "duty_cycle": {"status": 0.4, "companion": 0.5},
 }
+# Patterns whose recorded outcome may be one constant value (a setpoint that
+# is never changed in the recorded rows): exempt from the constant rejection.
+CONSTANT_ALLOWED = ("setpoint_schedule",)
 
 
 def _log_uniform(rng, low, high):

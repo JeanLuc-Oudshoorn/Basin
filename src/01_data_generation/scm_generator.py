@@ -96,6 +96,7 @@ try:
     )
     from .operational_patterns import TREND_SPREAD
     from .plant_mechanisms import (
+        CONSTANT_ALLOWED,
         DEFAULT_PLANT_WEIGHTS,
         LIFECYCLE_KINDS,
         lifecycle_path,
@@ -115,6 +116,7 @@ except ImportError:
     )
     from operational_patterns import TREND_SPREAD
     from plant_mechanisms import (
+        CONSTANT_ALLOWED,
         DEFAULT_PLANT_WEIGHTS,
         LIFECYCLE_KINDS,
         lifecycle_path,
@@ -2341,8 +2343,12 @@ class OperationalSCMGenerator:
                 model["plant"] = plant
                 next_index += len(plant["exports"])
         # A random walk stays one in the record: a response time would make
-        # its next change predictable from its last.
-        walk = model.get("plant", {}).get("family") == "random_walk"
+        # its next change predictable from its last. A noise-free setpoint is
+        # recorded as it was set: neither damped nor rounded.
+        plant = model.get("plant", {})
+        walk = plant.get("family") == "random_walk" or (
+            plant.get("family") == "setpoint_schedule" and not plant.get("noise")
+        )
         columns = [{"name": "outcome", "discrete": False, "exact": walk}]
         columns += [
             {"name": n["name"], "discrete": n["kind"] not in ("process", "formula")}
@@ -3789,7 +3795,10 @@ class OperationalSCMGenerator:
             window = recorded_window(clean, model.get("recorded_rows"))
             score = self.trend_score(window)
             strength = self.trend_strength(window, model)
-            if self.reject_constant_outcome:
+            if (
+                self.reject_constant_outcome
+                and model.get("plant", {}).get("family") not in CONSTANT_ALLOWED
+            ):
                 # Nothing to learn from a flat line, and variation below
                 # float32 resolution turns into rounding noise downstream.
                 y = window["outcome"].to_numpy()

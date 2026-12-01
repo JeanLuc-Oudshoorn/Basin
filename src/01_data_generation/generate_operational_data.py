@@ -236,6 +236,11 @@ PLANT_WEIGHTS = {
     "staircase": 0.4,
     "oscillation": 0.2,
     "resource_use": 0.5,
+    # A machine's operating program, repeated cycle after cycle (often exactly).
+    "program_cycle": 0.0,
+    # A setpoint: a level line, one change that never goes back, a straight
+    # ramp, or a few changes with long holds; 60% without any noise.
+    "setpoint_schedule": 0.25,
 }
 # Recording layer, applied after simulation (see measurement_layer.py).
 REDUNDANT_SENSOR_PROBABILITY = 0.12  # Per table: 1-2 extra sensors on a signal.
@@ -290,12 +295,14 @@ AGGREGATE_COPY_PROBABILITY = (
 )
 SIGN_INVERSION_PROBABILITY = 0.05  # Extra copy negating all values except time_index.
 # Tables of the simplest shapes, a fixed number per run on top of NUM_TABLES
-# (basic_shapes.py). Each holds one exact shape, without noise or covariates:
-# the causal model never makes these on their own. 0 writes none.
-BASIC_FLAT_TABLES = 200  # A level line.
-BASIC_SLOPE_TABLES = 800  # A straight line at a slope, half up and half down.
-BASIC_STEP_TABLES = 2000  # A level line with one jump, up and down in turn.
-BASIC_CYCLE_TABLES = 20000  # One shape repeated exactly, 8 to 1,000 rows long.
+# (basic_shapes.py). Each holds one exact shape, without noise or covariates.
+# 0 writes none. The causal model now makes these shapes itself, in tables
+# with covariates: the patterns setpoint_schedule (level lines, single steps,
+# straight ramps) and program_cycle (cycles repeated exactly) above.
+BASIC_FLAT_TABLES = 0  # A level line (was 200).
+BASIC_SLOPE_TABLES = 0  # A straight line at a slope (was 800).
+BASIC_STEP_TABLES = 0  # A level line with one jump (was 2,000).
+BASIC_CYCLE_TABLES = 0  # One shape repeated exactly (was 20,000).
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))

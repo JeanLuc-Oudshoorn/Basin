@@ -23,6 +23,12 @@ fitted to, or copied from, a recorded series.
                  cycle: rotation, breathing, pulsation
   resource_use   how busy a shared resource is: a noisy level that cannot go below
                  zero, with bursts, sometimes idle, sometimes at its limit
+  program_cycle  a machine's operating program, run cycle after cycle: phases of
+                 set levels reached by a step (sometimes with a spike), a ramp or a
+                 settling curve; often every cycle is the same to the last digit
+  setpoint_schedule  a value someone sets: held as a level line, changed once
+                 and never back, moved along a straight ramp, or changed a few
+                 times with long holds; often exactly, without any noise
 """
 
 import math
@@ -41,6 +47,8 @@ PATTERNS = (
     "staircase",
     "oscillation",
     "resource_use",
+    "program_cycle",
+    "setpoint_schedule",
 )
 # Patterns that can ride on a trend (a growing load, a drifting setpoint),
 # with the usual spread of their signal: a trend is sized against it.
@@ -52,6 +60,7 @@ TREND_SPREAD = {
     "staircase": 2.0,
     "oscillation": 1.0,
     "resource_use": 0.5,
+    "program_cycle": 0.6,
 }
 # What lies behind a pattern's signal before noise and recording: a setpoint,
 # a schedule, a rate, a running state. It can be recorded as a channel of its
@@ -67,6 +76,8 @@ DRIVER_SPREAD = {
     "staircase": 2.0,
     "oscillation": 1.0,
     "resource_use": 0.5,
+    "program_cycle": 0.6,
+    "setpoint_schedule": 1.0,
 }
 # Patterns whose direction has a meaning: a count or a generation is not negative.
 UPRIGHT = ("daylight", "counts", "resource_use")
@@ -376,7 +387,119 @@ def _sample_family(rng, rows, family):
             "idle_below": 0.0 if rng.random() < 0.7 else float(rng.uniform(0.3, 1.2)),
             "limit": 0.0 if rng.random() < 0.75 else float(rng.uniform(1.5, 6)),
         }
+    if family == "program_cycle":
+        return _sample_program_cycle(rng, rows)
+    if family == "setpoint_schedule":
+        return _sample_setpoint_schedule(rng, rows)
     raise ValueError(f"Unknown operational pattern: {family}")
+
+
+def _sample_program_cycle(rng, rows):
+    """An operating program: the phases of one cycle and how cycles differ."""
+    count = int(rng.integers(2, 9))
+    longest = max(12.0, min(1000.0, rows / 1.5))
+    draw = rng.random()
+    if draw < 0.15:
+        period = _cycle(rng, rows)
+    elif draw < 0.4:
+        period = _log_uniform(rng, 12, min(60.0, longest))
+    else:
+        # Most programs take a while: a test-rig cycle, a compressor's run.
+        period = _log_uniform(rng, min(60.0, longest), longest)
+    # A whole number of points per cycle, as with a clock or a fixed program:
+    # without variation every repetition then holds the very same values.
+    if rng.random() < 0.8:
+        period = float(max(12, round(period)))
+    levels = rng.uniform(-1.0, 1.5, count)
+    rest = -1
+    if rng.random() < 0.55:
+        # One phase is a rest: the machine is off, at its floor (often zero)
+        # and below every working level.
+        levels = rng.uniform(0.3, 1.5, count)
+        rest = int(rng.integers(count))
+        levels[rest] = 0.0 if rng.random() < 0.7 else -float(rng.uniform(0.1, 1.0))
+    if np.ptp(levels) < 0.2:
+        levels[0] = levels[0] + 0.5
+    transitions = rng.choice(["step", "ramp", "settle"], count, p=[0.5, 0.25, 0.25])
+    exact = bool(rng.random() < 0.4)
+    return {
+        "period": period,
+        "offset": float(rng.uniform(0, 1)),
+        "durations": rng.dirichlet(np.full(count, rng.uniform(0.5, 3.0))).tolist(),
+        "levels": levels.tolist(),
+        "transitions": transitions.tolist(),
+        # A ramp takes this share of its phase; a settling curve this time
+        # constant, in points.
+        "ramp_share": rng.uniform(0.1, 1.0, count).tolist(),
+        "tau": [_log_uniform(rng, 0.5, 30) for _ in range(count)],
+        # A spike on arrival (inrush, pressure peak), in units of the step.
+        "spike": [
+            float(rng.uniform(0.2, 2.0)) if rng.random() < 0.3 else 0.0
+            for _ in range(count)
+        ],
+        "spike_decay": float(rng.uniform(0.3, 0.9)),
+        # Every cycle the same: no timing, level or demand differences.
+        "exact": exact,
+        "timing_jitter": 0.0
+        if exact or rng.random() < 0.4
+        else _log_uniform(rng, 0.003, 0.1),
+        "level_jitter": 0.0
+        if exact or rng.random() < 0.4
+        else _log_uniform(rng, 0.002, 0.1),
+        "pause_chance": 0.0
+        if exact or rng.random() < 0.8
+        else float(rng.uniform(0.02, 0.2)),
+        "pause_length": _log_uniform(rng, 0.2, 3.0),
+        "load_gain": 0.0
+        if exact or rng.random() < 0.5
+        else float(rng.uniform(0.1, 1.0)),
+        "noise": 0.0 if rng.random() < 0.3 else _log_uniform(rng, 0.003, 0.1),
+        # Noise that grows with the level: busy phases are rough, rests calm.
+        "noise_with_level": bool(rng.random() < 0.4),
+        # The rest phase, and whether the sensor then reads it without noise.
+        "rest": rest,
+        "rest_quiet": bool(rng.random() < 0.6),
+        "noise_memory": 0.0
+        if rng.random() < 0.5
+        else float(1 - _log_uniform(rng, 0.01, 0.6)),
+    }
+
+
+# Forms of a setpoint schedule: a level line, one change that never goes
+# back, a straight ramp (with a hold before or after it), a few changes.
+SETPOINT_FORMS = {"flat": 0.2, "step": 0.35, "slope": 0.25, "changes": 0.2}
+
+
+def _sample_setpoint_schedule(rng, rows):
+    """When and how a setpoint changes. Times count back from the end."""
+    names = list(SETPOINT_FORMS)
+    weights = np.array(list(SETPOINT_FORMS.values()))
+    form = str(rng.choice(names, p=weights / weights.sum()))
+    count = {"flat": 0, "step": 1, "slope": 1}.get(form, int(rng.integers(2, 5)))
+    # A ramp runs over the whole table, or part of it with a hold on one side.
+    ramp = (
+        str(rng.choice(["whole", "then_hold", "after_hold"], p=[0.5, 0.25, 0.25]))
+        if form == "slope"
+        else "none"
+    )
+    return {
+        "form": form,
+        "span": int(rows),
+        # Where the changes are, as shares of the table counted from its end.
+        "at": np.sort(rng.uniform(0.05, 0.95, count))[::-1].tolist(),
+        "sizes": (
+            rng.choice([-1, 1], count)
+            * np.exp(rng.uniform(np.log(0.3), np.log(3), count))
+        ).tolist(),
+        # In a schedule of a few changes, some are ramps over part of the hold.
+        "ramps": (rng.random(count) < 0.3).tolist() if form == "changes" else [],
+        "ramp_share": float(rng.uniform(0.05, 0.6)),
+        "ramp": ramp,
+        "noise": 0.0 if rng.random() < 0.6 else _log_uniform(rng, 0.001, 0.05),
+        "noise_memory": 0.0
+        if rng.random() < 0.5
+        else float(1 - _log_uniform(rng, 0.01, 0.6)),
+    }
 
 
 def sample_companion(rng, spec):
@@ -430,6 +553,8 @@ def simulate_pattern(spec, drive, rng):
         "staircase": _staircase,
         "oscillation": _oscillation,
         "resource_use": _resource_use,
+        "program_cycle": _program_cycle,
+        "setpoint_schedule": _setpoint_schedule,
     }
     if family not in simulate:
         raise ValueError(f"Unknown operational pattern: {family}")
@@ -768,6 +893,125 @@ def _oscillation(spec, drive, rng, parts):
     if spec["baseline"]:
         value = value + baseline
     return value + noise
+
+
+def _program_cycle(spec, drive, rng, parts):
+    length = len(drive)
+    period = spec["period"]
+    levels = np.asarray(spec["levels"], dtype=float)
+    count = len(levels)
+    rest = float(levels.min())
+    # Every random number first, for the whole clock: the demand decides how
+    # many cycles there are, and a later demand must not change the past.
+    most = int(length / period * 2) + 4
+    timing = rng.lognormal(0.0, spec["timing_jitter"] or 1.0, most)
+    level_shift = rng.normal(0.0, 1.0, (most, count))
+    paused = rng.random(most) < spec["pause_chance"]
+    pause = rng.lognormal(np.log(spec["pause_length"]), 0.5, most) * period
+    noise = _noise(spec, rng, length)
+    if spec["noise_memory"]:
+        memory = spec["noise_memory"]
+        noise = lfilter([math.sqrt(1 - memory**2)], [1.0, -memory], noise)
+    # Where each cycle starts, how long it runs, the idle time after it, and
+    # the demand it was started with (read when it starts: causal).
+    if period == round(period):
+        start = -float(round(spec["offset"] * period))
+    else:
+        start = -spec["offset"] * period
+    starts, spans, scales = [], [], []
+    for cycle in range(most):
+        if start >= length:
+            break
+        span = period * (timing[cycle] if spec["timing_jitter"] else 1.0)
+        where = int(min(length - 1, max(0, math.floor(start))))
+        starts.append(start)
+        spans.append(span)
+        scales.append(float(np.clip(drive[where], 0.3, 3.0)) ** spec["load_gain"])
+        start = start + span + (pause[cycle] if paused[cycle] else 0.0)
+    starts, spans, scales = np.asarray(starts), np.asarray(spans), np.asarray(scales)
+    time = np.arange(length)
+    cycle = np.searchsorted(starts, time, side="right") - 1
+    within = time - starts[cycle]
+    resting = within >= spans[cycle]
+    position = np.minimum(within / spans[cycle], 1.0 - 1e-12)
+    # The level of every phase in every cycle: active phases follow demand.
+    table = np.repeat(levels[None, :], len(starts), axis=0)
+    if spec["level_jitter"]:
+        table = table + spec["level_jitter"] * level_shift[: len(starts)]
+        if spec.get("rest", -1) >= 0:
+            table[:, spec["rest"]] = levels[spec["rest"]]
+    table = rest + (table - rest) * scales[:, None]
+    bounds = np.concatenate([[0.0], np.cumsum(spec["durations"])])
+    bounds[-1] = 1.0
+    phase = np.clip(np.searchsorted(bounds, position, side="right") - 1, 0, count - 1)
+    target = table[cycle, phase]
+    before = table[cycle, (phase - 1) % count]
+    # Points since the phase began, and the phase's length in points.
+    since = (position - bounds[phase]) * spans[cycle]
+    extent = np.maximum((bounds[phase + 1] - bounds[phase]) * spans[cycle], 1e-9)
+    kind = np.asarray(spec["transitions"])[phase]
+    ramp = np.maximum(np.asarray(spec["ramp_share"])[phase] * extent, 1e-9)
+    tau = np.asarray(spec["tau"])[phase]
+    value = np.where(
+        kind == "ramp",
+        before + (target - before) * np.minimum(1.0, since / ramp),
+        np.where(
+            kind == "settle",
+            target + (before - target) * np.exp(-since / tau),
+            target,
+        ),
+    )
+    # A spike when a working phase starts (inrush); never into the rest.
+    spike = np.asarray(spec["spike"])[phase] * (kind == "step")
+    spike = spike * (phase != spec.get("rest", -1))
+    value = value + spike * (target - before) * spec["spike_decay"] ** np.floor(since)
+    value = np.where(resting, rest, value)
+    parts["driver"] = value
+    if spec["noise"]:
+        spread = max(1e-9, float(np.ptp(levels)))
+        size = spec["noise"] * spread
+        if spec["noise_with_level"]:
+            size = size * (0.15 + np.abs(value - rest) / spread)
+        if spec.get("rest_quiet") and spec.get("rest", -1) >= 0:
+            # Off is off: the reading sits at the rest value without noise.
+            off = resting | ((phase == spec["rest"]) & (value == rest))
+            size = np.where(off, 0.0, size)
+        value = value + size * noise
+    return value
+
+
+def _setpoint_schedule(spec, drive, rng, parts):
+    length = len(drive)
+    noise = _noise(spec, rng, length)
+    if spec["noise_memory"]:
+        memory = spec["noise_memory"]
+        noise = lfilter([math.sqrt(1 - memory**2)], [1.0, -memory], noise)
+    span = min(length, spec["span"])
+    time = np.arange(length, dtype=float)
+    value = np.zeros(length)
+    if spec["form"] == "slope":
+        change = spec["sizes"][0]
+        if spec["ramp"] == "whole":
+            begin, end = length - span, length - 1
+        elif spec["ramp"] == "then_hold":
+            begin, end = length - span, length - spec["at"][0] * span
+        else:
+            begin, end = length - spec["at"][0] * span, length - 1
+        value = change * np.clip((time - begin) / max(1.0, end - begin), 0.0, 1.0)
+    else:
+        for at, size, ramped in zip(
+            spec["at"], spec["sizes"], spec["ramps"] or [False] * len(spec["at"])
+        ):
+            begin = length - at * span
+            if ramped:
+                width = max(1.0, spec["ramp_share"] * at * span / 2)
+                value = value + size * np.clip((time - begin) / width, 0.0, 1.0)
+            else:
+                value = value + size * (time >= begin)
+    parts["driver"] = value
+    if spec["noise"]:
+        value = value + spec["noise"] * noise
+    return value
 
 
 def _resource_use(spec, drive, rng, parts):
