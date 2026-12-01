@@ -128,6 +128,7 @@ generated as LGBM / RF. Notes as under the baseline table.
 | 5 | #4 + new pattern `solar_power` (0.9) + broad families x0.7 | 0.8371 | 0.9938 | 0.7433 | 0.9884 | 17.8% / 1.8% | no (means up) |
 | 6 | Broad x1.0, `metered_load` 2.2, `coarse_reading` 1.8, `solar_power` 0.9 | 0.8361 | 0.9941 | 0.7425 | 0.9880 | 16.8% / 1.4% | no (means up) |
 | 7 | Noise profiles: exact 8%->3%, clean 40%->25%, moderate 18%->26%, noisy 8%->22% (on #3) | 0.8327 | 0.9944 | 0.7403 | 0.9901 | 14.1% / 0.7% | yes |
+| 8 | Broad family weights tilted by their density ratio | 0.8303 | 0.9944 | 0.7383 | 0.9898 | 12.3% / 0.6% | yes |
 
 ### #1 Stored resolution like real records (kept)
 
@@ -278,3 +279,16 @@ which choices make real-looking tables (above 1) and which waste share:
 The mean favours the mean probability; the 95th percentile depends on the
 densest clusters, which solar plants and metered loads reach although most
 of their tables land elsewhere.
+
+### #8 Broad families tilted by evidence (kept)
+
+The broad families' weights multiplied by their tilt from the table above,
+rounded (counts 0.5 to 0.9, resource use 0.5 to 0.75, held values 1.0 to 1.4,
+PID 0.25 to 0.37, smooth drift 0.7 to 0.88, staircase 0.4 to 0.52, duty cycle
+0.4 to 0.5, small units up; random walks 0.4 to 0.25, daylight 0.3 to 0.2,
+daily loads 1.2 to 1.0, oscillations 0.2 to 0.14, rotating machines 0.1 to
+0.05, step responses 0.15 to 0.1). The real-like `metered_load` and the
+programs and setpoints were left as they were. Both means fell (0.8327 to
+0.8303, 0.7403 to 0.7383), both 95th percentiles stayed, obviously generated
+tables 14.1% to 12.3%. Kept. Nothing was removed; random walks and the other
+reduced families are still drawn.

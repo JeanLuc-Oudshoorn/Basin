@@ -220,28 +220,30 @@ PLANT_PROBABILITY = 0.85
 # each a wide prior. BROAD_FACTOR scales them all, to make room for the
 # real-like families below (blind-spot report, trial #5).
 BROAD_FACTOR = 1.0
+# Tilted by evidence (blind-spot report, trial #8): the mean density ratio
+# of each family's tables, real against generated; was before the tilt.
 BROAD_WEIGHTS = {
     "relay": 0.4,
-    "pid": 0.25,
+    "pid": 0.37,  # 0.25
     "batch": 0.2,
-    "step_response": 0.15,
-    "totalizer": 0.1,
-    "stick_slip": 0.08,
-    "interlock": 0.08,
-    "coupled_storage": 0.10,
-    "rotating_machine": 0.10,
+    "step_response": 0.1,  # 0.15
+    "totalizer": 0.15,  # 0.1
+    "stick_slip": 0.06,  # 0.08
+    "interlock": 0.12,  # 0.08
+    "coupled_storage": 0.14,  # 0.10
+    "rotating_machine": 0.05,  # 0.10
     # Patterns of recorded operational data (operational_patterns.py). They
     # take the place of a unit: the SCM outcome is their demand.
-    "held_value": 1.0,
-    "daily_load": 1.2,
-    "daylight": 0.3,
-    "duty_cycle": 0.4,
-    "random_walk": 0.4,
-    "smooth_drift": 0.7,
-    "counts": 0.5,
-    "staircase": 0.4,
-    "oscillation": 0.2,
-    "resource_use": 0.5,
+    "held_value": 1.4,  # 1.0
+    "daily_load": 1.0,  # 1.2
+    "daylight": 0.2,  # 0.3
+    "duty_cycle": 0.5,  # 0.4
+    "random_walk": 0.25,  # 0.4
+    "smooth_drift": 0.88,  # 0.7
+    "counts": 0.9,  # 0.5
+    "staircase": 0.52,  # 0.4
+    "oscillation": 0.14,  # 0.2
+    "resource_use": 0.75,  # 0.5
 }
 PLANT_WEIGHTS = {
     **{family: weight * BROAD_FACTOR for family, weight in BROAD_WEIGHTS.items()},

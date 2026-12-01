@@ -336,6 +336,38 @@ def extra_copies(generator, model, frame):
     return [(kind, part["outcome"].to_numpy(np.float32)) for kind, part in copies]
 
 
+def parameters(model):
+    """The unit's or pattern's own parameters, as plain numbers, for relating a
+    table's realism to what was drawn (`k_<name>`; lists give their mean)."""
+    found = {}
+    plant = model.get("plant", {})
+    for key, value in plant.items():
+        if key in ("exports", "companion", "seed", "family", "outcome_channel"):
+            continue
+        if isinstance(value, bool):
+            found[f"k_{key}"] = float(value)
+        elif isinstance(value, (int, float)):
+            found[f"k_{key}"] = float(value)
+        elif (
+            isinstance(value, list)
+            and value
+            and all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) for v in value
+            )
+        ):
+            found[f"k_{key}"] = float(np.mean(value))
+            found[f"k_{key}_count"] = float(len(value))
+        elif isinstance(value, str):
+            found[f"k_{key}"] = value
+        elif isinstance(value, dict) and key == "profile":
+            found["k_profile_form"] = str(value.get("form", "knots"))
+    outcome = model.get("outcome", {})
+    found["k_outcome_white"] = float(outcome.get("white_noise_scale", 0.0))
+    found["k_outcome_noise_scale"] = float(outcome.get("noise", {}).get("scale", 0.0))
+    found["k_profile_name"] = str(model.get("noise_profile", {}).get("name", ""))
+    return found
+
+
 def sample_block(jobs):
     """[(outcome, facts)] for the tables of some seeds, copies included."""
     from generator_realism import table_facts
@@ -347,6 +379,7 @@ def sample_block(jobs):
         model, frame = generator._sample_accepted_model(trend_free)
         facts = table_facts(model, frame)
         facts.update(seed=str(seed), copy="original")
+        facts.update(parameters(model))
         results.append((frame["outcome"].to_numpy(np.float32), facts))
         for kind, values in extra_copies(generator, model, frame):
             results.append((values, {**facts, "copy": kind, "rows": int(len(values))}))
