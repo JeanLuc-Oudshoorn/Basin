@@ -131,6 +131,7 @@ generated as LGBM / RF. Notes as under the baseline table.
 | 8 | Broad family weights tilted by their density ratio | 0.8303 | 0.9944 | 0.7383 | 0.9898 | 12.3% / 0.6% | yes |
 | 9 | Second tilt (square root), noise profiles, lifecycle trends 35%->50%, multiplicative 22%->15% | 0.8284 | 0.9941 | 0.7375 | 0.9902 | 11.0% / 0.3% | yes |
 | 10 | Parameter evidence: fewer missing values and sign-inverted copies, metered knots and 96-point days, long programs, pulse cycles | 0.8243 | 0.9937 | 0.7321 | 0.9898 | 7.9% / 0.2% | yes |
+| 11 | Parameter evidence, second round (trend kinds, seasonal share, sensor bounds, episodes, daily loads down, ...) | 0.8214 | 0.9938 | 0.7288 | 0.9891 | 6.3% / 0.2% | yes |
 
 ### #1 Stored resolution like real records (kept)
 
@@ -346,3 +347,25 @@ held-out set altogether, the 95th percentile would only fall to 0.985
 classifier is nearly sure of. A 95th percentile of 0.60 to 0.75 needs
 generated tables near nearly every real table; hand-made families and
 weight shifts lower the mean, but are unlikely to get there.
+
+### #11 Parameter evidence, second round (kept)
+
+On trial #10's sample: plain causal-model outcomes with pulse-shaped cycles
+1.73 (others 0.6 to 0.8), without a cycle 1.05 against 0.64 to 0.81 with one
+or two, with sensor bounds 2.4, with a process episode 1.6; broken (1.17),
+logistic (1.47) and level-shift (1.74) trends against linear and
+accelerating ones (0.64 to 0.66). Daily loads below average throughout
+(0.66). Metered loads: 96-point days 0.82 against 0.31 to 0.54, the coarsest
+meters (30 to 52 levels) 0.5. Smooth drifts with ramp-and-hold programs 1.71
+against 0.97; resource use with few bursts 1.57; staircases 1.38, smooth
+drift 1.28 and resource use 1.22 overall.
+
+Changes: pulse cycle weight 4 to 8; `SEASONAL_TABLE_PROBABILITY` 0.4 to 0.3;
+`SENSOR_BOUNDS_PROBABILITY` 0.05 to 0.12; `PROCESS_EPISODE_PROBABILITY`
+0.025 to 0.05; a new setting `trend_kind_weights` (linear 0.3 to 0.2,
+accelerating 0.15 to 0.1, broken 0.4 to 0.55); daily loads 0.86 to 0.6;
+staircases x1.17, smooth drift x1.13, resource use x1.1, held values x1.07,
+counts x0.93; metered loads' 96-point day weight 8 to 12 and meters of 50 to
+400 levels; smooth drifts with a program 40% to 60%; resource use without
+bursts 25% to 50%. Means 0.8243 to 0.8214 and 0.7321 to 0.7288, 95th
+percentiles unchanged on average, obviously generated 7.9% to 6.3%. Kept.

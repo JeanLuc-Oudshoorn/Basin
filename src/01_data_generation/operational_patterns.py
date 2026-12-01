@@ -340,7 +340,7 @@ def _sample_family(rng, rows, family):
             "scales": rng.uniform(0.3, 1.0, count).tolist(),
             "smooth": bool(rng.random() < 0.85),
             # A program of ramps and holds on top of, or instead of, the wander.
-            "program": bool(rng.random() < 0.4),
+            "program": bool(rng.random() < 0.6),
             "segment": _log_uniform(rng, 20, 500),
             "hold_share": float(rng.uniform(0.2, 0.8)),
             "program_scale": _log_uniform(rng, 0.5, 4),
@@ -410,7 +410,7 @@ def _sample_family(rng, rows, family):
             else float(1 - _log_uniform(rng, 0.02, 0.7)),
             # Bursts per point, their size in units of the usual level (with a
             # heavy tail), and how many points one takes to die away.
-            "bursts": 0.0 if rng.random() < 0.25 else _log_uniform(rng, 0.002, 0.08),
+            "bursts": 0.0 if rng.random() < 0.5 else _log_uniform(rng, 0.002, 0.08),
             "burst_size": _log_uniform(rng, 0.5, 20),
             "burst_tail": float(rng.uniform(1.3, 4.0)),
             "burst_decay": 0.0 if rng.random() < 0.4 else _log_uniform(rng, 1, 40),
@@ -559,7 +559,7 @@ def _sample_setpoint_schedule(rng, rows):
 
 
 # Day lengths of metered loads: 15-minute metering is the common case.
-METER_DAYS = {96: 8.0, 24: 1.0, 48: 1.0, 144: 1.5, 288: 1.0}
+METER_DAYS = {96: 12.0, 24: 1.0, 48: 1.0, 144: 1.5, 288: 1.0}
 # Patterns that store their own reading (a meter's resolution) and are not
 # damped, interpolated or rounded again by the recording layer.
 OWN_STORAGE = ("metered_load", "coarse_reading", "solar_power", "rig_cycle")
@@ -600,7 +600,7 @@ def _sample_metered_load(rng, rows):
         # somewhat quieter than days.
         "noise_with_load": float(rng.uniform(0.0, 0.6)),
         # The meter's resolution: levels over the usual span.
-        "levels": _log_uniform(rng, 30, 300),
+        "levels": _log_uniform(rng, 50, 400),
         "load_gain": float(rng.uniform(0.0, 0.5)),
     }
 

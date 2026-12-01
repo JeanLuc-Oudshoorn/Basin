@@ -482,6 +482,7 @@ class OperationalSCMGenerator:
         resolution_probability=0.0,
         resolution_levels=None,
         decimal_step_probability=0.0,
+        trend_kind_weights=None,
         coarse_resolution_probability=0.0,
         resolution_dither_probability=0.0,
         interpolated_recording_probability=0.0,
@@ -769,6 +770,23 @@ class OperationalSCMGenerator:
         if not 0 <= decimal_step_probability <= 1:
             raise ValueError("decimal_step_probability must lie in [0, 1]")
         self.decimal_step_probability = float(decimal_step_probability)
+        # Shares of linear, accelerating, decelerating and broken trends among
+        # trending tables that are not lifecycle or multiplicative ones.
+        kinds = ("linear", "accelerating", "decelerating", "broken")
+        weights = {
+            "linear": 0.3,
+            "accelerating": 0.15,
+            "decelerating": 0.15,
+            "broken": 0.4,
+        }
+        for kind, weight in (trend_kind_weights or {}).items():
+            if kind not in weights or not np.isfinite(weight) or weight < 0:
+                raise ValueError(f"Invalid trend_kind_weights entry: {kind}")
+            weights[kind] = float(weight)
+        total = sum(weights.values())
+        if total <= 0:
+            raise ValueError("At least one trend kind must have positive weight")
+        self.trend_kind_weights = [weights[k] / total for k in kinds]
         # Levels of stored resolution over a column's span (low, high),
         # log-uniform; None keeps measurement_layer.RESOLUTION_LEVELS.
         if resolution_levels is not None and not (
@@ -2072,7 +2090,7 @@ class OperationalSCMGenerator:
             kind = str(
                 r.choice(
                     ["linear", "accelerating", "decelerating", "broken"],
-                    p=[0.3, 0.15, 0.15, 0.4],
+                    p=self.trend_kind_weights,
                 )
             )
             if r.random() < self.multiplicative_trend_probability:

@@ -64,9 +64,7 @@ MULTIPLICATIVE_CONSTANT_SEASONALITY_PROBABILITY = (
     0.05  # Independent rare draw; no seasonal growth.
 )
 SWITCHING_PROBABILITY = 0.14  # Binary shutdown/restart or ramp-reset node.
-PROCESS_EPISODE_PROBABILITY = (
-    0.025  # One sustained run with idle start/end and gradual startup/release.
-)
+PROCESS_EPISODE_PROBABILITY = 0.05  # One sustained run with idle start/end and gradual startup/release (was 0.025).
 PROCESS_MULTILEVEL_PROBABILITY = 0.55  # Among episodes: extra operating setpoints.
 PROCESS_PRIMING_PROBABILITY = 0.30  # Small deterministic jitters before startup.
 FORMULA_COVARIATE_PROBABILITY = (
@@ -75,9 +73,7 @@ FORMULA_COVARIATE_PROBABILITY = (
 DISCRETE_COVARIATE_PROBABILITY = (
     0.25  # Additional source slots after the first continuous process.
 )
-SENSOR_BOUNDS_PROBABILITY = (
-    0.05  # Hard physical bounds, per continuous covariate and outcome; measured units.
-)
+SENSOR_BOUNDS_PROBABILITY = 0.12  # Hard physical bounds, per continuous covariate and outcome; measured units (was 0.05).
 DISCRETE_WEIGHTS = {
     "bernoulli": 0.35,
     "binary_markov": 0.35,
@@ -108,7 +104,7 @@ SEASONAL_SHAPE_DRIFT_PROBABILITY = 0.15  # Smoothly evolve between two sampled s
 # defaults. Existing amplitude, cyclic timing and alternating peaks still apply.
 FOURIER_WEIGHTS = {
     "sine": 1,
-    "pulse": 4,  # Was 2: pulse-shaped cycles look most like real ones.
+    "pulse": 8,  # Was 2: pulse-shaped cycles look most like real ones.
     "sawtooth": 1,
     "triangle": 1,
     "full_rectified": 1,
@@ -173,7 +169,7 @@ PRIOR_RANGES = {
 # Seasonality. Share of tables whose outcome has clock-driven cycles at all. In
 # the others the outcome has no seasonal term or seasonal AR anchor, and each
 # covariate keeps its cycles only with the second probability below.
-SEASONAL_TABLE_PROBABILITY = 0.4
+SEASONAL_TABLE_PROBABILITY = 0.3  # Was 0.4.
 NONSEASONAL_COVARIATE_SEASON_PROBABILITY = 0.15
 FORCED_SEASON_PROBABILITY = 0.85  # Seasonal tables: add a cycle if none was drawn.
 CALENDAR_GATE_PROBABILITY = 0.15  # Per season: reduced "rest day" cycles (5+2 etc.).
@@ -207,6 +203,14 @@ STARTUP_TRANSIENT_PROBABILITY = 0.6  # Shutdown tables: coast-down and inrush.
 # Trends. Among trending tables: wear, onset, commissioning, maintenance sawtooth
 # and level-shift curves instead of the linear/broken/multiplicative kinds.
 LIFECYCLE_TREND_PROBABILITY = 0.5
+# Among the other trending tables (not lifecycle, not multiplicative): the
+# shares of trend kinds (were 0.3, 0.15, 0.15, 0.4; blind-spot report #11).
+TREND_KIND_WEIGHTS = {
+    "linear": 0.2,
+    "accelerating": 0.1,
+    "decelerating": 0.15,
+    "broken": 0.55,
+}
 # Closed-loop units, among trend-free tables. The classic outcome becomes the
 # unit's demand; the recorded outcome is its level/pressure/controller output.
 # Budget influential covariate sources; weak secondary drivers remain possible.
@@ -234,16 +238,16 @@ BROAD_WEIGHTS = {
     "rotating_machine": 0.034,  # 0.10
     # Patterns of recorded operational data (operational_patterns.py). They
     # take the place of a unit: the SCM outcome is their demand.
-    "held_value": 1.495,  # 1.0
-    "daily_load": 0.86,  # 1.2
+    "held_value": 1.6,  # 1.0
+    "daily_load": 0.6,  # 1.2
     "daylight": 0.137,  # 0.3
     "duty_cycle": 0.458,  # 0.4
     "random_walk": 0.187,  # 0.4
-    "smooth_drift": 0.964,  # 0.7
-    "counts": 1.05,  # 0.5
-    "staircase": 0.545,  # 0.4
+    "smooth_drift": 1.089,  # 0.7
+    "counts": 0.977,  # 0.5
+    "staircase": 0.638,  # 0.4
     "oscillation": 0.108,  # 0.2
-    "resource_use": 0.797,  # 0.5
+    "resource_use": 0.877,  # 0.5
 }
 PLANT_WEIGHTS = {
     **{family: weight * BROAD_FACTOR for family, weight in BROAD_WEIGHTS.items()},
@@ -454,6 +458,7 @@ def generator_settings():
         resolution_probability=RESOLUTION_PROBABILITY,
         resolution_levels=RESOLUTION_LEVELS,
         decimal_step_probability=DECIMAL_STEP_PROBABILITY,
+        trend_kind_weights=TREND_KIND_WEIGHTS,
         coarse_resolution_probability=COARSE_RESOLUTION_PROBABILITY,
         resolution_dither_probability=RESOLUTION_DITHER_PROBABILITY,
         interpolated_recording_probability=INTERPOLATED_RECORDING_PROBABILITY,
