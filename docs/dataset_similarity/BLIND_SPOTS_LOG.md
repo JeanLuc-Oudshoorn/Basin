@@ -62,6 +62,12 @@ Tool: `src/13_dataset_similarity/blind_spots.py` (steps `real`, `sample`,
 | 16. Coarse resolution 30% to 50%, instrument noise 40% to 60% | 0.8642 | 0.9972 | 0.9513 | 0.9791 | no (worse) |
 | 17. An oscillation that sets in (hunting) | 0.8631 | 0.9969 | 0.9515 | 0.9787 | no |
 | 18. Programs: noisy plateaus, quiet rests at the floor, upright | 0.8609 | 0.9968 | 0.9499 | 0.9782 | yes |
+| 19. Units that stand still, machines only (15%) | 0.8620 | 0.9970 | 0.9510 | 0.9782 | no |
+| 20. Interpolated recording: longer segments, 9% of columns | 0.8607 | 0.9969 | 0.9497 | 0.9775 | no (mixed) |
+| 21. Held values more common (weight 1.0 to 1.4) | 0.8612 | 0.9968 | 0.9494 | 0.9781 | no |
+| 22. Trials 20 and 21 together | 0.8604 | 0.9971 | 0.9489 | 0.9779 | no (p95 up) |
+| 23. Fewer trending tables (trend-free 70% to 80%) | 0.8620 | 0.9968 | 0.9502 | 0.9791 | no |
+| 24. Process upsets in 12% of the units | 0.8624 | 0.9969 | 0.9515 | 0.9787 | no |
 
 ### Baseline: what gives real tables away
 
@@ -351,3 +357,86 @@ gain is about the size of the noise.
 A test of the annealing generator (`test_the_main_generator_share_has_knobs`)
 had failed since trial 5b by seed luck: its third table drew the "exact"
 noise profile, which never has a unit. The test now leaves that profile out.
+
+### 19. Units that stand still, machines only (discarded)
+
+Trial 15 again, but not for signals that do not stand still as a machine does
+(a held value, a random walk, a setpoint), and in 15% of the other units:
+mean 0.8620 (+0.0011). NEATS 0.738 to 0.731, but Tennessee Eastman and tablet
+compression rose again (0.863 to 0.869, 0.844 to 0.856). Not kept.
+
+### 20. Longer interpolated segments (discarded, mixed)
+
+Against the generated interpolated tables, 3W has longer and smoother
+segments (forecast error from the three points before: 0.047 against 0.152;
+coarse volatility clustering 0.89 against 0.53). Irregular gaps of 10 to 600
+points (was 5 to 300), exception bands of 0.5% to 15% of the span (was 0.3%
+to 8%), heartbeats of 50 to 1,500 points (was 30 to 1,000), and 9% of the
+columns (was 6%): mean 0.8607 (-0.0002), 95th percentile 0.9969 (+0.0001),
+halves 0.8584 and 0.8630. 3W 0.818 to 0.810, Tennessee Eastman 0.863 to
+0.867. Not kept: the 95th percentile rose, and the two halves disagree.
+
+The halves of one trial can differ by 0.005: the mean of a trial carries
+about +-0.0015 of noise, and differences below about 0.003 are not reliable
+in either direction (this holds for the gain of trial 18 too).
+
+### 21. Held values more common (discarded)
+
+Tennessee Eastman and tablet compression rose in nearly every trial that
+changed about a tenth of the generated tables. Both are noise-dominated, and
+the generated tables nearest to them are held values (a regulated variable:
+noise around a setpoint), the family the classifier finds most real-like
+(mean probability 0.195); every addition dilutes it, and trial 14 (held values
+rarer) was worse by 0.003. `held_value` weight 1.0 to 1.4: mean 0.8612
+(+0.0003); Tennessee Eastman 0.863 to 0.859, tablet compression 0.844 to
+0.836, 3W 0.818 to 0.821. Not kept on its own.
+
+### 22. Trials 20 and 21 together (discarded)
+
+Their side effects mirror each other (20 helps 3W and costs the noisy
+sources, 21 the reverse). Together: mean 0.8604 (-0.0005), 95th percentile
+0.9971 (+0.0003); 3W 0.810. Not kept: the rule asks for both to fall.
+
+On the rule: the 95th percentile sits at about 0.997, set by the electricity
+and solar clusters, and moves by about +-0.0003 at random, so it vetoes some
+trials by chance. The rule was kept as given.
+
+### MDS
+
+MDS (24% of the held-out tables, 0.888) against all generated tables: about
+7 distinct values in 512 points (AC voltages on a 1 V step, frequencies on
+0.01 Hz), with flicker; 7.5% of generated tables are that coarse. The
+mechanisms exist (coarse resolution with instrument noise, held values with
+few levels). What remains, as for electricity and solar, is composition:
+dense clusters of one source, which the generator could only match by
+building its mix around these sources' signatures.
+
+### 23. Fewer trending tables (discarded)
+
+Generated tables have more dominant slow components than real ones (trend
+strength above 0.7: 41% against 28%; stability above 0.8: 34% against 24%).
+Trend-free share 0.7 to 0.8: mean 0.8620 (+0.0011); the seasonal sources fell
+slightly, MDS and 3W rose. Not kept.
+
+### 24. Process upsets (discarded)
+
+A setting `upset_probability` (12% of the tables with a unit): one to six
+quick departures of 1 to 6 recent spreads with an exponential recovery of 3
+to 100 points, mostly in one direction. Mean 0.8624 (+0.0015); Tennessee
+Eastman and tablet compression rose again. Not kept.
+
+### Where the first design ends: original against current generator
+
+The generator at the start of the branch (48084bb, in a separate worktree)
+and the current one (after trial 18), each drawn with seeds 3 and 4:
+
+| Generator | Seed 3 | Seed 4 | Mean | 95th percentile |
+|---|---|---|---|---|
+| Original | 0.8738 | 0.8721 | 0.8730 | 0.9973 |
+| Current (changes 1, 3, 4b, 5b, 18) | 0.8609 | 0.8625 | 0.8617 | about 0.9970 |
+
+The kept changes lower the mean by 0.011, more than the spread between seeds;
+the 95th percentile hardly moved. After trial 5b no trial gained beyond the
+noise. The generator now makes per 6.5 million tables about 26,000 exactly
+flat outcomes, 22,000 single steps, 4,000 exactly straight lines and 34,000
+exact cycles of 500 to 1,000 points, by itself and with covariates.

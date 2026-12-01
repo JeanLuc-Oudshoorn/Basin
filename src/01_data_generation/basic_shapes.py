@@ -1,10 +1,10 @@
 """Tables of the simplest shapes: a level line, a sloped line, a single step.
 
-The training generator builds every series from covariates, history and
-noise, and refuses a constant one, so the model never saw these shapes on
-their own. Its tables with jumps usually jump back and forth, which taught it
-to expect a jump back after any jump. A table here holds one exact shape and
-nothing else:
+The model Basin was trained on never saw these shapes on their own: the
+training generator built every series from covariates, history and noise and
+refused a constant one, and its tables with jumps usually jumped back and
+forth, which taught the model to expect a jump back after any jump. A table
+here holds one exact shape and nothing else:
 
     flat    one value, from the first row to the last
     slope   a straight line from one value to another
@@ -17,9 +17,13 @@ nothing else:
 
 There is no noise and there are no covariates. A table has the form of a
 generated one: `time_index` (0, 1, 2, ...) and `outcome`, between 112 and
-2,056 rows. The training generator writes a fixed number of each per run
-(generate_operational_data.py); an annealing recipe adds flat, slope and step
-tables with `set.basic_shapes` (see src/10_annealing/README.md).
+2,056 rows. An annealing recipe adds flat, slope and step tables with
+`set.basic_shapes` (see src/10_annealing/README.md). The training generator
+can write a fixed number of each per run (`BASIC_*_TABLES` in
+generate_operational_data.py), but these counts are now 0: its causal model
+makes the same shapes itself, with covariates, through the patterns
+`setpoint_schedule` (level lines, single steps, ramps) and `program_cycle`
+(cycles that repeat exactly) of operational_patterns.py.
 """
 
 import hashlib

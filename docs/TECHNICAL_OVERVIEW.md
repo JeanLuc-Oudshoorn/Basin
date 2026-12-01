@@ -490,7 +490,7 @@ other plant families are selected within trend-free proposals.
 
 ### Operational patterns
 
-Ten further families are used like a plant but are not closed-loop units. Each
+Twelve further families are used like a plant but are not closed-loop units. Each
 is a small generative model of a kind of signal that is common in recorded
 operational data and that the SCM rarely produces
 ([operational_patterns.py](../src/01_data_generation/operational_patterns.py)).
@@ -511,6 +511,8 @@ series; all are drawn from wide ranges.
 | `staircase` | A value that moves in steps and holds: a counter, a recipe level, free steps; optional ramps and noise | `0.4` |
 | `oscillation` | A waveform (harmonics, pulses or a skewed ramp) whose length and size vary from cycle to cycle | `0.2` |
 | `resource_use` | A noisy level that cannot go below zero, with heavy-tailed bursts, lasting shifts, idle stretches or a limit | `0.5` |
+| `program_cycle` | A machine's operating program run cycle after cycle: 2 to 8 phases of set levels reached by a step (sometimes with a spike), a ramp or a settling curve; most have a rest at the floor; 40% repeat exactly, half of those without noise and with a cycle of up to 1,000 points | `0.8` |
+| `setpoint_schedule` | A value someone sets: a level line, one change that never goes back, a straight ramp (with a hold before or after), or two to four changes with long holds; 60% without noise | `0.25` |
 
 Cycle lengths of the cyclic patterns come mostly from the calendar: a day of
 24, 48, 96, 144 or 288 points, a week of 7 or 168, a year of 12. Half of the
@@ -531,6 +533,20 @@ recordings).
 
 A cyclic pattern may show as little as one and a half repetitions of its
 cycle within a table.
+
+The last two patterns are how the generator now makes the simplest shapes
+itself: level lines, single steps that never go back, straight ramps, and
+cycles that repeat to the last digit. A quiet setpoint and a quiet exact
+program are recorded as they are (neither damped nor rounded), a setpoint may
+be one constant value (exempt from the constant-outcome rejection), and a
+program with a rest keeps a positive gain so that its rest is its floor. The
+fixed numbers of basic-shape tables per run (`BASIC_*_TABLES` in the runner,
+[basic_shapes.py](../src/01_data_generation/basic_shapes.py)) are therefore
+0; the module stays for annealing recipes. Per 6.5 million tables the
+generator makes about 26,000 exactly flat outcomes, 22,000 single steps, 4,000
+exactly straight lines and 34,000 exact cycles of 500 to 1,000 points
+(measured on 25,000 tables; see
+[the blind-spot log](dataset_similarity/BLIND_SPOTS_LOG.md)).
 
 With `TRENDING_PATTERN_PROBABILITY=0.5`, half of the trending proposals carry a
 pattern that rides on the table's trend (`held_value`, `daily_load`,
@@ -593,6 +609,9 @@ causal state inside the simulator.
 | `ROW_GAP_PROBABILITY` | `0.04` | Remove blocks or scattered rows |
 | `SENSOR_BOUNDS_PROBABILITY` | `0.05` | Sample structural sensor bounds |
 | `RESOLUTION_PROBABILITY` | `0.6` | Per continuous column, store the reading at 6 to 20,000 levels over its range (log-uniform) |
+| `COARSE_RESOLUTION_PROBABILITY` | `0.3` | Among stored columns, only 2 to 40 levels over the range |
+| `RESOLUTION_DITHER_PROBABILITY` | `0.4` | Among stored columns, instrument noise of 0.15 to 1.2 stored steps before rounding: a quiet reading flickers between neighbouring levels |
+| `INTERPOLATED_RECORDING_PROBABILITY` | `0.06` | Per continuous column, the historian keeps readings at irregular moments or by exception, and the export joins them with straight lines before rounding |
 | `DAMPING_PROBABILITY` | `0.3` | Per continuous column, record through a response time of 0.7 to 15 points |
 
 Stored resolution and damping are the normal state of recorded data rather than
