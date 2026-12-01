@@ -279,7 +279,11 @@ class PlantTests(unittest.TestCase):
         clock = np.arange(-200, 1500)
         rng = np.random.default_rng(11)
         demand = np.sin(clock / 40) + 0.2 * rng.normal(size=len(clock))
+        from operational_patterns import empirical_available
+
         for family in PLANT_FAMILIES:
+            if family == "empirical_profile" and not empirical_available():
+                continue  # Its bank is built from the real tables, not in git.
             for seed in range(12):
                 spec = sample_plant(np.random.default_rng(seed), 1500, {family: 1.0}, 5)
                 json.dumps(spec, allow_nan=False)

@@ -12,6 +12,7 @@ from measurement_layer import _apply_artifacts, sample_observation
 from operational_patterns import (
     PATTERNS,
     WALK_LAWS,
+    empirical_available,
     sample_pattern,
     simulate_pattern,
     walk_steps,
@@ -19,6 +20,9 @@ from operational_patterns import (
 from plant_mechanisms import PLANT_FAMILIES, sample_plant, simulate_plant
 
 LENGTH = 2000
+# empirical_profile needs its bank, which is built from the real tables and
+# kept out of git; elsewhere it is left out of these tests.
+AVAILABLE = [f for f in PATTERNS if f != "empirical_profile" or empirical_available()]
 
 
 def drawn(family, seed, **changes):
@@ -34,7 +38,7 @@ def signal(spec, seed=3, drive=None):
 
 class PatternTests(unittest.TestCase):
     def test_every_pattern_is_a_unit_family_and_replays(self):
-        for family in PATTERNS:
+        for family in AVAILABLE:
             self.assertIn(family, PLANT_FAMILIES)
             for seed in range(8):
                 spec = drawn(family, seed)
@@ -126,7 +130,7 @@ class CompanionTests(unittest.TestCase):
     def test_patterns_offer_what_drives_them_and_a_second_sensor(self):
         clock = np.arange(-100, LENGTH)
         demand = np.sin(clock / 50)
-        for family in PATTERNS:
+        for family in AVAILABLE:
             spec = sample_plant(np.random.default_rng(4), LENGTH, {family: 1.0}, 5)
             channels = simulate_plant(spec, demand, clock)
             if family == "random_walk":
@@ -349,6 +353,27 @@ class SetpointAndProgramTests(unittest.TestCase):
             stopped = spec["transitions"][spec["rest"]] == "step"
             if stopped and (spec["noise"] == 0 or spec["rest_quiet"]):
                 self.assertGreater((values == floor).mean(), 0.0)
+
+
+@unittest.skipUnless(empirical_available(), "no empirical bank on this machine")
+class EmpiricalProfileTests(unittest.TestCase):
+    def test_a_surrogate_takes_the_records_value_distribution(self):
+        from operational_patterns import empirical_bank
+
+        bank = empirical_bank()
+        for seed in range(20):
+            spec = drawn("empirical_profile", seed, rank_map=True, load_gain=0.0)
+            spec["spread_gain"] = 1.0
+            values = signal(spec)
+            marginal = bank["marginal"][spec["entry"]]
+            self.assertTrue(np.isfinite(values).all())
+            self.assertGreaterEqual(values.min(), marginal[0] - 1e-6)
+            self.assertLessEqual(values.max(), marginal[-1] + 1e-6)
+
+    def test_two_draws_of_one_record_are_different_series(self):
+        first = signal(drawn("empirical_profile", 1), seed=3)
+        second = signal(drawn("empirical_profile", 1), seed=4)
+        self.assertGreater(np.abs(first - second).mean(), 0.05)
 
 
 if __name__ == "__main__":

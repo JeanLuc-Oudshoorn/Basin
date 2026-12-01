@@ -3316,7 +3316,7 @@ class OperationalSCMGenerator:
             # The pattern's own instrument stores the reading in recorded units
             # (a program's "levels" are its phases; its storage is apart).
             stored = plant.get("levels_stored", plant.get("levels"))
-            if isinstance(stored, (int, float)):
+            if isinstance(stored, (int, float)) and stored > 0:
                 physical = store_decimal(physical, stored)
         data = {"time_index": np.arange(rows), "outcome": physical[warmup:]}
         for node in model["nodes"]:

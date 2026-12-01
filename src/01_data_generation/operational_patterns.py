@@ -32,6 +32,7 @@ fitted to, or copied from, a recorded series.
 """
 
 import math
+from pathlib import Path
 
 import numpy as np
 from scipy.signal import lfilter
@@ -53,6 +54,7 @@ PATTERNS = (
     "coarse_reading",
     "solar_power",
     "rig_cycle",
+    "empirical_profile",
 )
 # Patterns that can ride on a trend (a growing load, a drifting setpoint),
 # with the usual spread of their signal: a trend is sized against it.
@@ -86,9 +88,16 @@ DRIVER_SPREAD = {
     "coarse_reading": 1.0,
     "solar_power": 0.25,
     "rig_cycle": 0.6,
+    "empirical_profile": 1.0,
 }
 # Patterns whose direction has a meaning: a count or a generation is not negative.
-UPRIGHT = ("daylight", "counts", "resource_use", "solar_power")
+UPRIGHT = (
+    "daylight",
+    "counts",
+    "resource_use",
+    "solar_power",
+    "empirical_profile",
+)
 # Laws of the independent changes of a random walk, all centred on zero.
 WALK_LAWS = (
     "normal",
@@ -436,6 +445,8 @@ def _sample_family(rng, rows, family):
         return _sample_solar_power(rng, rows)
     if family == "rig_cycle":
         return _sample_rig_cycle(rng, rows)
+    if family == "empirical_profile":
+        return _sample_empirical_profile(rng, rows)
     raise ValueError(f"Unknown operational pattern: {family}")
 
 
@@ -562,7 +573,45 @@ def _sample_setpoint_schedule(rng, rows):
 METER_DAYS = {96: 12.0, 24: 1.0, 48: 1.0, 144: 1.5, 288: 1.0}
 # Patterns that store their own reading (a meter's resolution) and are not
 # damped, interpolated or rounded again by the recording layer.
-OWN_STORAGE = ("metered_load", "coarse_reading", "solar_power", "rig_cycle")
+OWN_STORAGE = (
+    "metered_load",
+    "coarse_reading",
+    "solar_power",
+    "rig_cycle",
+    "empirical_profile",
+)
+# The parameter bank of `empirical_profile`: statistical descriptions of real
+# records (src/13_dataset_similarity/empirical_bank.py). It lives with the
+# real tables, not in git: it is derived from licensed data.
+EMPIRICAL_BANK = (
+    Path(__file__).resolve().parents[2]
+    / "data"
+    / "01_real_tables"
+    / "real_v3"
+    / "empirical_bank.npz"
+)
+_BANK = None
+
+
+def empirical_available():
+    """Whether the empirical bank has been built on this machine."""
+    return EMPIRICAL_BANK.is_file()
+
+
+def empirical_bank():
+    """The bank, loaded once per process."""
+    global _BANK
+    if _BANK is None:
+        if not EMPIRICAL_BANK.is_file():
+            raise FileNotFoundError(
+                f"No empirical bank at {EMPIRICAL_BANK}; build it with "
+                "python src/13_dataset_similarity/empirical_bank.py"
+            )
+        with np.load(EMPIRICAL_BANK) as data:
+            bank = {name: data[name] for name in data.files}
+        bank["offsets"] = np.concatenate([[0], np.cumsum(bank["profile_lengths"])])
+        _BANK = bank
+    return _BANK
 
 
 def _stored(value, levels):
@@ -770,6 +819,31 @@ def _sample_rig_cycle(rng, rows):
     return spec
 
 
+def _sample_empirical_profile(rng, rows):
+    """A new series from the statistical description of a real record: an
+    entry of the empirical bank, its numbers jittered."""
+    bank = empirical_bank()
+    entry = int(rng.integers(len(bank["period"])))
+
+    def jitter(spread):
+        return float(rng.lognormal(0.0, spread))
+
+    levels = float(bank["levels"][entry])
+    return {
+        "entry": entry,
+        "phase": float(rng.uniform(0, 1)),
+        "profile_gain": jitter(0.1),
+        "noise_gain": jitter(0.15),
+        # A steeper or flatter spectrum: power x frequency ** tilt.
+        "tilt": float(rng.normal(0.0, 0.15)),
+        "rank_map": bool(rng.random() < 0.9),
+        "spread_gain": jitter(0.05),
+        # The stored resolution of the record, a little coarser or finer.
+        "levels": levels * jitter(0.2) if levels > 0 else 0.0,
+        "load_gain": float(rng.uniform(0.0, 0.3)),
+    }
+
+
 def sample_companion(rng, spec):
     """A second sensor on what drives the pattern: its own gain, delay and noise.
 
@@ -827,6 +901,7 @@ def simulate_pattern(spec, drive, rng):
         "coarse_reading": _coarse_reading,
         "solar_power": _solar_power,
         "rig_cycle": _rig_cycle,
+        "empirical_profile": _empirical_profile,
     }
     if family not in simulate:
         raise ValueError(f"Unknown operational pattern: {family}")
@@ -1338,10 +1413,12 @@ def _coarse_reading(spec, drive, rng, parts):
         value = value + _dwell_path(rng, length, 500 / spec["moves"], 0.8, levels)[0]
     if spec["ramp"]:
         value = value + spec["ramp"] * np.arange(length) / length
-    value = value + spec["load_gain"] * (np.clip(drive, 0.3, 3.0) - 1)
-    parts["driver"] = value
+    # The instrument's step comes from the unit's own range, before the
+    # demand is added: earlier readings never depend on later demand.
     low, high = np.percentile(value, [1, 99])
     step = (high - low) / spec["levels"] if high > low else 1.0
+    value = value + spec["load_gain"] * (np.clip(drive, 0.3, 3.0) - 1)
+    parts["driver"] = value
     # The instrument's noise; the causal model stores the reading in its units.
     return value + spec["dither"] * step * noise
 
@@ -1380,6 +1457,60 @@ def _rig_cycle(spec, drive, rng, parts):
     return value + spec["drift"] * spread * _wander(
         rng, len(drive), spec["drift_tau"], 1.0
     )
+
+
+def _empirical_profile(spec, drive, rng, parts):
+    """A spectral surrogate of a real record: its cycle, phase-locked, plus a
+    remainder with its spectrum and random phases, rank-mapped onto its value
+    distribution (a fresh series, not a copy)."""
+    bank = empirical_bank()
+    entry, length = spec["entry"], len(drive)
+    # The remainder: white noise shaped by the record's spectrum.
+    frequency = np.fft.rfftfreq(length)
+    bins = bank["spectrum_bins"]
+    centres = np.sqrt(bins[:-1] * bins[1:])
+    known = np.isfinite(bank["spectrum"][entry])
+    floor_frequency = np.maximum(frequency, centres[0])
+    power = np.interp(
+        np.log(floor_frequency),
+        np.log(centres[known]),
+        bank["spectrum"][entry][known],
+    )
+    power = power * floor_frequency ** spec["tilt"]
+    power[0] = 0.0
+    shaped = np.fft.irfft(
+        np.fft.rfft(rng.normal(size=length)) * np.sqrt(power), n=length
+    )
+    shaped = shaped / max(1e-12, float(np.std(shaped)))
+    value = spec["noise_gain"] * float(bank["remainder_sd"][entry]) * shaped
+    period = float(bank["period"][entry])
+    if period >= 2:
+        profile = bank["profiles"][bank["offsets"][entry] : bank["offsets"][entry + 1]]
+        position = np.arange(length) / period + spec["phase"]
+        within, cycle = position % 1.0, np.floor(position).astype(int)
+        cycle = cycle - cycle.min()
+        shape = np.interp(
+            within * len(profile),
+            np.arange(len(profile) + 1),
+            np.r_[profile, profile[0]],
+        )
+        count = int(cycle.max()) + 1
+        # Spreads measured on nearly flat cycles can be huge: capped.
+        level = rng.normal(0.0, min(1.0, bank["cycle_level"][entry]), count)[cycle]
+        size = np.exp(rng.normal(0.0, min(0.5, bank["cycle_size"][entry]), count))
+        value = value + spec["profile_gain"] * shape * size[cycle] + level
+    if spec["rank_map"]:
+        # The record's own value distribution, a little stretched or squeezed.
+        marginal = bank["marginal"][entry].astype(float)
+        middle = float(np.median(marginal))
+        marginal = middle + spec["spread_gain"] * (marginal - middle)
+        order = np.argsort(np.argsort(value, kind="stable"), kind="stable")
+        value = np.interp((order + 0.5) / length, bank["marginal_levels"], marginal)
+    # The demand is added after the rank map: what has been recorded never
+    # depends on later demand.
+    value = value + spec["load_gain"] * (np.clip(drive, 0.3, 3.0) - 1)
+    parts["driver"] = value.copy()
+    return value
 
 
 def _resource_use(spec, drive, rng, parts):

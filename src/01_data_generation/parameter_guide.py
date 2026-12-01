@@ -227,6 +227,9 @@ class ParameterGuide:
         self.strength, self.centre, self.floor = strength, centre, floor
 
     def chance(self, model):
+        # A family the guide was not trained on is not judged by it.
+        if model.get("plant", {}).get("family", "none") not in FAMILIES:
+            return 1.0
         predicted = float(
             self.booster.predict(model_vector(model)[None, :], num_threads=1)[0]
         )

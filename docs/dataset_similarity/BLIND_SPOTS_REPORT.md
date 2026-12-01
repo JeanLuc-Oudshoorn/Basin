@@ -139,6 +139,8 @@ generated as LGBM / RF. Notes as under the baseline table.
 | 15b | Same, daily loads 0.6 to 0.3 | 0.8207 | 0.9922 | 0.7295 | 0.9858 | 7.3% / 0.4% | no (no difference) |
 | 16 | `metered_load` 1.4 to 2.4 | 0.8232 | 0.9917 | 0.7299 | 0.9856 | 7.2% / 0.4% | no (mean up) |
 | 17 | Parameter guide (redraws unpromising models before simulating) | 0.7993 | 0.9901 | 0.7078 | 0.9844 | 1.8% / 0.0% | yes |
+| 18 | `empirical_profile` 2.0: parametric fits of real records (AR(3), slow wander) | 0.7985 | 0.9892 | 0.7057 | 0.9825 | 2.4% / 0.5% | replaced by #18b |
+| 18b | `empirical_profile` as spectral surrogates of real records | 0.7869 | 0.9860 | 0.6989 | 0.9794 | 1.0% / 0.0% | yes |
 
 ### #1 Stored resolution like real records (kept)
 
@@ -509,3 +511,54 @@ belongs to the generator it was trained on: after changes elsewhere it
 should be trained again (`guide_train.py` on a fresh trial). The annealing
 generator's main-generator share inherits the guide through the runner's
 settings.
+
+### #18 and #18b An empirical parameter bank (kept as #18b)
+
+The step after the user's question whether something big is missing. All
+earlier trials shaped hand-written priors (ranges, families, weights), and
+every family tuned by hand stalled at an inner-loop AUC of 0.92 to 1.0: the
+real tables are a specific mixture of installations, and a hand-written prior
+is separable from it. #18 learns the priors from the real tables instead,
+without copying them.
+
+`src/13_dataset_similarity/empirical_bank.py` describes every real table in
+the training half of *both* splits (by table and by recording), ETT left out:
+5,988 entries, each a handful of numbers in standardised units. No series is
+stored. The bank lives in `data/01_real_tables/real_v3/` (derived from
+licensed data, not in git); without it the runner leaves the family out with
+a warning, and the tests skip it.
+
+#18 (parametric: cycle profile, cycle-to-cycle spread, slow wander, AR(3)
+residual with its own innovation law and volatility clustering, floor):
+means 0.7993 to 0.7985 and 0.7078 to 0.7057, its own tables looked *less*
+real than the average generated table (0.128 against 0.16). The real tables
+are far more regular at the coarse scale (coarse sample entropy, median 0.33
+real against 0.88; short turning rate 0.20 against 0.41; rest at the floor,
+90th percentile 0.47 against 0.02): an AR(3) after a 32-point moving mean
+cannot carry long memory, and clipping at a floor is not resting at it.
+Three entries also had an explosive AR fit (first run: non-finite tables).
+
+#18b, spectral surrogates (the surrogate-data method of nonlinear physics):
+each entry keeps the power spectrum of what remains after the cycle (64
+log-spaced bands), its size, and 101 quantiles of the whole series. A new
+series is white noise shaped by that spectrum (random phases), plus the
+cycle profile phase-locked with its cycle-to-cycle spread, rank-mapped onto
+the record's value distribution (90% of tables; spread jittered by about 5%),
+stored at about the record's resolution, then the demand added (load gain
+0 to 0.3; after the rank map, so earlier readings never depend on later
+demand). It keeps memory at every scale, floors, plateaus, discrete levels
+and skew, with fresh phases; 0.5 ms per series. The family is upright (a
+sign flip would turn a floor into a ceiling) and the guide does not judge it
+(it was not trained on it). About 13% of tables at weight 2.
+
+Result: its tables score 0.198 (LightGBM) against 0.172 overall, second of
+all families; the means fell 0.7993 to 0.7869 and 0.7078 to 0.6989, the 95th
+percentiles 0.9901 to 0.9860 and 0.9844 to 0.9794, obviously generated 1.8%
+to 1.0%. Split by recording, where no held-out recording contributed to the
+bank: 0.7716 to 0.7620 and 0.6795 to 0.6705, 95th percentiles 0.9874 to
+0.9842 and 0.9759 to 0.9704. The gain is not memorisation. Kept.
+
+Also found while testing: `coarse_reading` (weight 0) took its noise step
+from a range that included later demand, so earlier readings depended on
+later demand; the step now comes from the unit's own range. The causality
+test had not been in the trial test runs; it is now.

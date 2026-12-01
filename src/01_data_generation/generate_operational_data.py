@@ -276,6 +276,10 @@ PLANT_WEIGHTS = {
     "solar_power": 0.6,
     # A test rig or press running one fixed program, noisy, with spikes.
     "rig_cycle": 0.0,
+    # A new series from the statistical description of a real record (its
+    # cycle, drift, noise law, floor and resolution, jittered): the empirical
+    # parameter bank, built by src/13_dataset_similarity/empirical_bank.py.
+    "empirical_profile": 2.0,
 }
 # Recording layer, applied after simulation (see measurement_layer.py).
 REDUNDANT_SENSOR_PROBABILITY = 0.12  # Per table: 1-2 extra sensors on a signal.
@@ -374,7 +378,22 @@ BASIC_CYCLE_TABLES = 0  # One shape repeated exactly (was 20,000).
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from basic_shapes import write_run_tables
+from operational_patterns import EMPIRICAL_BANK, empirical_available
 from scm_generator import OperationalSCMGenerator
+
+
+def plant_weights():
+    """PLANT_WEIGHTS, without empirical_profile where its bank is missing."""
+    weights = dict(PLANT_WEIGHTS)
+    if weights.get("empirical_profile") and not empirical_available():
+        print(
+            f"No empirical bank at {EMPIRICAL_BANK} (build it with "
+            "src/13_dataset_similarity/empirical_bank.py): "
+            "empirical_profile is left out.",
+            file=sys.stderr,
+        )
+        weights["empirical_profile"] = 0.0
+    return weights
 
 
 def basic_table_counts():
@@ -469,7 +488,7 @@ def generator_settings():
         lifecycle_trend_probability=LIFECYCLE_TREND_PROBABILITY,
         calendar_gate_probability=CALENDAR_GATE_PROBABILITY,
         plant_probability=PLANT_PROBABILITY,
-        plant_weights=PLANT_WEIGHTS,
+        plant_weights=plant_weights(),
         max_dominant_drivers=MAX_DOMINANT_DRIVERS,
         persistent_hidden_probability=PERSISTENT_HIDDEN_PROBABILITY,
         shared_state_probability=SHARED_STATE_PROBABILITY,
