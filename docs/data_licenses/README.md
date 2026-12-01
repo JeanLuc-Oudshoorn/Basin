@@ -41,6 +41,10 @@ this report advises leaving out.
 | Industrial boiler (added later) | `data/00_public` | CC BY 4.0 | Yes | Yes |
 | Lithium-ion battery cycle life (added later) | `data/00_public` | CC BY 4.0 | Yes | Yes |
 | Hydraulic test rig, UCI (added later) | `data/00_public` | CC BY 4.0 | Yes | Yes |
+| Triaxial bearing vibration (added later) | `data/00_public` | CC BY 4.0 at the original publisher | Yes | Yes |
+| NCM+NCA battery cycling (added later) | `data/00_public` | CC BY 4.0 | Yes | Yes |
+| CWRU bearing data (added later) | `data/00_public` | CC BY-SA 4.0 (Kaggle copy) | Yes, with care | Yes |
+| CNC mill tool wear (added later) | `data/00_public` | CC0 | Yes | No |
 | IND-Eval as a compilation | stage 12 | Apache 2.0 | Yes | Yes (keep the notice) |
 
 "Electricity" and "Solar" count once each; MetroPT-3 is the same recording in
@@ -149,6 +153,41 @@ longer a test of unseen data. Seventeen sensors of a test rig over 2,205
 load cycles of 60 seconds. What the source marks to predict are condition
 labels per cycle (`profile.txt`: cooler, valve, pump leakage, accumulator),
 which are not series; no sensor is marked as a target.
+
+**Triaxial bearing vibration** (`triaxal_bearing_healthy_*.csv`, added on
+2026-12-01). The Kaggle copy is listed as CC BY-SA 4.0, but it names its
+source: Kumar et al. on Mendeley Data, where the authors publish the data
+as CC BY 4.0. The authors' licence is the one that counts, so there is no
+share-alike duty; credit the authors. Vibration of an induction motor along
+three axes, about 440 values a second. The two files on disk are the healthy
+motor, with and without pulley. No column is a target.
+
+**NCM+NCA battery cycling** (`Dataset_3_NCM_NCA_battery`, added on
+2026-12-01). Zenodo record 6405084 by Zhu et al., CC BY 4.0. Nine cells
+charged and discharged for about 200 days each, recorded every 5 to 30
+seconds. The paper's target is the cell's capacity per cycle, which is not a
+column. `control/V` and `control/mA` are what the cycler was told to do.
+
+**CWRU bearing data** (`CWRU Bearing Dataset`, added on 2026-12-01). Ten
+recordings of two accelerometers at 48,000 values a second, made by the
+Bearing Data Center of Case Western Reserve University. The university
+offers the files for download without stating a licence. The Kaggle copy by
+"brjapon" is listed as CC BY-SA 4.0. Share-alike means: anything made from
+the data that is published must carry the same licence. Training on it is
+allowed. As with ETT, do not publish tables cut from it under another
+licence, and whether a trained model counts as "made from the data" is the
+same unsettled question as elsewhere in this report. It differs from SKAB in
+two ways: CC BY-SA is a licence for data, not for software, and it is the
+uploader's, not the rights holder's. The source's labels (fault location and
+size) are in the file names only.
+
+**CNC mill tool wear** (`university_of_michigan_milling`, added on
+2026-12-01). Kaggle, uploaded by Sharon Sun, listed as CC0. Eighteen short
+experiments of a CNC mill at the University of Michigan, ten readings a
+second from the drives of three axes and the spindle. The source's targets
+are per experiment (tool worn or not, inspection passed), not series;
+`Machining_Process` labels the step of the program. The `Command` columns
+are what the controller asks of the drives.
 
 ### IND-Eval (stage 12)
 

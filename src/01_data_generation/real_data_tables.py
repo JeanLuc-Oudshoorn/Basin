@@ -87,6 +87,12 @@ METROPT3_DIGITAL = (
     "Oil_level",
     "Caudal_impulses",
 )
+# Long recordings of one machine doing the same thing throughout: the most
+# pieces taken of one recording (a bearing file, a battery cell), spread
+# evenly over it, so that a single test rig does not fill the collection.
+CWRU_PIECES = 60
+BATTERY_CYCLING_PIECES = 60
+BATTERY_CYCLING_SECONDS = 30  # One row; a charge and discharge is ~500 rows.
 # Hydraulic test rig: sensors recorded once a second, and faster ones.
 HYDRAULIC_SLOW = ("TS1", "TS2", "TS3", "TS4", "VS1", "CE", "CP", "SE")
 HYDRAULIC_FAST = ("FS1", "FS2", "PS1", "PS2", "PS3", "PS4", "PS5", "PS6", "EPS1")
@@ -258,6 +264,129 @@ def battery(public):
         # A cycle without a measurement is written as zeros throughout.
         values[(values == 0).all(axis=1)] = np.nan
         yield Stretch("battery", str(cell), channels, values)
+
+
+def spread_pieces(source, name, channels, values, most, **options):
+    """At most `most` pieces of a recording, evenly spread over it, as stretches."""
+    cut = pieces(len(values))
+    if len(cut) > most:
+        chosen = np.linspace(0, len(cut) - 1, most).round().astype(int)
+        cut = [cut[i] for i in chosen]
+    for start, stop in cut:
+        yield Stretch(
+            source, f"{name}@{start}", channels, values[start:stop], **options
+        )
+
+
+def cwru_bearing(public):
+    """Case Western Reserve bearing rig: two accelerometers at 48,000 values a second.
+
+    A table of 2,056 rows is 43 milliseconds, a little over one turn of the
+    shaft, with the impacts of a damaged bearing several times in it.
+    """
+    from scipy.io import loadmat
+
+    for file in sorted((public / "CWRU Bearing Dataset").glob("*.mat")):
+        content = loadmat(file)
+        number = file.stem.rsplit("_", 1)[1]  # "IR014_1_175" is recording 175
+        names = [f"X{number}_{end}_time" for end in ("DE", "FE")]
+        if any(name not in content for name in names):
+            continue
+        values = np.column_stack([content[n].ravel() for n in names])
+        yield from spread_pieces(
+            "cwru_bearing",
+            file.stem,
+            ["drive end acceleration", "fan end acceleration"],
+            values.astype(np.float64),
+            CWRU_PIECES,
+        )
+
+
+def triaxial_bearing(public):
+    """Induction motor with a healthy bearing: vibration along three axes."""
+    for file in sorted(public.glob("triaxal_bearing_*.csv")):
+        frame = pd.read_csv(file, skipinitialspace=True)
+        values = _numeric(frame.drop(columns="Time Stamp"))
+        yield Stretch(
+            "triaxial_bearing",
+            file.stem.removeprefix("triaxal_bearing_"),
+            [c.strip() for c in values.columns],
+            values.to_numpy(dtype=np.float64),
+        )
+
+
+def battery_cycling(public):
+    """Lithium-ion cells (NCM+NCA) charged and discharged until worn out.
+
+    The files record every 5 to 30 seconds. They are put on a grid of 30
+    seconds (voltage and current as means, the charge counters and the
+    controller's setpoints as the last value), so that a table holds about
+    four charge-discharge cycles. A cell runs for some 200 days;
+    `BATTERY_CYCLING_PIECES` pieces are taken, spread over its life. The
+    setpoints are covariates only.
+    """
+    means = {"Ecell/V": "cell voltage", "<I>/mA": "current"}
+    lasts = {
+        "Q discharge/mA.h": "charge taken out",
+        "Q charge/mA.h": "charge put in",
+        "control/V": "voltage setpoint",
+        "control/mA": "current setpoint",
+    }
+    for file in sorted((public / "Dataset_3_NCM_NCA_battery").glob("*.csv")):
+        frame = pd.read_csv(file, usecols=["time/s", *means, *lasts])
+        frame = _numeric(frame).dropna(subset=["time/s"])
+        row = (frame["time/s"] // BATTERY_CYCLING_SECONDS).astype(np.int64)
+        grouped = frame.groupby(row, sort=True)
+        grid = pd.concat(
+            [grouped[list(means)].mean(), grouped[list(lasts)].last()], axis=1
+        )
+        del frame, grouped
+        channels = [*means.values(), *lasts.values()]
+        values = grid.to_numpy(dtype=np.float64)
+        # A pause in the recording ends a stretch.
+        breaks = np.flatnonzero(np.diff(grid.index.to_numpy()) > 1) + 1
+        edges = [0, *breaks.tolist(), len(values)]
+        whole = [
+            (start + a, start + b)
+            for start, stop in zip(edges[:-1], edges[1:])
+            for a, b in pieces(stop - start)
+        ]
+        if len(whole) > BATTERY_CYCLING_PIECES:
+            chosen = np.linspace(0, len(whole) - 1, BATTERY_CYCLING_PIECES)
+            whole = [whole[i] for i in chosen.round().astype(int)]
+        for start, stop in whole:
+            yield Stretch(
+                "battery_cycling",
+                f"{file.stem}@{start}",
+                channels,
+                values[start:stop],
+                covariate_only=frozenset(("voltage setpoint", "current setpoint")),
+            )
+
+
+def milling(public):
+    """CNC mill cutting wax blocks (University of Michigan): 18 short experiments.
+
+    Ten readings a second from the drives of the three axes and the spindle.
+    What the controller commands (the `Command` columns, the feed rate and
+    the program's step) are covariates only; the label of the machining step
+    is not read.
+    """
+    folder = public / "university_of_michigan_milling"
+    for file in sorted(folder.glob("experiment_*.csv")):
+        frame = pd.read_csv(file).drop(columns="Machining_Process", errors="ignore")
+        frame = _numeric(frame)
+        channels = list(frame.columns)
+        commanded = frozenset(
+            c for c in channels if "Command" in c or c.startswith("M1_")
+        )
+        yield Stretch(
+            "milling",
+            file.stem,
+            channels,
+            frame.to_numpy(dtype=np.float64),
+            covariate_only=commanded,
+        )
 
 
 def hydraulic(public):
@@ -485,6 +614,10 @@ def sources(public=None, ind_eval_folder=None, caster_folder=None):
         "boiler": lambda: boiler(public),
         "battery": lambda: battery(public),
         "hydraulic": lambda: hydraulic(public),
+        "cwru_bearing": lambda: cwru_bearing(public),
+        "triaxial_bearing": lambda: triaxial_bearing(public),
+        "battery_cycling": lambda: battery_cycling(public),
+        "milling": lambda: milling(public),
     }
     for source, prefix in IND_EVAL_TASKS.items():
         available[source] = lambda s=source, p=prefix: ind_eval(ind, s, p)

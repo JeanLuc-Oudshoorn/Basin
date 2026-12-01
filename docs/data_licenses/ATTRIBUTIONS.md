@@ -95,6 +95,27 @@ and Schütze, A. (2015). UCI Machine Learning Repository.
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Recorded at ZeMA
 gGmbH, Saarbrücken.
 
+**Triaxial Bearing Vibration Dataset of Induction Motor under Varying Load
+Conditions.** Kumar, D., Mehran, S., Shaikh, M.Z., Hussain, M., Chowdhry, B.S.
+and Hussain, T. (2022). Mendeley Data, V2.
+<https://doi.org/10.17632/fm6xzxnf36.2>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Data-driven capacity estimation of commercial lithium-ion batteries from
+voltage relaxation** (dataset 3, NCM+NCA cells). Zhu, J., Wang, Y., Huang, Y.,
+Gopaluni, R.B., Cao, Y., Heere, M. et al. (2022). Zenodo.
+<https://doi.org/10.5281/zenodo.6405084>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Described in
+*Nature Communications* 13, 2261 (2022).
+
+**CWRU Bearing Dataset.** Case Western Reserve University Bearing Data
+Center, <https://engineering.case.edu/bearingdatacenter>, in the copy by
+"brjapon" on Kaggle,
+<https://www.kaggle.com/datasets/brjapon/cwru-bearing-datasets>, which is
+licensed under
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Tables cut
+from this data, if they are ever published, carry the same licence.
+
 **IND-Eval** (the compilation through which 3W, Electricity, Mesa del Sol,
 MetroPT-3, NEATS, PRONTO, Solar and tablet compression were obtained).
 Cognite. <https://huggingface.co/datasets/cognitedata/IND-Eval>, release
@@ -120,6 +141,11 @@ Simulation Data for Anomaly Detection Evaluation. Harvard Dataverse.
 <https://doi.org/10.7910/DVN/6C3JR1>. Dedicated to the public domain. Use of
 the data does not imply endorsement by Pacific Science & Engineering Group,
 Inc. or the authors.
+
+**CNC Mill Tool Wear.** Sun, S. (2018), from the System-level Manufacturing
+and Automation Research Testbed (SMART) at the University of Michigan. Kaggle.
+<https://www.kaggle.com/datasets/shasun/tool-wear-detection-in-cnc-mill>.
+Public domain ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).
 
 **Solar Power Data for Integration Studies.** National Renewable Energy
 Laboratory (NREL), operated by Alliance for Sustainable Energy, LLC, for the
