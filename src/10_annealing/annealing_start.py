@@ -6,35 +6,14 @@ and the weight average starts as a copy of them. The main run's checkpoint is
 opened read-only and never written.
 """
 
-import hashlib
-import json
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 
-import torch
-
 ROOT = Path(__file__).resolve().parents[2]
-FORMATS = ("rwkv_epoch_checkpoint_v1", "rwkv_timed_checkpoint_v1")
-FIELDS = {"best": "best_state_dict", "last": "state_dict"}
-
-
-def weights_digest(weights):
-    """Same fingerprint as the holdout stage's `evaluated_weights_sha256`."""
-    digest = hashlib.sha256()
-    for name, tensor in sorted(weights.items()):
-        header = json.dumps(
-            [name, str(tensor.dtype), list(tensor.shape)], separators=(",", ":")
-        ).encode()
-        digest.update(len(header).to_bytes(8, "little"))
-        digest.update(header)
-        raw = tensor.detach().cpu().contiguous().reshape(-1).view(torch.uint8).numpy()
-        digest.update(memoryview(raw))
-    return digest.hexdigest()
-
-
-def _plain(value):
-    """Tuples and lists compare equal after a round trip through JSON."""
-    return json.loads(json.dumps(value, sort_keys=True))
+sys.path.insert(0, str(ROOT / "src/05_model_training"))
+import start_weights  # noqa: E402
+from start_weights import FIELDS, FORMATS, weights_digest  # noqa: E402, F401
 
 
 def load_start_weights(config, model_settings):
@@ -43,60 +22,13 @@ def load_start_weights(config, model_settings):
     `model_settings` is the model configuration training is about to build, as
     a plain mapping; the checkpoint must describe the same architecture.
     """
-    start = config["annealing"]["start"]
-    path = ROOT / start["checkpoint"]
-    if not path.is_file():
-        raise FileNotFoundError(f"Annealing start checkpoint not found: {path}")
-    training = (ROOT / config["paths"]["training"]).resolve()
-    if path.resolve().parent == training:
-        raise ValueError(
-            "An annealing experiment cannot start from a checkpoint in its own "
-            "training folder"
-        )
-    state = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
-    if state.get("format") not in FORMATS:
-        raise ValueError(
-            f"{path} is not a training checkpoint; annealing starts from "
-            "latest_checkpoint.pt of a training run"
-        )
-    saved = _plain(state["identity"]["model"])
-    wanted = _plain(model_settings)
-    different = sorted(
-        key for key in wanted if key in saved and saved[key] != wanted[key]
+    return start_weights.load_start_weights(
+        config["annealing"]["start"],
+        model_settings,
+        ROOT / config["paths"]["training"],
+        root=ROOT,
+        setting="start.allow_unfinished=true in the recipe",
     )
-    if different:
-        raise ValueError(
-            f"Start checkpoint {path} holds another model than the configuration "
-            f"describes; differing settings: {different}"
-        )
-    reason = state.get("stop_reason")
-    if reason is None and not start.get("allow_unfinished", False):
-        raise ValueError(
-            f"{path} was written while its training run was still going, after "
-            f"{state['step']:,} optimizer steps, so it is not the final checkpoint. "
-            "Wait for the run to finish, or use start.allow_unfinished=true in the "
-            "recipe for a trial on intermediate weights."
-        )
-    field = FIELDS[start["weights"]]
-    # Copies in memory, so the checkpoint file is released again right away
-    # instead of staying mapped for the whole annealing run.
-    weights = {name: tensor.clone() for name, tensor in state[field].items()}
-    description = {
-        "checkpoint": start["checkpoint"],
-        "weights": start["weights"],
-        "field": field,
-        # The update the weights are from: the selected (best validated) one,
-        # or the last one of the run.
-        "step": state["best_step"] if start["weights"] == "best" else state["step"],
-        "checkpoint_step": state["step"],
-        "checkpoint_epoch": state["epoch"],
-        "checkpoint_stop_reason": reason,
-        "weights_sha256": weights_digest(weights),
-        "tensors": len(weights),
-        "parameters": sum(tensor.numel() for tensor in weights.values()),
-    }
-    del state
-    return weights, description
 
 
 @contextmanager

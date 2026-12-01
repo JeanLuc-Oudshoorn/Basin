@@ -22,7 +22,7 @@ from generator_coverage import ROOT, signal_statistics
 PUBLIC = ROOT / "data" / "00_public"
 WINDOW = 2048
 SOURCES = {
-    "skab": ("anomaly-free.csv", {"sep": ";"}, "datetime"),
+    "skab": ("SKAB_anomaly-free.csv", {"sep": ";"}, "datetime"),
     "metro": (
         "Metro_PT3_(AirCompressor).csv",
         {"nrows": 400000, "index_col": 0},

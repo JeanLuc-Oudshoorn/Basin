@@ -15,12 +15,10 @@ Run from the repository root:
 uv run python src/09_fakebench/fakebench.py
 ```
 
-This forecasts the 10,000 random walks of the `v3` dataset with Basin,
-Chronos-2, Timestral and TimeH2O and scores them. Like the other GPU stages
-it routes itself to WSL. On an idle RTX 5070 a run takes about half an hour:
-most of it is loading the weights from disk and TimeH2O's forecasts (about 9
-minutes, four passes per series); the forecasts of each of the other models
-take one to two minutes.
+This forecasts the 50,000 random walks of the `v4` dataset with Basin,
+Chronos-2, Timestral, TimeH2O and three classical models (Holt-Winters,
+AutoTheta, AutoARIMA) and scores them. Like the other GPU stages it routes
+itself to WSL.
 
 ## What is scored
 
@@ -42,14 +40,17 @@ the covariates only, never their values over the forecast horizon. TimeH2O
 takes covariates only together with their future values, so it is not part
 of that comparison.
 
-The `v3` data file is not kept in git. Create it once (a few minutes, 130 MB):
+The `v4` data file is not kept in git. Create it once (a few minutes with 8
+processes, 680 MB):
 
 ```powershell
 cd benchmarks/fakebench-ts
-uv run python -m fakebench_ts generate
+uv run python -m fakebench_ts generate --workers 8
 ```
 
-`--dataset v1` runs the earlier dataset instead: 2,100 random walks, no
+`v4` is `v3` five times over (same families, settings and seed), so that the
+intervals of the scores are narrower. `--dataset v3` runs the 10,000 walks of
+`v3` instead, and `--dataset v1` the earliest dataset: 2,100 random walks, no
 covariates, point forecasts only.
 
 ## The models
@@ -57,11 +58,22 @@ covariates, point forecasts only.
 - **Basin** uses the checkpoint the holdout test would use
   (`holdout.checkpoint`, otherwise the newer of `model.pt` and the best
   weights in `latest_checkpoint.pt` under `paths.training`), with the same
-  inference set-up. Its point forecast is the median. On `v3` it also gives
+  inference set-up. Its point forecast is the median. On `v3` and `v4` it also gives
   its quantiles and is given the covariates.
 - **Chronos-2, Timestral and TimeH2O** use the model IDs, pinned revisions,
   device and cache folder under `holdout` in the configuration. TimeH2O's
   weights are gated: see the [holdout README](../06_holdout_test/README.md).
+- **Holt-Winters, AutoTheta and AutoARIMA** are the classical models of
+  FakeBench-TS (`fakebench_ts/classical.py`), fitted anew to every series:
+  Holt-Winters is the holdout test's model, AutoTheta and AutoARIMA come
+  from statsforecast. Holt-Winters and AutoTheta are given the cycle length
+  the history suggests, if any; AutoARIMA has no season (its seasonal search
+  takes seconds to minutes per series). They run on the processor,
+  `fakebench.classical_workers` processes (default 8) side by side in
+  batches of 256, and need `statsforecast` and `statsmodels` (`[nasa]`
+  extra). Their single-forecast times are of one processor core, not the
+  GPU. A series a model cannot fit gets the naive forecast; `run.json`
+  counts them (`naive_fallbacks`).
 
 ## Where the results are
 
@@ -113,8 +125,8 @@ uv run python src/09_fakebench/fakebench.py --upload <run folder>
 
 | Option | Effect |
 |---|---|
-| `--models basin chronos2 timestral timeh2o` | which models to include; FakeBench-TS baselines such as `seasonal_naive` also work |
-| `--dataset v1` | the earlier dataset of 2,100 walks (default `v3`) |
+| `--models basin chronos2 timestral timeh2o holtwinters autotheta autoarima` | which models to include; FakeBench-TS baselines such as `seasonal_naive` also work |
+| `--dataset v3` | the 10,000 walks of `v3` (default `v4`, 50,000); `v1` the earliest 2,100 |
 | `--limit 100` | forecast an even subset of the series for a quick trial; written under `trials/`, never uploaded |
 | `--rerun` | forecast the published models again instead of copying their forecasts |
 | `--batch-size 16` | series per forecast call |

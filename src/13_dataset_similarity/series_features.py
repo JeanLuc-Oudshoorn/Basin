@@ -239,13 +239,15 @@ def sample_entropy(x, length=2, tolerance=0.2, points=512):
     """Sample entropy of the latest `points` points (capped at 5)."""
     x = x[-points:]
     count = len(x) - length
-
-    def matches(size):
-        parts = np.lib.stride_tricks.sliding_window_view(x, size)[:count]
-        distance = np.abs(parts[:, None, :] - parts[None, :, :]).max(axis=2)
-        return float((distance <= tolerance).sum() - count)
-
-    shorter, longer = matches(length), matches(length + 1)
+    # Two stretches match when every pair of their points is within the
+    # tolerance, so one table of which points are close serves both lengths.
+    close = np.abs(x[:, None] - x[None, :]) <= tolerance
+    both = close[:count, :count].copy()
+    for step in range(1, length):
+        both &= close[step : count + step, step : count + step]
+    shorter = float(both.sum() - count)
+    both &= close[length : count + length, length : count + length]
+    longer = float(both.sum() - count)
     if shorter <= 0 or longer <= 0:
         return 5.0
     return float(min(5.0, -np.log(longer / shorter)))

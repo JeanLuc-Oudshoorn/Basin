@@ -65,3 +65,4 @@
 - Step by step notebook example (Google Colab)?
 - GIFT-eval pre-train added to the clustering analysis
 - Timestral approach: if history has never been negative, we clip any prediction at 0
+- Confidence intervals for NASA benchmark?

@@ -102,6 +102,7 @@
     "epochs": 3,
     "checkpoint_every": 0,
     "resume": "auto",
+    "start_from": null,
     "cpu_threads": 4,
     "shuffle": true,
     "scheduler": {
@@ -281,6 +282,7 @@
     "progress_every": 10000
   },
   "fakebench": {
+    "classical_workers": 10,
     "result_upload": {
       "container": "checkpoints",
       "prefix": null,
@@ -299,7 +301,7 @@
     "max_series_per_task": null,
     "holt_winters_workers": 10
   },
-  "operational_benchmarks": {
+  "operational_reference": {
     "models": ["basin", "naive", "holtwinters", "chronos2", "timestral", "timeh2o"],
     "horizon": 112,
     "context_lengths": [128, 512, 2048],
@@ -333,5 +335,17 @@
       "samples_per_point": 1
     },
     "batch_size": 16
+  },
+  "nasa_benchmark": {
+    "raw": "data/05_benchmarks/NASA",
+    "processed": "data/05_benchmarks/NASA_processed",
+    "results": "results/model/nasa_benchmark",
+    "models": ["basin", "naive", "holtwinters", "autotheta", "autoarima", "chronos2", "timestral", "timeh2o"],
+    "horizon": 112,
+    "context_lengths": [128, 256, 512, 1024, 2048],
+    "short_context_length": 64,
+    "max_windows_per_table": 12,
+    "max_cases_per_dataset": 400,
+    "covariates": {"count": 5, "seed": 14}
   }
 }

@@ -11,6 +11,15 @@ another with independent seeds and then either kept or dropped:
 
 No table is ever copied or repeated, and none comes from the training corpus,
 its validation tables or the holdout.
+
+A recipe can add real recorded series to the set (`set.real_data`, a
+collection made by src/01_data_generation/real_data_tables.py). Its tables
+have the shape of generated ones and are placed next to them, so the later
+stages process both together. They are all taken, outside the mix.
+
+A recipe can also add tables of the simplest shapes (`set.basic_shapes`:
+level lines, sloped lines and single steps in equal numbers, from
+src/01_data_generation/basic_shapes.py), again outside the mix.
 """
 
 import copy
@@ -31,8 +40,10 @@ import pandas as pd
 from annealing_experiment import (
     ROOT,
     SET_FILE,
+    basic_shapes_module,
     existing_set,
     quotas,
+    real_tables,
     set_definition,
     set_directory,
 )
@@ -53,7 +64,16 @@ INDEPENDENT_TABLES = {
 _worker = None
 
 
-def make_generator(output, seed):
+def make_generator(output, seed, source="training", acceptance=None):
+    if source == "real_data_imitation":
+        from annealing_generator import AnnealingSCMGenerator, settings_digest
+
+        # A recipe decides how tables are tested; without a word from it the
+        # environment (BASIN_ANNEALING_ACCEPTANCE) or the generator's default does.
+        generator = AnnealingSCMGenerator(output, seed=seed, acceptance=acceptance)
+        if generator.filter is not None:
+            generator.filter.check_ready()
+        return generator, settings_digest()
     from generate_operational_data import generator_settings
     from scm_generator import OperationalSCMGenerator
 
@@ -118,6 +138,70 @@ def holdout_hashes(base):
     return set(load_split(split)["source_sha256"].values())
 
 
+REAL_DATA = "real_data"  # the category of a real table in the table list
+
+
+def add_real_tables(name, tables_directory, target, thresholds, progress=print):
+    """Copy a collection's tables next to the generated ones; returns their records."""
+    module = real_tables()
+    module.load_collection(name)  # fails with advice if there is no such collection
+    collection = module.collection_directory(name)
+    listed = pd.read_parquet(collection / "tables.parquet")
+    records = []
+    for number, row in enumerate(listed.itertuples()):
+        path = tables_directory / row.table / "data.parquet"
+        path.parent.mkdir()
+        shutil.copyfile(collection / "tables" / row.table / "data.parquet", path)
+        statistics = table_statistics(pd.read_parquet(path, columns=[target])[target])
+        records.append(
+            {
+                "candidate": -1 - number,
+                "seed": -1,
+                "trend_free": False,
+                "sha256": row.sha256,
+                "matched": ",".join(matching_categories(statistics, thresholds)),
+                **statistics,
+                "category": REAL_DATA,
+                "source": path.relative_to(ROOT).as_posix(),
+            }
+        )
+        if (number + 1) % 5000 == 0:
+            progress(f"[{number + 1:,}/{len(listed):,} real tables copied]")
+    progress(f"{len(records):,} real tables from collection {name!r}")
+    return records
+
+
+def add_basic_shapes(count, seed, tables_directory, run_id, target, thresholds):
+    """Write `count` tables of the simplest shapes; returns their records."""
+    shapes = basic_shapes_module()
+    wanted = quotas(count, {kind: 1 / len(shapes.SHAPES) for kind in shapes.SHAPES})
+    kinds = [kind for kind in shapes.SHAPES for _ in range(wanted[kind])]
+    records = []
+    for number, kind in enumerate(kinds):
+        # A stream of its own per table, apart from the generator's streams.
+        table_seed = [seed, number, 0xBA51C]
+        frame, _ = shapes.shape_table(kind, np.random.default_rng(table_seed))
+        path = tables_directory / f"table_{run_id}_basic_{number:08d}" / "data.parquet"
+        path.parent.mkdir()
+        frame.to_parquet(path, engine="pyarrow", index=False, compression="zstd")
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        statistics = table_statistics(frame[target])
+        records.append(
+            {
+                "candidate": -1 - number,
+                "seed": -1,
+                "trend_free": kind != "slope",
+                "sha256": digest,
+                "matched": ",".join(matching_categories(statistics, thresholds)),
+                **statistics,
+                "category": f"basic_{kind}",
+                "source": path.relative_to(ROOT).as_posix(),
+            }
+        )
+    return records
+
+
 def build_set(
     recipe,
     base,
@@ -134,6 +218,9 @@ def build_set(
         progress(f"Annealing set {recipe['set']['name']!r} exists and matches: reused")
         return saved
     chosen = recipe["set"]
+    # Before anything is drawn: fails if the recipe names real tables that
+    # have not been made.
+    definition = set_definition(recipe, base)
     targets = base["data"]["targets"]
     if len(targets) != 1:
         raise ValueError("Annealing categories are defined for a single target column")
@@ -141,7 +228,14 @@ def build_set(
     date = datetime.now(timezone.utc).date().isoformat()
     tables_directory = directory / "generated" / date
     tables_directory.mkdir(parents=True)  # fails if the set folder already exists
-    generator, settings_digest = make_generator(directory / "generated", chosen["seed"])
+    generator, settings_digest = None, None
+    if chosen["tables"]:
+        generator, settings_digest = make_generator(
+            directory / "generated",
+            chosen["seed"],
+            chosen.get("generator", "training"),
+            chosen.get("acceptance"),
+        )
     run_id = hashlib.sha256(f"{chosen['name']}:{chosen['seed']}".encode()).hexdigest()[
         :12
     ]
@@ -225,7 +319,9 @@ def build_set(
     source = jobs()
     worker = (generator, targets[0], chosen["categories"])
     main_file = getattr(sys.modules.get("__main__"), "__file__", None)
-    if workers == 1 or not main_file or not Path(main_file).is_file():
+    if not chosen["tables"]:
+        pass  # A set of real tables only: nothing to draw.
+    elif workers == 1 or not main_file or not Path(main_file).is_file():
         for batch in source:
             take(draw_tables(batch, worker))
             report()
@@ -259,7 +355,39 @@ def build_set(
             f"relax the thresholds, or raise max_candidates_per_table. The unfinished "
             f"set is in {directory}."
         )
-    frame = pd.DataFrame(accepted).drop(columns=["directory"])
+    accepted = [
+        {key: value for key, value in record.items() if key != "directory"}
+        for record in accepted
+    ]
+    if "real_data" in chosen:
+        accepted += add_real_tables(
+            chosen["real_data"],
+            tables_directory,
+            targets[0],
+            chosen["categories"],
+            progress,
+        )
+    if "basic_shapes" in chosen:
+        accepted += add_basic_shapes(
+            chosen["basic_shapes"],
+            chosen["seed"],
+            tables_directory,
+            run_id,
+            targets[0],
+            chosen["categories"],
+        )
+        progress(f"{chosen['basic_shapes']:,} tables of basic shapes")
+    frame = pd.DataFrame(accepted)
+    if not chosen["tables"]:
+        check_holdout = False  # Real tables cannot be holdout tables.
+    if check_holdout and chosen.get("generator", "training") != "training":
+        # The holdout tables come from the training generator. Another
+        # generator cannot draw the same table, and the comparison would
+        # read the main run's whole split file (gigabytes) for nothing.
+        check_holdout = False
+        progress(
+            "Holdout overlap not checked: the tables are not from the training generator"
+        )
     if check_holdout:
         sealed = holdout_hashes(base)
         if sealed is None:
@@ -272,15 +400,18 @@ def build_set(
             )
     frame.to_parquet(directory / "tables.parquet", index=False)
     natural = {category: matches[category] / seen for category in order}
-    standard_share = wanted_counts.get(STANDARD, 0) / chosen["tables"]
+    standard_share = wanted_counts.get(STANDARD, 0) / max(chosen["tables"], 1)
     summary = {
         "schema": 1,
-        "definition": set_definition(recipe, base),
+        "definition": definition,
         "date": date,
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "seconds": perf_counter() - started,
         "tables": len(frame),
         "tables_by_category": frame.category.value_counts().to_dict(),
+        "generated_tables": chosen["tables"],
+        "basic_shape_tables": chosen.get("basic_shapes", 0),
+        "real_tables": int((frame.category == REAL_DATA).sum()),
         "drawn_tables": seen,
         # Among all drawn tables, before any selection: how common each kind is.
         "natural_share": natural,

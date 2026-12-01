@@ -1,7 +1,9 @@
-# Stage 13: how similar are the synthetic series to the benchmark series?
+# Stage 13: how similar are the synthetic series to real series?
 
 Basin is trained on synthetic series only. This stage measures how much those
-series resemble the series of the benchmarks, where they differ, and in which
+series resemble real series (the reference data of stages 11 and 12, the
+public datasets, and FakeBench-TS; this text calls them benchmark series, as
+they were when it was written), where they differ, and in which
 direction the generator would have to move to close the difference. It runs
 on the CPU and changes nothing outside its own output folder and
 `docs/dataset_similarity/`.
@@ -22,7 +24,7 @@ without covariates comparable.
 |---|---|
 | Synthetic | The target of every table that training reserves for validation (25,000) |
 | FakeBench-TS | The random walks with a history of 512 or 2,048 points |
-| Operational benchmarks | The forecast cases of stage 11 with a history of 512 or 2,048 points |
+| Operational data | The forecast cases of stage 11 with a history of 512 or 2,048 points |
 | IND-Eval | 3,000 series per source of stage 12, drawn at random over its tasks |
 
 Every series is described on its latest 512 points, and again on its latest
@@ -72,6 +74,9 @@ datasets, defined as in Hyndman's `tsfeatures`. Twenty more follow `catch22`
 and `tsfeatures` (decorrelation time, partial autocorrelations, crossing
 points, sample entropy and others). The sensor-behaviour family is added
 here because those sets lack it and operational data shows it.
+Every descriptor with its meaning and origin, and what the added ones
+changed, is in
+[docs/dataset_similarity/DESCRIPTORS.md](../../docs/dataset_similarity/DESCRIPTORS.md).
 
 In a distance every family counts equally, and each of the four groups
 counts equally in the centre and spread used for standardising.
@@ -108,7 +113,7 @@ python src/13_dataset_similarity/generator_realism.py score --name trial
 ```
 
 `reference` collects four groups of real series, at most 5,000 each:
-FakeBench-TS, the operational benchmarks and IND-Eval as the `collect` step
+FakeBench-TS, the operational data and IND-Eval as the `collect` step
 above gathered them, and windows of the measured columns of the datasets in
 `data/00_public`. `sample` draws 12,000 tables (in memory; nothing is written
 to the data folders) and keeps the latest 512 points of every target. The
@@ -151,6 +156,44 @@ The coverage of every benchmark dataset and the descriptor tables then show
 whether the change moved the synthetic series towards the benchmarks, before
 any training. Use the same number of tables when comparing two generators:
 more synthetic series lie closer together, which tightens the limit.
+
+## The annealing generator
+
+A second generator (`src/01_data_generation/annealing_generator.py`) makes
+tables that are meant to be hard to tell from real series: the reference
+series of this stage (operational data, IND-Eval, public datasets). Three
+tools of this stage build and judge it; what they found is in
+[docs/dataset_similarity/ANNEALING_GENERATOR_LOG.md](../../docs/dataset_similarity/ANNEALING_GENERATOR_LOG.md).
+
+| Tool | What it does |
+|---|---|
+| `annealing_realism.py` | Draws a sample (`sample`) and scores it (`score`): one classifier tells the generated series from the three groups of real series taken together, on the descriptors and on the Chronos-2 embeddings. `tune` looks at one kind of system against its counterpart datasets. |
+| `annealing_filter.py` | Fits the generator's acceptance test: `pool` draws candidates, `fit` and `second` fit the two stages, `refine` moves the generator's ranges and mix towards what the test keeps. |
+| `annealing_tuning.py` | Fits the ranges of one kind of system against its counterpart datasets. |
+
+One round of work on the generator:
+
+```bash
+python src/13_dataset_similarity/annealing_filter.py pool --tables 200000
+python src/13_dataset_similarity/annealing_filter.py fit
+python src/13_dataset_similarity/annealing_realism.py sample --kept --name round --tables 80000
+python src/13_dataset_similarity/series_embeddings.py --device cuda \
+    --windows results/model/annealing_generator/trials/round/windows.npy \
+    --output results/model/annealing_generator/trials/round/embeddings.npy
+python src/13_dataset_similarity/annealing_filter.py second --name round
+python src/13_dataset_similarity/annealing_realism.py score --name round_second
+python src/13_dataset_similarity/annealing_filter.py refine
+```
+
+`score` prints the score (the mean of the two AUCs; lower is better), the
+score per group of real series, how easily each kind of system is told, and
+which real datasets are still recognised. After `refine` the pool has to be
+drawn again: the fitted test belongs to the ranges the pool was drawn with.
+
+The pool and the trials are written to `results/model/annealing_generator/`;
+the fitted test (`annealing_filter/`) and the ranges
+(`annealing_settings.json`) are stored beside the generator, because the
+generator reads them when it draws.
 
 ## Settings
 

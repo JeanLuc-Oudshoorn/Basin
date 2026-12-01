@@ -101,8 +101,8 @@ src/
   08_model_export/               # Portable (pure PyTorch / FLA) model exports
   09_fakebench/                  # Basin on the FakeBench-TS random-walk benchmark
   10_annealing/                  # Short final training phase on a chosen mix of tables
-  11_operational_benchmarks/     # Forecasting and anomaly detection on public operational datasets
-  12_ind_eval/                   # Forecasting on the IND-Eval industrial benchmark
+  11_operational_reference/      # Real operational datasets the imitating generator is fitted to (benchmarks until 2026-11-29)
+  12_ind_eval_reference/         # The IND-Eval industrial series, used the same way
 data/
   01_generated/YYYY-MM-DD/.../data.parquet
   02_processed/
@@ -720,6 +720,43 @@ For a fresh training run on the new corpus, set `training.resume=false` before
 launching training. Clearing generated/processed/patch-index data does not remove
 training checkpoints or change `resume="auto"`.
 
+#### Continuing an earlier model on a new corpus
+
+`training.resume` continues an interrupted run on the same data. To train an
+earlier run's model further on other data, a new run takes that run's weights
+as its start:
+
+```json
+"paths": {"training": "results/model/training_2", ...},
+"training": {
+  "start_from": {"checkpoint": "results/model/training/latest_checkpoint.pt",
+                 "weights": "best"},
+  ...
+}
+```
+
+- Only the weights are taken (`best`: the validated ones the holdout test
+  uses; `last`: those after the final update). The optimizer, the
+  learning-rate schedule, the split into training, validation and holdout
+  tables and the position in the data all start fresh, from the new
+  configuration.
+- The model settings must equal those the checkpoint records; otherwise
+  training stops and names the differing settings. The data settings and
+  dates may be anything.
+- The new run needs a training folder of its own (`paths.training`). It
+  refuses a checkpoint in its own folder, which it would overwrite.
+- A checkpoint of a run that is still going is refused unless
+  `"allow_unfinished": true`.
+- What was taken is written to `start_weights.json` in the new training
+  folder. Once the new run has a checkpoint of its own, a restart continues
+  that one and `start_from` is not read again.
+
+The schedule is the configured one. With the main configuration that means a
+warm-up to the full learning rate of 1e-4, ten times the rate the earlier
+run ended at; lower `training.learning_rate` if the continuation is meant to
+be gentle. `src/05_model_training/start_weights.py` holds the details; the
+annealing stage starts its experiments the same way.
+
 ### Inspection, tests and coverage review
 
 Useful entry points:
@@ -756,6 +793,33 @@ The [operational coverage review](audits/2026-11-14/generator_operational_covera
 is a historical assessment with proposed extensions, some subsequently
 implemented. The generator offers broad mechanism coverage, not a guarantee
 that every real-world cyber-physical dataset is represented.
+
+### A second generator for annealing data
+
+`annealing_generator.py` is a separate, narrow generator for the annealing
+phase. Its aim is the opposite of the generator described above: series that
+are hard to tell from real recorded data, not broad coverage. In an annealing
+recipe it is chosen with `"generator": "real_data_imitation"`.
+
+Its tables are simulated causal models too. They come from kinds of system
+written as counterparts of real sources (`annealing_systems.py`),
+with a share of complete tables of the main generator, and every drawn table
+passes an acceptance test or is drawn again. The test keeps a table with a
+chance in proportion to how much more often a series like its target occurs
+among the real reference series (operational data, IND-Eval and the public
+datasets of stage 13) than among the generator's draws, first by the
+descriptors of stage 13 and then by a Chronos-2 embedding. About one draw in
+twenty is kept; with the first stage alone (`"acceptance": "descriptors"`)
+one in eight, without any other model.
+
+Data from this generator is for annealing only and is not mixed into the
+training corpus. The reference series are at present also the data Basin is
+benchmarked on: after annealing on this generator's tables, results on those
+benchmarks no longer measure how the model does on data it was not tuned for. How it was built,
+what was tried and how its tables score is in the
+[annealing generator log](dataset_similarity/ANNEALING_GENERATOR_LOG.md); the
+tools that fit and judge it are described in
+`src/13_dataset_similarity/README.md`.
 
 ## Data admission screening
 

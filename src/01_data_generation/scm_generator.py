@@ -372,7 +372,9 @@ class OperationalSCMGenerator:
         "volatility_coupling": 1,
         "swiglu": 0.15,
     }
-    NOISE_PROFILES = ("clean", "low", "moderate", "noisy")
+    # "exact" is last, so that settings without it draw the same profiles as
+    # before it existed.
+    NOISE_PROFILES = ("clean", "low", "moderate", "noisy", "exact")
     DEFAULT_NODE_LINK_WEIGHTS = {
         "identity": 16,
         "saturation": 4,
@@ -480,6 +482,7 @@ class OperationalSCMGenerator:
         calendar_periods=False,
         cycle_jitter_probability=0.0,
         reject_constant_outcome=False,
+        season_cycles=3.0,
     ):
         settings = locals().copy()
         self._auto_render_workers = render_workers is None
@@ -752,6 +755,11 @@ class OperationalSCMGenerator:
         self.max_prehistory_rows = max_prehistory_rows
         self.reject_constant_outcome = bool(reject_constant_outcome)
         self.calendar_periods = bool(calendar_periods)
+        # A clock cycle of the causal model repeats at least this often in a
+        # table; 3 is the original limit.
+        if not 1 <= season_cycles <= 10:
+            raise ValueError("season_cycles must lie in [1, 10]")
+        self.season_cycles = float(season_cycles)
         for attribute, defaults, overrides in (
             ("plant_weights", DEFAULT_PLANT_WEIGHTS, plant_weights),
             ("artifact_weights", DEFAULT_ARTIFACT_WEIGHTS, artifact_weights),
@@ -802,6 +810,12 @@ class OperationalSCMGenerator:
             white, factor = self._log_uniform(0.004, 0.05), self._log_uniform(0.03, 0.3)
         elif name == "moderate":
             white, factor = float(r.uniform(0.15, 0.45)), 1.0
+        elif name == "exact":
+            # Nothing random in the values but when an on/off or multi-level
+            # source changes state: a shape that repeats does so to the last
+            # digit. The factor is not zero, so that nothing divides by a
+            # noise scale of zero.
+            white, factor = 0.0, 1e-6
         else:
             white, factor = float(r.uniform(0.6, 2.0)), float(r.uniform(1.0, 3.0))
         return {"name": name, "white_noise_scale": white, "innovation_factor": factor}
@@ -2282,7 +2296,15 @@ class OperationalSCMGenerator:
         next_index = len(nodes)
         # Regulated units hold a level, so they belong to the trend-free profile;
         # a totalizer only ever counts up, so it belongs to the trending one.
-        if self.plant_probability and r.random() < self.plant_probability:
+        # An exact table is the causal model's own outcome as it is: units and
+        # patterns bring noise of their own, and so does the recording layer.
+        exact = bool(profile) and profile["name"] == "exact"
+        if exact:
+            # Rare random impulses would be the only noise left in the values.
+            for node in nodes:
+                if node["kind"] == "event":
+                    node["probability"] = 0.0
+        if not exact and self.plant_probability and r.random() < self.plant_probability:
             weights = {
                 family: weight
                 for family, weight in self.plant_weights.items()
@@ -2293,7 +2315,8 @@ class OperationalSCMGenerator:
                 model["plant"] = sample_plant(r, model["rows"], weights, next_index)
                 next_index += len(model["plant"]["exports"])
         if (
-            not model["trend_free"]
+            not exact
+            and not model["trend_free"]
             and "plant" not in model
             and self.trending_pattern_probability
             and r.random() < self.trending_pattern_probability
@@ -2326,7 +2349,7 @@ class OperationalSCMGenerator:
             {"name": e["name"], "discrete": e["channel"] in ("status", "mode")}
             for e in model.get("plant", {}).get("exports", [])
         ]
-        if (
+        if not exact and (
             self.redundant_sensor_probability
             or self.measurement_probability
             or self.missingness_probability
@@ -2411,8 +2434,12 @@ class OperationalSCMGenerator:
             node["level_jump"] *= 0.15
             node["event_mode"] = str(r.choice(["reverse", "reset"]))
         node["level_limit"] = float(r.uniform(2, 6))
-        if noise_profile and node["noise"]["kind"] not in ("perlin", "brown"):
-            # Smooth wander (Perlin/brown) is process behaviour, not sensor hiss.
+        exact = bool(noise_profile) and noise_profile["name"] == "exact"
+        if noise_profile and (
+            exact or node["noise"]["kind"] not in ("perlin", "brown")
+        ):
+            # Smooth wander (Perlin/brown) is process behaviour, not sensor hiss;
+            # an exact table has neither.
             node["noise"]["scale"] *= noise_profile["innovation_factor"]
         if noise_profile:
             # A resolution fixed for unit-scale variation would flatten a quiet
@@ -2438,6 +2465,8 @@ class OperationalSCMGenerator:
                     "scale": self._log_uniform(0.3, 3.0),
                     "seed": int(r.integers(0, 2**63)),
                 }
+            if exact:
+                node.pop("wander", None)
             if (
                 seasonal_table
                 and not node["seasons"]
@@ -2446,7 +2475,8 @@ class OperationalSCMGenerator:
                 node["seasons"] = [
                     {
                         "period": min(
-                            rows / 3, self._draw("seasonal_period", log=True)
+                            rows / self.season_cycles,
+                            self._draw("seasonal_period", log=True),
                         ),
                         "amplitude": 1.0,
                         "phase": float(r.uniform(-np.pi, np.pi)),
@@ -2458,7 +2488,9 @@ class OperationalSCMGenerator:
             # Limit periods relative to the context so a partial cycle is less
             # often mistaken for a straight trend. Harmonics supply peaked,
             # asymmetric and multi-peak cycles instead of only sine humps.
-            season["period"] = float(min(season["period"], max(6, rows / 3)))
+            season["period"] = float(
+                min(season["period"], max(6, rows / self.season_cycles))
+            )
             if is_outcome:
                 season["amplitude"] = max(0.6, season["amplitude"])
             if (
@@ -2495,6 +2527,14 @@ class OperationalSCMGenerator:
                 # The new expansion replaces, rather than doubles, the older
                 # sine-plus-harmonics waveform. Legacy specs still replay below.
                 season.pop("harmonics", None)
+            if exact:
+                # Every repetition of a cycle is the same: no size that
+                # differs per cycle, no length that wobbles, no shape or
+                # envelope that changes along the table.
+                season.pop("cycle_jitter", None)
+                season.update(frequency_depth=0.0, modulation=0.0, alternation=0.0)
+                for key in ("end", "transition_center", "transition_width"):
+                    season.get("fourier", {}).pop(key, None)
             if (
                 self.calendar_gate_probability
                 and r.random() < self.calendar_gate_probability

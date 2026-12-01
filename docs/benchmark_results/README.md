@@ -9,9 +9,9 @@ parameters).
 | Benchmark | What it measures | Basin | Timestral | TimeH2O-v1 | Chronos-2 |
 |---|---|---|---|---|---|
 | [Holdout set](HOLDOUT_SET.md) | Median MASE over 49,475 tables (lower is better) | **4.31** | 4.67 | 4.76 | 5.06 |
-| [FakeBench-TS](FAKEBENCH_TS.md) | RMSE against the best possible forecast of 10,000 random walks (1.000 is the best a forecast can expect) | 1.083 | **1.049** | 1.118 | 1.067 |
-| [Operational benchmarks](OPERATIONAL_BENCHMARKS.md) | Median MASE on four public operational datasets (caster / CATS / cloud monitoring / UCR; lower is better) | 3.63 / 9.72 / 2.38 / 2.05 | **3.11** / **9.19** / 2.08 / 1.66 | 3.23 / 9.56 / 2.17 / **1.57** | 3.53 / 9.73 / **2.08** / 1.60 |
-| [IND-Eval](IND_EVAL.md) | Error of the median forecast on eight sources of industrial data, over that of the seasonal-naive forecast (below 1 is better than seasonal naive) | 0.743 | 0.671 | **0.669** | 0.744 |
+| [FakeBench-TS](FAKEBENCH_TS.md) | RMSE against the best possible forecast of 50,000 random walks (1.000 is the best a forecast can expect) | 1.079 | **1.047** | 1.115 | 1.058 |
+| [NASA prognostics data](NASA_PROGNOSTICS.md) | Error of the median forecast on twelve real datasets, over that of the naive forecast (below 1 is better than naive) | 0.791 | **0.744** | 0.777 | 0.826 |
+| [NASA prognostics data](NASA_PROGNOSTICS.md) | Error of the quantiles (CRPS) on the same data, over that of the naive forecast | 0.691 | **0.510** | 0.532 | 0.563 |
 | [Holdout set](HOLDOUT_SET.md) | Median time of one forecast on an RTX 5070 | **6.1 ms** | 47.7 ms | 144.4 ms | 17.1 ms |
 
 - **Holdout set.** Basin is the most accurate model, and its lead grows with
@@ -20,8 +20,38 @@ parameters).
 - **FakeBench-TS.** On series that cannot be forecast, all four models stay
   within 5% to 12% of the best possible score. Basin is third in accuracy,
   second in the quality of its uncertainty bands, and with Timestral the
-  least disturbed by covariates that carry no information.
-- **Operational benchmarks.** On real operational data from elsewhere Basin
+  least disturbed by covariates that carry no information. The classical
+  models (Holt-Winters, AutoTheta, AutoARIMA) add 15% to 30%. Basin is the
+  fastest there too (5.8 ms).
+- **NASA prognostics data.** On real measurements that had no part in
+  training or in the synthetic data, Basin is third on the median forecast,
+  6% behind Timestral, and best on four of the twelve datasets. Its
+  quantiles are last of the four: on 5% of the cases its bands are far too
+  wide. It is the fastest model there as well (6.0 ms).
+
+## The benchmarks
+
+| Document | Benchmark |
+|---|---|
+| [HOLDOUT_SET.md](HOLDOUT_SET.md) | Forecasts of the holdout tables: independent of the training data, from the same generator. Also compares Holt-Winters and the naive forecast. |
+| [FAKEBENCH_TS.md](FAKEBENCH_TS.md) | [FakeBench-TS](https://github.com/JeanLuc-Oudshoorn/fakebench-ts): random walks, where the best forecast is known exactly. Accuracy, uncertainty bands, meaningless covariates and speed. |
+| [NASA_PROGNOSTICS.md](NASA_PROGNOSTICS.md) | Twelve datasets of the NASA Prognostics Data Repository: real measurements with no part in training or in the synthetic data. Median forecast and quantiles per dataset and overall, against Holt-Winters, AutoTheta, AutoARIMA and the naive forecast, and the time of one forecast. |
+
+## Former benchmarks: real-world reference data
+
+Two collections of real data were benchmarks until 2026-11-29. Since then
+the generator that imitates real data is fitted to them, and they may be
+used for training, so later models are tuned to them. Their reports have
+moved to [docs/real_data_reference](../real_data_reference/README.md). The
+results below are of the weights after epoch 3, measured before that, and
+remain a fair test of that model only.
+
+| Data | What it measures | Basin | Timestral | TimeH2O-v1 | Chronos-2 |
+|---|---|---|---|---|---|
+| [Operational data](../real_data_reference/OPERATIONAL_DATA.md) | Median MASE on four public operational datasets (caster / CATS / cloud monitoring / UCR; lower is better) | 3.63 / 9.72 / 2.38 / 2.05 | **3.11** / **9.19** / 2.08 / 1.66 | 3.23 / 9.56 / 2.17 / **1.57** | 3.53 / 9.73 / **2.08** / 1.60 |
+| [IND-Eval](../real_data_reference/IND_EVAL.md) | Error of the median forecast on eight sources of industrial data, over that of the seasonal-naive forecast (below 1 is better than seasonal naive) | 0.743 | 0.671 | **0.669** | 0.744 |
+
+- **Operational data.** On real operational data from elsewhere Basin
   is behind the best published model at forecasting, by 6% to 30%
   depending on the dataset, and ahead of Holt-Winters and the naive forecast
   on three of the four datasets. At detecting anomalies the four pretrained
@@ -32,11 +62,6 @@ parameters).
   On a few hundred of the 162,244 series its outer quantiles are far too
   wide at the end of the forecast.
 
-## The benchmarks
-
-| Document | Benchmark |
-|---|---|
-| [HOLDOUT_SET.md](HOLDOUT_SET.md) | Forecasts of the holdout tables: independent of the training data, from the same generator. Also compares Holt-Winters and the naive forecast. |
-| [FAKEBENCH_TS.md](FAKEBENCH_TS.md) | [FakeBench-TS](https://github.com/JeanLuc-Oudshoorn/fakebench-ts): random walks, where the best forecast is known exactly. Accuracy, uncertainty bands, meaningless covariates and speed. |
-| [OPERATIONAL_BENCHMARKS.md](OPERATIONAL_BENCHMARKS.md) | Four public datasets of operational data (an aluminium caster, a simulated industrial system, cloud service telemetry, and electricity, weather and spacecraft series): forecasting normal data and detecting anomalies, each dataset on its own. Also compares Holt-Winters and the naive forecast. |
-| [IND_EVAL.md](IND_EVAL.md) | [IND-Eval](https://huggingface.co/datasets/cognitedata/IND-Eval): forecasting real industrial series from eight sources (oil wells, electricity, a microgrid, a metro compressor, offshore drilling, a flow rig, solar power, tablet presses). Accuracy, quantiles and speed. Also compares Holt-Winters and the naive forecasts. |
+Their place as the test on real data is taken by the
+[NASA prognostics benchmark](NASA_PROGNOSTICS.md) of stage 14, whose data has
+no part in training or in fitting the generator.

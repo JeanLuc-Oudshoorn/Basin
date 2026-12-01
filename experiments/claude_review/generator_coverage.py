@@ -209,7 +209,7 @@ def real_windows(limit_rows=60000, window=2048):
     sources = {
         "energydata_complete.csv": None,
         "time_series_15min_singleindex.csv": limit_rows,
-        "anomaly-free.csv": None,
+        "SKAB_anomaly-free.csv": None,
         "Metro_PT3_(AirCompressor).csv": 400000,
         "BATADAL_dataset03.csv": None,
         "ETTh1.csv": None,

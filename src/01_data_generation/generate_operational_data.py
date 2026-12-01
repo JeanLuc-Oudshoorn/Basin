@@ -162,6 +162,10 @@ PRIOR_RANGES = {
         1.2,
     ),  # Exponential falloff in recent-lag selection probability.
     "effect_tau": (1.0, 200.0),  # Edge lag time constants, log-uniform (was 1..30).
+    # Cycle lengths of the causal model's clock seasons, log-uniform (was
+    # 6..512). With SEASON_CYCLES below, a full-length table can hold a cycle
+    # of 1,000 points twice.
+    "seasonal_period": (6.0, 1000.0),
 }
 
 # --- Realism settings (all default to OFF inside OperationalSCMGenerator, so
@@ -180,7 +184,19 @@ SEASONAL_WANDER_PROBABILITY = 0.25
 # Noise budget per table. clean: no white floor, innovations x0.003-0.03;
 # low: floor 0.004-0.05; moderate: the previous fixed floor 0.15-0.45;
 # noisy: floor 0.6-2 (a sensor that is mostly noise). None restores the old floor.
-NOISE_PROFILE_WEIGHTS = {"clean": 0.45, "low": 0.28, "moderate": 0.19, "noisy": 0.08}
+# exact: nothing random in the values but when an on/off or multi-level source
+# changes state. No innovations, impulses, wander or sensor artifacts, no unit
+# or pattern on top, and every repetition of a cycle is the same.
+NOISE_PROFILE_WEIGHTS = {
+    "exact": 0.08,
+    "clean": 0.40,
+    "low": 0.26,
+    "moderate": 0.18,
+    "noisy": 0.08,
+}
+# A clock cycle of the causal model repeats at least this often in a table
+# (was 3: a table of 2,056 rows could not hold a cycle longer than 685).
+SEASON_CYCLES = 2.0
 # Time scales and settling.
 SLOW_DYNAMICS_PROBABILITY = 0.25  # Per process covariate: time constant 20-400.
 TRANSPORT_DELAY_PROBABILITY = 0.10  # Per edge: dead time 4..MAX_COVARIATE_LAG.
@@ -267,10 +283,28 @@ AGGREGATE_COPY_PROBABILITY = (
     0.03  # One causal min/max/mean copy; windows 2-5, >512 rows.
 )
 SIGN_INVERSION_PROBABILITY = 0.05  # Extra copy negating all values except time_index.
+# Tables of the simplest shapes, a fixed number per run on top of NUM_TABLES
+# (basic_shapes.py). Each holds one exact shape, without noise or covariates:
+# the causal model never makes these on their own. 0 writes none.
+BASIC_FLAT_TABLES = 200  # A level line.
+BASIC_SLOPE_TABLES = 800  # A straight line at a slope, half up and half down.
+BASIC_STEP_TABLES = 2000  # A level line with one jump, up and down in turn.
+BASIC_CYCLE_TABLES = 20000  # One shape repeated exactly, 8 to 1,000 rows long.
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from basic_shapes import write_run_tables
 from scm_generator import OperationalSCMGenerator
+
+
+def basic_table_counts():
+    """How many tables of each basic shape a run writes."""
+    return {
+        "flat": BASIC_FLAT_TABLES,
+        "slope": BASIC_SLOPE_TABLES,
+        "step": BASIC_STEP_TABLES,
+        "cycle": BASIC_CYCLE_TABLES,
+    }
 
 
 def generator_settings():
@@ -374,6 +408,7 @@ def generator_settings():
         calendar_periods=CALENDAR_PERIODS,
         cycle_jitter_probability=CYCLE_JITTER_PROBABILITY,
         reject_constant_outcome=REJECT_CONSTANT_OUTCOME,
+        season_cycles=SEASON_CYCLES,
     )
 
 
@@ -381,6 +416,10 @@ def main():
     generator = OperationalSCMGenerator(OUTPUT_DIR, **generator_settings())
     paths = generator.generate(NUM_TABLES)
     print(f"Saved {len(paths)} tables under {paths[0].parent}")
+    # Next to the run's other tables, under the run's own name.
+    run_id = paths[0].name.split("_")[1]
+    basic = write_run_tables(paths[0].parent, basic_table_counts(), SEED, run_id)
+    print(f"Saved {len(basic)} tables of basic shapes under {paths[0].parent}")
 
 
 if __name__ == "__main__":

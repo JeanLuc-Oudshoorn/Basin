@@ -1,0 +1,83 @@
+{
+ "MOSFET waveforms": {
+  "histories": 40336,
+  "units": 414,
+  "step_and_hold": 5552,
+  "share_of_histories": 0.13764379214597383,
+  "goes_back": 0.04935158501440922,
+  "goes_back_after_48_points_held": 0.061877172653534186,
+  "median_points_until_back": 98.0
+ },
+ "MOSFET slow logs": {
+  "histories": 296820,
+  "units": 102,
+  "step_and_hold": 109,
+  "share_of_histories": 0.00036722592817195606,
+  "goes_back": 0.22935779816513763,
+  "goes_back_after_48_points_held": 0.09523809523809523,
+  "median_points_until_back": 39.0
+ },
+ "IGBT waveforms": {
+  "histories": 10792,
+  "units": 38,
+  "step_and_hold": 833,
+  "share_of_histories": 0.07718680504077094,
+  "goes_back": 0.0,
+  "goes_back_after_48_points_held": 0.0,
+  "median_points_until_back": null
+ },
+ "IGBT slow logs": {
+  "histories": 82150,
+  "units": 10,
+  "step_and_hold": 22772,
+  "share_of_histories": 0.2772002434570907,
+  "goes_back": 0.879369401018795,
+  "goes_back_after_48_points_held": 0.936710459828196,
+  "median_points_until_back": 39.0
+ },
+ "Main generator as trained (baseline_s1)": {
+  "histories": 96498,
+  "units": 10722,
+  "step_and_hold": 1095,
+  "share_of_histories": 0.011347385438040166,
+  "goes_back": 0.3698630136986301,
+  "goes_back_after_48_points_held": 0.336986301369863,
+  "median_points_until_back": 33.0
+ },
+ "Main generator as trained (baseline_s2)": {
+  "histories": 96768,
+  "units": 10752,
+  "step_and_hold": 1062,
+  "share_of_histories": 0.01097470238095238,
+  "goes_back": 0.3625235404896422,
+  "goes_back_after_48_points_held": 0.33700137551581844,
+  "median_points_until_back": 36.0
+ },
+ "Main generator after realism loop (final_s1)": {
+  "histories": 96570,
+  "units": 10730,
+  "step_and_hold": 947,
+  "share_of_histories": 0.009806358082220152,
+  "goes_back": 0.36536430834213307,
+  "goes_back_after_48_points_held": 0.3550387596899225,
+  "median_points_until_back": 32.0
+ },
+ "Main generator after realism loop (final_s2)": {
+  "histories": 96732,
+  "units": 10748,
+  "step_and_hold": 1060,
+  "share_of_histories": 0.010958111069759748,
+  "goes_back": 0.37358490566037733,
+  "goes_back_after_48_points_held": 0.35154061624649857,
+  "median_points_until_back": 37.5
+ },
+ "Annealing generator (b_full10000)": {
+  "histories": 90000,
+  "units": 10000,
+  "step_and_hold": 1073,
+  "share_of_histories": 0.011922222222222223,
+  "goes_back": 0.353215284249767,
+  "goes_back_after_48_points_held": 0.34641407307171856,
+  "median_points_until_back": 38.0
+ }
+}
