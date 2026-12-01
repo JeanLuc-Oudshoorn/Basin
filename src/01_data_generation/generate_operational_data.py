@@ -344,7 +344,7 @@ CYCLE_JITTER_PROBABILITY = 0.5
 # centre)), floor, 1). None draws every model as it comes.
 PARAMETER_GUIDE = Path(__file__).resolve().parent / "parameter_guide" / "guide.txt"
 GUIDE_STRENGTH = 1.0
-GUIDE_CENTRE = -1.43  # The guide's 90th percentile on trial #20b's tables.
+GUIDE_CENTRE = -1.29  # The guide's 90th percentile on trial #22's tables.
 GUIDE_FLOOR = 0.1
 # Resample tables whose outcome never moves (or moves by less than float32 can
 # hold). Flat STRETCHES inside a table (shutdown, stuck sensor, clipping) stay.
