@@ -260,6 +260,10 @@ RESOLUTION_PROBABILITY = 0.6
 # reading near a level boundary flickers between neighbouring levels.
 COARSE_RESOLUTION_PROBABILITY = 0.3
 RESOLUTION_DITHER_PROBABILITY = 0.4
+# Per continuous column: the historian kept only some readings (at irregular
+# moments, or when the value had moved enough) and the export joined them
+# with straight lines (measurement_layer, artifact "interpolated").
+INTERPOLATED_RECORDING_PROBABILITY = 0.06
 # Per continuous column: the reading follows the process with a response time of 0.7 to 15 points (a damped transmitter, or a logger that stores interval means).
 DAMPING_PROBABILITY = 0.3
 # Among the nodes whose noise changes size: the share in which calm and busy stretches come and go (the others grow, cycle or change once).
@@ -417,6 +421,7 @@ def generator_settings():
         resolution_probability=RESOLUTION_PROBABILITY,
         coarse_resolution_probability=COARSE_RESOLUTION_PROBABILITY,
         resolution_dither_probability=RESOLUTION_DITHER_PROBABILITY,
+        interpolated_recording_probability=INTERPOLATED_RECORDING_PROBABILITY,
         damping_probability=DAMPING_PROBABILITY,
         volatility_burst_share=VOLATILITY_BURST_SHARE,
         trending_pattern_probability=TRENDING_PATTERN_PROBABILITY,

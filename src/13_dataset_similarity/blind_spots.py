@@ -457,26 +457,44 @@ def fit(args):
     ].notna().to_numpy()
     own = np.flatnonzero(usable)
     order = np.random.default_rng(args.split_seed).permutation(own)
-    train_own, test_own = order[:TRAIN_SYNTHETIC], order[TRAIN_SYNTHETIC:]
+    # Disjoint halves of the generated tables, each trained against the same
+    # real tables: which generated tables a classifier sees moves the measure
+    # by about 0.002, and the mean over the halves halves that.
+    halves = max(1, min(args.halves, len(order) // TRAIN_SYNTHETIC))
     train_real = np.flatnonzero((index["split"] == "train").to_numpy())
     test_real = np.flatnonzero((index["split"] == "holdout").to_numpy())
-    data = np.concatenate(
-        [real_features.to_numpy()[train_real], features.to_numpy()[train_own]]
-    )
-    label = np.r_[np.ones(len(train_real)), np.zeros(len(train_own))]
     real_scores = np.zeros(len(test_real))
-    own_scores = np.zeros(len(test_own))
+    own_total, own_count = np.zeros(len(tables)), np.zeros(len(tables))
     gain = np.zeros(len(FEATURE_NAMES))
-    for seed in SEEDS:
-        model = classifier(seed, args.workers)
-        model.fit(pd.DataFrame(data, columns=FEATURE_NAMES), label)
-        real_scores += model.predict_proba(
-            real_features.iloc[test_real][FEATURE_NAMES]
-        )[:, 1] / len(SEEDS)
-        own_scores += model.predict_proba(features.iloc[test_own][FEATURE_NAMES])[
-            :, 1
-        ] / len(SEEDS)
-        gain += model.feature_importances_ / len(SEEDS)
+    per_half = []
+    for half in range(halves):
+        train_own = order[half * TRAIN_SYNTHETIC : (half + 1) * TRAIN_SYNTHETIC]
+        others = np.setdiff1d(own, train_own)
+        data = np.concatenate(
+            [real_features.to_numpy()[train_real], features.to_numpy()[train_own]]
+        )
+        label = np.r_[np.ones(len(train_real)), np.zeros(len(train_own))]
+        scores = np.zeros(len(test_real))
+        for seed in SEEDS:
+            model = classifier(seed + 100 * half, args.workers)
+            model.fit(pd.DataFrame(data, columns=FEATURE_NAMES), label)
+            scores += model.predict_proba(real_features.iloc[test_real][FEATURE_NAMES])[
+                :, 1
+            ] / len(SEEDS)
+            own_total[others] += model.predict_proba(
+                features.iloc[others][FEATURE_NAMES]
+            )[:, 1] / len(SEEDS)
+            own_count[others] += 1 / len(SEEDS)
+            gain += model.feature_importances_ / len(SEEDS) / halves
+        per_half.append(
+            {
+                "mean_p_real": float(scores.mean()),
+                "p95_p_real": float(np.quantile(scores, 0.95)),
+            }
+        )
+        real_scores += scores / halves
+    test_own = own[own_count[own] > 0]
+    own_scores = own_total[test_own] / own_count[test_own]
     auc = roc_auc_score(
         np.r_[np.ones(len(test_real)), np.zeros(len(test_own))],
         np.r_[real_scores, own_scores],
@@ -485,8 +503,13 @@ def fit(args):
     by_source = held.groupby("source")["p_real"].agg(["mean", "count"])
     result = {
         "name": args.name,
-        "train": {"real": int(len(train_real)), "synthetic": int(len(train_own))},
+        "train": {
+            "real": int(len(train_real)),
+            "synthetic": TRAIN_SYNTHETIC,
+            "halves": halves,
+        },
         "holdout": {"real": int(len(test_real)), "synthetic": int(len(test_own))},
+        "per_half": per_half,
         "mean_p_real": float(real_scores.mean()),
         "p95_p_real": float(np.quantile(real_scores, 0.95)),
         "median_p_real": float(np.median(real_scores)),
@@ -523,6 +546,10 @@ def fit(args):
         f"p95 {result['p95_p_real']:.4f}, median {result['median_p_real']:.4f}, "
         f"above 0.99 {result['share_above_0_99']:.3f}, mean logit "
         f"{result['mean_logit']:.3f}, AUC {auc:.4f}"
+    )
+    print(
+        "per half:",
+        [f"{h['mean_p_real']:.4f}/{h['p95_p_real']:.4f}" for h in per_half],
     )
     print("by source:", result["by_source"])
     print("top features:", result["top_features"])
@@ -668,7 +695,8 @@ def main():
         choices=("real", "sample", "fit", "explain", "sheet", "synthetic_sheet"),
     )
     parser.add_argument("--name", default="trial")
-    parser.add_argument("--tables", type=int, default=15000)
+    parser.add_argument("--tables", type=int, default=25000)
+    parser.add_argument("--halves", type=int, default=2)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--split-seed", type=int, default=7)
     parser.add_argument("--workers", type=int, default=10)

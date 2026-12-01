@@ -240,6 +240,49 @@ class RecordingTests(unittest.TestCase):
             self.assertGreater(stored["dither"], 0)
 
 
+class InterpolatedRecordingTests(unittest.TestCase):
+    def setUp(self):
+        rng = np.random.default_rng(4)
+        time = np.arange(LENGTH)
+        self.clean = 3 * np.sin(time / 200) + np.cumsum(rng.normal(0, 0.05, LENGTH))
+
+    def test_kept_readings_are_joined_by_straight_lines(self):
+        for mode, extra in (
+            ("irregular", {"gap": 60.0, "spread": 0.8}),
+            ("exception", {"fraction": 0.02, "noise_margin": 3.0, "heartbeat": 400.0}),
+        ):
+            spec = {"kind": "interpolated", "mode": mode, **extra}
+            stored = _apply_artifacts(self.clean, [spec], np.random.default_rng(1))
+            bends = np.flatnonzero(np.abs(np.diff(stored, 2)) > 1e-9)
+            # Few corners, and the ends are the readings themselves.
+            self.assertLess(len(bends), LENGTH / 10, mode)
+            self.assertEqual(stored[0], self.clean[0])
+            self.assertEqual(stored[-1], self.clean[-1])
+
+    def test_interpolated_recording_is_a_setting_of_its_own(self):
+        columns = [{"name": "outcome", "discrete": False}]
+        settings = {
+            "next_index": 1,
+            "redundant_sensor_probability": 0.0,
+            "measurement_probability": 0.0,
+            "artifact_weights": {"noise": 1.0},
+            "missingness_probability": 0.0,
+            "missingness_weights": {"mcar": 1.0},
+        }
+        for seed in range(10):
+            drawn_spec = sample_observation(
+                np.random.default_rng(seed), columns, settings
+            )
+            self.assertNotIn("outcome", drawn_spec["artifacts"])
+        settings["interpolated_recording_probability"] = 1.0
+        for seed in range(10):
+            drawn_spec = sample_observation(
+                np.random.default_rng(seed), columns, settings
+            )
+            kinds = [a["kind"] for a in drawn_spec["artifacts"]["outcome"]]
+            self.assertEqual(kinds, ["interpolated"])
+
+
 class SetpointAndProgramTests(unittest.TestCase):
     def test_a_quiet_setpoint_is_a_line_a_single_step_or_a_ramp(self):
         seen = set()

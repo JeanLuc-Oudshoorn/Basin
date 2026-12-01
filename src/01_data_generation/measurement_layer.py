@@ -22,6 +22,7 @@ ARTIFACTS = (
     "dropout",
     "drift",
     "recalibration",
+    "interpolated",
 )
 DEFAULT_ARTIFACT_WEIGHTS = {
     "damping": 0.0,  # Drawn by its own setting, like the stored resolution.
@@ -35,6 +36,7 @@ DEFAULT_ARTIFACT_WEIGHTS = {
     "dropout": 1.0,
     "drift": 1.0,
     "recalibration": 1.0,
+    "interpolated": 0.0,  # Drawn by its own setting, like the stored resolution.
 }
 MISSING_PARADIGMS = ("mcar", "mar", "structural")
 DEFAULT_MISSINGNESS_WEIGHTS = {"mcar": 0.35, "mar": 0.25, "structural": 0.40}
@@ -48,6 +50,8 @@ _ORDER = (
     "spikes",
     "deadband",
     "hold",
+    # The export joins the kept readings, then writes them with its digits.
+    "interpolated",
     "quantize",
     "stuck",
     "dropout",
@@ -139,6 +143,24 @@ def _sample_artifact(rng, kind):
             gain=float(rng.uniform(0.8, 1.25)),
             offset=float(rng.choice([-1, 1]) * rng.uniform(0.2, 1.5)),
         )
+    elif kind == "interpolated":
+        # Kept readings joined by straight lines: at irregular moments, or
+        # by exception (a move larger than a share of the span since the last
+        # kept reading, and a reading at least every `heartbeat` points).
+        if rng.random() < 0.5:
+            spec.update(
+                mode="irregular",
+                gap=_log_uniform(rng, 5, 300),
+                spread=float(rng.uniform(0.2, 1.2)),
+            )
+        else:
+            spec.update(
+                mode="exception",
+                fraction=_log_uniform(rng, 0.003, 0.08),
+                # The band lies above the noise, or the historian keeps all.
+                noise_margin=float(rng.uniform(2, 6)),
+                heartbeat=_log_uniform(rng, 30, 1000),
+            )
     else:
         raise ValueError(f"Unknown measurement artifact: {kind}")
     return spec
@@ -287,6 +309,13 @@ def sample_observation(rng, columns, settings):
                 stored["dither"] = _log_uniform(rng, *DITHER_STEPS)
             if not any(a["kind"] == "quantize" for a in drawn):
                 drawn.append(stored)
+        chance = settings.get("interpolated_recording_probability", 0)
+        if chance and rng.random() < chance:
+            # A historian that keeps some readings and an export that joins
+            # them with straight lines onto the regular clock.
+            drawn = spec["artifacts"].setdefault(column["name"], [])
+            if not any(a["kind"] == "interpolated" for a in drawn):
+                drawn.append(_sample_artifact(rng, "interpolated"))
     chance = settings["missingness_probability"]
     if chance and rng.random() < chance:
         spec["missing"].append(
@@ -364,6 +393,8 @@ def _apply_artifacts(clean, artifacts, rng):
                     value[index] = last
             elif kind == "hold":
                 value = value[np.arange(rows) // spec["every"] * spec["every"]]
+            elif kind == "interpolated":
+                value = _interpolated(value, spec, span, rng)
             elif kind == "quantize":
                 step = span / spec["levels"]
                 origin = low + spec["phase"] * step
@@ -380,6 +411,32 @@ def _apply_artifacts(clean, artifacts, rng):
                 fill = 0.0 if spec["value"] == "zero" else float(clean.min())
                 value[_blocks(spec["segments"], rows)] = fill
     return value
+
+
+def _interpolated(value, spec, span, rng):
+    """The readings a historian kept, joined by straight lines."""
+    rows = len(value)
+    if spec["mode"] == "irregular":
+        count = int(rows / spec["gap"] * 3) + 8
+        gaps = np.maximum(
+            1, rng.lognormal(np.log(spec["gap"]), spec["spread"], count)
+        ).astype(int)
+        kept = np.cumsum(np.concatenate([[0], gaps]))
+        kept = kept[kept < rows]
+    else:
+        # Point-to-point noise of the reading, from its median change.
+        noise = 1.48 * float(np.median(np.abs(np.diff(value)))) / np.sqrt(2)
+        threshold = spec["fraction"] * span + spec["noise_margin"] * noise
+        heartbeat = spec["heartbeat"]
+        kept, last = [0], 0
+        for index in range(1, rows):
+            if abs(value[index] - value[last]) > threshold or index - last >= heartbeat:
+                kept.append(index)
+                last = index
+        kept = np.asarray(kept)
+    if kept[-1] != rows - 1:
+        kept = np.append(kept, rows - 1)
+    return np.interp(np.arange(rows), kept, value[kept])
 
 
 def _missing_mask(spec, name, recorded, rows, rng):

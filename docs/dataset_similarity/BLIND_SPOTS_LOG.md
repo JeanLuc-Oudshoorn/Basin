@@ -44,6 +44,10 @@ Tool: `src/13_dataset_similarity/blind_spots.py` (steps `real`, `sample`,
 | 4. Operating programs, second form, on 3 | 0.8653 | 0.9969 | 0.9551 | 0.9796 | (became 4b) |
 | 4b. Same, long quiet exact programs, seed 1 | 0.8664 | 0.9974 | 0.9563 | 0.9798 | |
 | 4b. Same, seed 2 | 0.8638 | 0.9973 | 0.9538 | 0.9803 | yes (not worse) |
+| *From here: 25,000 tables, two classifiers on disjoint halves, seed 3* | | | | | |
+| Reference after 4b | 0.8649 | 0.9971 | 0.9529 | 0.9793 | |
+| 5. Interpolated recording, rounded before joining | 0.8644 | 0.9971 | 0.9526 | 0.9792 | (became 5b) |
+| 5b. Interpolated recording, joined before rounding | 0.8620 | 0.9969 | 0.9498 | 0.9785 | yes |
 
 ### Baseline: what gives real tables away
 
@@ -119,3 +123,27 @@ apart. Trials 2 to 4b are all within that. Trial 4b is kept as not worse
 replacement for the exact cycles of the basic tables. From here on every
 trial is measured on a larger sample with two classifiers on disjoint halves
 of it (see below).
+
+### A sturdier measure
+
+From the reference after trial 4b on, a trial draws 25,000 tables (seed 3) and
+trains two classifiers, three seeds each, on disjoint halves of 10,000
+generated tables, each against the same 10,000 real tables; the measure is the
+mean of the two. Both halves are reported, so a trial shows its own spread.
+
+### 5 and 5b. Interpolated recording (kept)
+
+3W (3,950 tables, 16% of the real ones) was recorded at irregular moments,
+often when the value moved, and joined by straight lines onto the regular
+clock: straight stretches of very different lengths, no noise, values off any
+grid. The generator joined readings only at regular spacing (`smooth_drift`,
+every 4 to 150 points). New recording mode `interpolated`
+(`INTERPOLATED_RECORDING_PROBABILITY = 0.06` per continuous column): the
+historian keeps readings at irregular moments (gaps of 5 to 300 points on
+average, lognormal) or by exception (a move larger than a share of the span
+plus two to six times the point-to-point noise since the last kept reading,
+and one at least every 30 to 1,000 points), and the export joins them with
+straight lines. In trial 5 the stored resolution was applied before joining:
+93% of the moving points were on exact lines against 27% in 3W, whose export
+writes the joined values with its own digits. With the joining first (5b):
+mean 0.8649 to 0.8620 (halves 0.8614 and 0.8625), 3W 0.838 to 0.818.

@@ -480,6 +480,7 @@ class OperationalSCMGenerator:
         resolution_probability=0.0,
         coarse_resolution_probability=0.0,
         resolution_dither_probability=0.0,
+        interpolated_recording_probability=0.0,
         damping_probability=0.0,
         volatility_burst_share=0.0,
         trending_pattern_probability=0.0,
@@ -587,6 +588,7 @@ class OperationalSCMGenerator:
             "resolution_probability",
             "coarse_resolution_probability",
             "resolution_dither_probability",
+            "interpolated_recording_probability",
             "damping_probability",
             "volatility_burst_share",
             "trending_pattern_probability",
@@ -2371,6 +2373,7 @@ class OperationalSCMGenerator:
             or self.missingness_probability
             or self.resolution_probability
             or self.damping_probability
+            or self.interpolated_recording_probability
         ):
             observation = sample_observation(
                 r,
@@ -2382,6 +2385,7 @@ class OperationalSCMGenerator:
                     "resolution_probability": self.resolution_probability,
                     "coarse_resolution_probability": self.coarse_resolution_probability,
                     "resolution_dither_probability": self.resolution_dither_probability,
+                    "interpolated_recording_probability": self.interpolated_recording_probability,
                     "damping_probability": self.damping_probability,
                     "artifact_weights": self.artifact_weights,
                     "missingness_probability": self.missingness_probability,
