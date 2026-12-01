@@ -117,7 +117,17 @@ FOURIER_WEIGHTS = {
 # Unlisted families (including brown/red noise) keep weight 1.
 # Defaults give Perlin, Student-t, and pink noise 16% each.
 # Covariates without incoming edges can thus start from either process.
-NOISE_WEIGHTS = {"perlin": 2.0, "student_t": 4.0, "pink": 4.0}
+# Tilted by evidence (blind-spot report #12); unlisted families keep weight 1.
+NOISE_WEIGHTS = {
+    "perlin": 2.0,
+    "student_t": 4.0,
+    "pink": 4.0,
+    "normal": 1.16,
+    "weibull": 1.12,
+    "skewed": 1.1,
+    "brown": 0.88,
+    "uniform": 0.91,
+}
 # Optional overrides of OperationalSCMGenerator.DEFAULT_PRIORS. These ranges
 # control the distributions of model parameters, not per-observation resampling.
 PRIOR_RANGES = {
@@ -187,10 +197,10 @@ SEASONAL_WANDER_PROBABILITY = 0.25
 # "exact" tables were often too smooth to pass as real (blind-spot report #7).
 NOISE_PROFILE_WEIGHTS = {
     "exact": 0.03,
-    "clean": 0.23,
-    "low": 0.24,
-    "moderate": 0.28,
-    "noisy": 0.22,
+    "clean": 0.22,
+    "low": 0.23,
+    "moderate": 0.29,
+    "noisy": 0.23,
 }
 # A clock cycle of the causal model repeats at least this often in a table
 # (was 3: a table of 2,056 rows could not hold a cycle longer than 685).
@@ -227,8 +237,8 @@ BROAD_FACTOR = 1.0
 # Tilted by evidence (blind-spot report, trial #8): the mean density ratio
 # of each family's tables, real against generated; was before the tilt.
 BROAD_WEIGHTS = {
-    "relay": 0.373,
-    "pid": 0.41,  # 0.25
+    "relay": 0.351,
+    "pid": 0.492,  # 0.25
     "batch": 0.184,
     "step_response": 0.085,  # 0.15
     "totalizer": 0.148,  # 0.1
@@ -242,10 +252,10 @@ BROAD_WEIGHTS = {
     "daily_load": 0.6,  # 1.2
     "daylight": 0.137,  # 0.3
     "duty_cycle": 0.458,  # 0.4
-    "random_walk": 0.187,  # 0.4
+    "random_walk": 0.157,  # 0.4
     "smooth_drift": 1.089,  # 0.7
     "counts": 0.977,  # 0.5
-    "staircase": 0.638,  # 0.4
+    "staircase": 0.715,  # 0.4
     "oscillation": 0.108,  # 0.2
     "resource_use": 0.877,  # 0.5
 }
@@ -259,7 +269,7 @@ PLANT_WEIGHTS = {
     # Real-like families, each tuned against a kind of real record before it
     # entered (src/13_dataset_similarity/family_check.py).
     # A building's or feeder's load as a meter records it (15-minute days).
-    "metered_load": 1.6,
+    "metered_load": 1.4,
     # A slowly varying quantity read by a coarse instrument (few levels).
     "coarse_reading": 0.0,
     # The output of a solar plant: arcs by day, nights at exactly zero.
@@ -270,7 +280,14 @@ PLANT_WEIGHTS = {
 # Recording layer, applied after simulation (see measurement_layer.py).
 REDUNDANT_SENSOR_PROBABILITY = 0.12  # Per table: 1-2 extra sensors on a signal.
 MEASUREMENT_PROBABILITY = 0.2  # 20% per continuous column: 1-3 sensor artifacts.
-ARTIFACT_WEIGHTS = {}  # noise/quantize/clip/deadband/hold/stuck/spikes/dropout/...
+# noise/quantize/clip/deadband/hold/stuck/spikes/dropout/...; tilted by evidence
+# (blind-spot report #12): defaults recalibration 1, clip 2, dropout 1, deadband 1.5.
+ARTIFACT_WEIGHTS = {
+    "recalibration": 1.4,
+    "clip": 2.4,
+    "dropout": 1.15,
+    "deadband": 1.35,
+}
 MISSINGNESS_PROBABILITY = (
     0.06  # Per table: one missing-value mechanism (NaN); was 0.15.
 )
@@ -278,7 +295,7 @@ MISSINGNESS_PROBABILITY = (
 # or the previous reading. structural: periodic gaps, slower sampling, late
 # start, early end, whole-logger outage, out-of-range values not reported.
 MISSINGNESS_WEIGHTS = {"mcar": 0.35, "mar": 0.25, "structural": 0.40}
-ROW_GAP_PROBABILITY = 0.04  # Rows absent from the file: the series jumps.
+ROW_GAP_PROBABILITY = 0.03  # Rows absent from the file: the series jumps (was 0.04).
 # Stored resolution, per continuous column: a fixed number of distinct levels over the signal's range (measurement_layer.RESOLUTION_LEVELS).
 RESOLUTION_PROBABILITY = 0.85
 # Levels of that stored resolution over a column's span, log-uniform. Real

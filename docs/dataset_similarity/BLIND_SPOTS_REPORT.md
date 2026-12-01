@@ -132,6 +132,7 @@ generated as LGBM / RF. Notes as under the baseline table.
 | 9 | Second tilt (square root), noise profiles, lifecycle trends 35%->50%, multiplicative 22%->15% | 0.8284 | 0.9941 | 0.7375 | 0.9902 | 11.0% / 0.3% | yes |
 | 10 | Parameter evidence: fewer missing values and sign-inverted copies, metered knots and 96-point days, long programs, pulse cycles | 0.8243 | 0.9937 | 0.7321 | 0.9898 | 7.9% / 0.2% | yes |
 | 11 | Parameter evidence, second round (trend kinds, seasonal share, sensor bounds, episodes, daily loads down, ...) | 0.8214 | 0.9938 | 0.7288 | 0.9891 | 6.3% / 0.2% | yes |
+| 12 | Third tilt: noise families, recording artifacts, removed rows, noise profiles, PID/staircases up, random walks/metered down | 0.8198 | 0.9935 | 0.7279 | 0.9893 | 6.3% / 0.2% | yes |
 
 ### #1 Stored resolution like real records (kept)
 
@@ -369,3 +370,26 @@ counts x0.93; metered loads' 96-point day weight 8 to 12 and meters of 50 to
 400 levels; smooth drifts with a program 40% to 60%; resource use without
 bursts 25% to 50%. Means 0.8243 to 0.8214 and 0.7321 to 0.7288, 95th
 percentiles unchanged on average, obviously generated 7.9% to 6.3%. Kept.
+
+### #12 A third tilt (kept)
+
+On trial #11's sample, over all generated tables: the causal model's noise
+families (normal 1.34, Weibull 1.25, skewed 1.22; Brownian 0.77, uniform
+0.83), recording artifacts (recalibration 1.89, clipping 1.46, dropout 1.29;
+deadband 0.82), removed rows 0.85, profiles clean 0.94 and low 0.92 against
+moderate 1.05 and noisy 1.07; PID 1.43, staircases 1.26, metered loads 0.74,
+random walks 0.71. Applied as square roots: `NOISE_WEIGHTS` normal 1.16,
+Weibull 1.12, skewed 1.1, brown 0.88, uniform 0.91; `ARTIFACT_WEIGHTS`
+recalibration 1.4, clip 2.4, dropout 1.15, deadband 1.35; removed rows 4% to
+3%; profiles clean 22%, low 23%, moderate 29%, noisy 23%; PID x1.2,
+staircases x1.12, random walks x0.84, relays x0.94, metered loads 1.6 to
+1.4. Means 0.8214 to 0.8198 and 0.7288 to 0.7279, 95th percentiles unchanged
+on average. Kept; the signals of a whole-generator tilt are now small.
+
+### Speed
+
+The user's constraint: the generator must stay about as fast as it was; a
+gate that discards most drawn tables is not viable, so the acceptance test
+is ruled out. Drawing 50,000 tables took 528 s at the baseline and 534 to
+541 s in trials #1 to #11 (other jobs ran alongside): the changes cost about
+1% to 2%.
