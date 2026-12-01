@@ -12,7 +12,7 @@ generator makes: its blind spots.
     python src/13_dataset_similarity/blind_spots.py fit --name baseline
     python src/13_dataset_similarity/blind_spots.py sheet --name baseline
 
-`real` describes the real tables once: collection `real_v3` and the
+`real` describes the real tables once: collection `real_v4` and the
 anomaly-free SKAB recording, cut into tables the same way. The split into
 training and held-out tables is fixed by a hash of the table name, so every
 trial is judged on the same held-out tables.
@@ -51,7 +51,7 @@ import series_features
 ROOT = Path(__file__).resolve().parents[2]
 GENERATION = ROOT / "src" / "01_data_generation"
 OUTPUT = ROOT / "results" / "model" / "blind_spots"
-COLLECTION = "real_v3"
+COLLECTION = "real_v4"
 SKAB = ROOT / "data" / "00_public" / "SKAB_anomaly-free.csv"
 WINDOW = 512
 LONGEST = 2048

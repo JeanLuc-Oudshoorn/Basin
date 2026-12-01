@@ -34,7 +34,7 @@ import json
 
 import numpy as np
 import pandas as pd
-from blind_spots import FEATURE_NAMES, OUTPUT, SHAPE, SHORT, WINDOW, log
+from blind_spots import COLLECTION, FEATURE_NAMES, OUTPUT, SHAPE, SHORT, WINDOW, log
 
 TRAIN_GENERATED = 40_000
 TEST_GENERATED = 10_000
@@ -51,16 +51,16 @@ def split(args):
     usable["rank"] = usable["table"].map(
         lambda name: hashlib.sha256(f"half:{name}".encode()).hexdigest()
     )
-    usable = usable.sort_values("rank")
-    half = len(usable) // 2
-    usable["split"] = ["train"] * half + ["holdout"] * (len(usable) - half)
+    # A fixed threshold, not a cut at the middle: a table keeps its half when
+    # tables are added to the collection (round 2, real_v4).
+    usable["split"] = np.where(usable["rank"] < "8", "train", "holdout")
     usable[["table", "split"]].to_parquet(SPLIT, index=False)
     log(f"split: {usable['split'].value_counts().to_dict()}")
     listing = pd.read_parquet(
         Path(__file__).resolve().parents[2]
         / "data"
         / "01_real_tables"
-        / "real_v3"
+        / COLLECTION
         / "tables.parquet",
         columns=["table", "stretch"],
     )
@@ -73,8 +73,7 @@ def split(args):
         + usable["channel"].astype(str)
     )
     rank = recording.map(lambda r: hashlib.sha256(f"rec:{r}".encode()).hexdigest())
-    cut = rank.sort_values().iloc[len(rank) // 2]
-    usable["split"] = np.where(rank < cut, "train", "holdout")
+    usable["split"] = np.where(rank < "8", "train", "holdout")
     usable[["table", "split"]].to_parquet(RECORDING_SPLIT, index=False)
     log(f"split by recording: {usable['split'].value_counts().to_dict()}")
 

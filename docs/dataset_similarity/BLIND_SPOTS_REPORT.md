@@ -733,3 +733,64 @@ demand term (causal).
 Other next steps worth a trial: the round-three guide with a looser centre; per-source surrogate fidelity for solar
 (two mean crossings a day, smooth rows); the guide retrained after every
 structural change (it reads the parameters it was trained on).
+
+
+---
+---
+
+# Round 2 (from 2026-12-01, 23:00): real_v4 and a new acceptance rule
+
+Everything above is round 1 (real_v3). Round 2 starts from the state of
+round 1's trial #24 and measures against a new real collection; trials are
+numbered R2-#1, R2-#2, ... Round 1's numbers are not comparable with round
+2's.
+
+## What changed in the measure
+
+- **Real collection `real_v4`**: real_v3 plus four sources (1,640 tables):
+  battery cycling (744), CWRU bearing (600), CNC milling (160), triaxial
+  bearing (136). With SKAB: 26,616 tables, 25,788 usable.
+- **Stable splits.** The halves are now cut at a fixed hash threshold rather
+  than at the middle of the sorted hashes, so a table keeps its half when
+  tables are added: 13,080 training / 12,708 held out (by table) and 12,922 /
+  12,866 (by recording). Only 167 of real_v3's 24,155 tables changed half.
+  Round 1's real descriptors and splits are kept in
+  `results/model/blind_spots/real_v3_round1/`.
+- **Empirical bank** moved to `data/01_real_tables/real_v4/empirical_bank.npz`
+  and rebuilt from the new training halves (of both splits). For the
+  baseline it describes the same 16 sources as before (6,084 entries); CWRU
+  is left out like ETT (CC BY-SA: no tables cut from it may be published),
+  `--leave-out` names them.
+- **Acceptance rule**: a change is kept when the average of the four columns
+  (LightGBM mean, LightGBM p95, forest mean, forest p95) falls. The p95 alone
+  moves too much from run to run.
+
+## Baseline
+
+| Run | LGBM mean | LGBM p95 | RF mean | RF p95 | Average | Obviously generated (LGBM / RF) |
+|---|---|---|---|---|---|---|
+| Baseline, sample seed 11 | 0.7809 | 0.9866 | 0.6968 | 0.9791 | **0.8609** | 0.8% / 0.1% |
+| Same generator, sample seed 12 | 0.7838 | 0.9870 | 0.7004 | 0.9800 | 0.8628 | 1.1% / 0.0% |
+
+Split by recording (seed 11): LightGBM 0.7557 / 0.9851, forest 0.6712 /
+0.9728 (average 0.8462).
+
+Run-to-run noise: the same generator with another sample seed moved the
+average by 0.0020 (mostly the means). Trials use seed 11 like the baseline;
+a gain below about 0.002 is reported as within the noise, though the rule
+is applied as it stands.
+
+Held-out real tables by source (LightGBM / forest, seed 11), new sources in
+bold: skab 0.31 / 0.28, **milling 0.33 / 0.33**, pronto 0.43 / 0.34, batadal
+0.46 / 0.48, caster 0.52 / 0.36, boiler 0.52 / 0.39, ett 0.52 / 0.35,
+battery 0.55 / 0.52, neats 0.64 / 0.51, kelmarsh 0.66 / 0.53, tablet
+compression 0.71 / 0.62, mds 0.76 / 0.68, 3w 0.76 / 0.66, tennessee eastman
+0.79 / 0.74, electricity 0.84 / 0.76, **triaxial bearing 0.86 / 0.80**,
+hydraulic 0.90 / 0.84, metropt3 0.90 / 0.83, **battery cycling 0.95 /
+0.92**, solar 0.96 / 0.94, **CWRU bearing 0.97 / 0.93**.
+
+## Trials (round 2)
+
+| # | Change | LGBM mean | LGBM p95 | RF mean | RF p95 | Average | Kept |
+|---|---|---|---|---|---|---|---|
+| R2-0 | Baseline (round 1 #24 against real_v4) | 0.7809 | 0.9866 | 0.6968 | 0.9791 | 0.8609 | - |

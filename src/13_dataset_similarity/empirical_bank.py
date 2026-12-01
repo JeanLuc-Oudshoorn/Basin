@@ -50,7 +50,7 @@ import pandas as pd
 import series_features
 from blind_spots import OUTPUT, ROOT, log
 
-BANK = ROOT / "data" / "01_real_tables" / "real_v3" / "empirical_bank.npz"
+BANK = ROOT / "data" / "01_real_tables" / "real_v4" / "empirical_bank.npz"
 PROFILE_POINTS = 256
 QUANTILES = np.linspace(0.005, 0.995, 25)
 SPECTRUM_BINS = np.geomspace(1 / 4096, 0.5, 65)
@@ -215,6 +215,11 @@ def describe_block(paths):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--workers", type=int, default=10)
+    parser.add_argument(
+        "--leave-out",
+        default="ett,cwru_bearing",
+        help="comma-separated sources the bank never describes",
+    )
     args = parser.parse_args()
     index = pd.read_parquet(OUTPUT / "real" / "index.parquet")
     by_table = pd.read_parquet(OUTPUT / "real" / "split_half.parquet").set_index(
@@ -227,9 +232,9 @@ def main():
         index["table"].map(by_table).eq("train")
         & index["table"].map(by_recording).eq("train")
     ]
-    # ETT may be trained on but nothing cut from it may be published; it is
-    # left out so the bank carries nothing of it at all.
-    chosen = chosen[chosen["source"] != "ett"]
+    # ETT and CWRU may be trained on but nothing cut from them may be
+    # published; they are left out so the bank carries nothing of them.
+    chosen = chosen[~chosen["source"].isin(args.leave_out.split(","))]
     paths = [ROOT / p for p in chosen["path"]]
     blocks = [paths[i : i + 100] for i in range(0, len(paths), 100)]
     with ProcessPoolExecutor(args.workers) as pool:

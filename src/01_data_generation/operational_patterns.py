@@ -587,7 +587,7 @@ EMPIRICAL_BANK = (
     Path(__file__).resolve().parents[2]
     / "data"
     / "01_real_tables"
-    / "real_v3"
+    / "real_v4"
     / "empirical_bank.npz"
 )
 _BANK = None
