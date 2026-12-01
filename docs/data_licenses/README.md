@@ -143,8 +143,8 @@ files with the first 50 and 100 cycles are the same cells and are not used.
 
 **Hydraulic test rig** (`UCI_condition_monitoring_of_hydraulic_systems`,
 added on 2026-11-29). UCI Machine Learning Repository, dataset 447; the page
-states CC BY 4.0. It was the data of the stage 15 benchmark and was moved
-from `data/05_benchmarks` to become training data, so that benchmark is no
+states CC BY 4.0. It was first put in `data/05_benchmarks` as a possible
+benchmark and was moved here to become training data instead, so it is no
 longer a test of unseen data. Seventeen sensors of a test rig over 2,205
 load cycles of 60 seconds. What the source marks to predict are condition
 labels per cycle (`profile.txt`: cooler, valve, pump leakage, accumulator),
