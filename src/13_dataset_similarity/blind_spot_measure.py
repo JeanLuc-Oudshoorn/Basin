@@ -227,6 +227,97 @@ def fit(args):
         handle.write(json.dumps(result) + "\n")
 
 
+def coverage(args):
+    """Round 3's measure: can the generator reach each real table at all?
+
+    Every descriptor is mapped to its rank among the usable real tables
+    (missing: -0.25), so the scale is the same for every trial. The yardstick
+    is the distance at which real tables have real company: the median
+    distance from a held-out real table to its nearest real training table.
+    A held-out real table is covered when a generated training table lies
+    within that distance of it. Real tables would cover half of the held-out
+    tables by this rule; unlike P(real), the rule does not ask for more
+    generated tables where a source has more sibling tables, and adding
+    generated tables somewhere can never uncover a table. Reported per
+    source, over all tables, and as the mean over sources (each source
+    counts once), with the median distance to the nearest generated table.
+
+    Beside it, the withheld-source score: P(real) of a source's held-out
+    tables under a LightGBM whose real training half holds no table of that
+    source (does unseen real data look generated?).
+    """
+    from sklearn.neighbors import NearestNeighbors
+    from sklearn.preprocessing import QuantileTransformer
+
+    index, real = load_real()
+    folder, tables, features, train, _ = load_generated(args.name)
+    usable = index["split"].isin(["train", "holdout"]).to_numpy()
+    held = (index["split"] == "holdout").to_numpy()
+    scale = QuantileTransformer(
+        n_quantiles=500, output_distribution="uniform", random_state=SEED
+    ).fit(real.loc[usable, FEATURE_NAMES])
+
+    def place(frame):
+        return np.nan_to_num(scale.transform(frame[FEATURE_NAMES]), nan=-0.25)
+
+    z_held = place(real[held])
+    company = NearestNeighbors(n_jobs=args.workers).fit(
+        place(real[(index["split"] == "train").to_numpy()])
+    )
+    yardstick = float(np.median(company.kneighbors(z_held, 1)[0][:, 0]))
+    neighbours = NearestNeighbors(n_jobs=args.workers).fit(place(features.iloc[train]))
+    distance, nearest = neighbours.kneighbors(z_held, 1)
+    distance, nearest = distance[:, 0], nearest[:, 0]
+    frame = index.loc[held, ["table", "source", "channel"]].copy()
+    frame["distance"] = distance
+    frame["covered"] = distance <= yardstick
+    frame["nearest_plant"] = tables.iloc[train]["plant"].to_numpy()[nearest]
+    # The withheld-source score.
+    data, label = training_data(index, real, features, train)
+    real_count = int(label.sum())
+    train_source = index.loc[index["split"] == "train", "source"].to_numpy()
+    frame["withheld"] = np.nan
+    held_x = real.loc[held, FEATURE_NAMES].to_numpy()
+    for source in frame["source"].unique():
+        keep = np.r_[train_source != source, np.ones(len(data) - real_count, bool)]
+        model = models(args.workers)["lgbm"].fit(data.to_numpy()[keep], label[keep])
+        rows = (frame["source"] == source).to_numpy()
+        frame.loc[rows, "withheld"] = model.predict_proba(held_x[rows])[:, 1]
+    by_source = frame.groupby("source")["covered"].mean().sort_values()
+    result = {
+        "name": args.name,
+        "coverage": float(frame["covered"].mean()),
+        "coverage_by_source_mean": float(by_source.mean()),
+        "coverage_by_source": {s: round(float(v), 4) for s, v in by_source.items()},
+        "yardstick": yardstick,
+        "distance_median": float(frame["distance"].median()),
+        "distance_by_source": {
+            s: round(float(v), 3)
+            for s, v in frame.groupby("source")["distance"].median().items()
+        },
+        "withheld_mean": float(frame["withheld"].mean()),
+        "withheld_p95": float(frame["withheld"].quantile(0.95)),
+        "withheld_by_source": {
+            s: round(float(v), 4)
+            for s, v in frame.groupby("source")["withheld"].mean().items()
+        },
+    }
+    log(
+        f"{args.name} coverage: {result['coverage']:.4f} of tables, "
+        f"{result['coverage_by_source_mean']:.4f} mean over sources (within "
+        f"{yardstick:.3f}; median distance {result['distance_median']:.3f}); withheld "
+        f"source P(real) mean {result['withheld_mean']:.4f}, p95 "
+        f"{result['withheld_p95']:.4f}"
+    )
+    print("  coverage by source:", result["coverage_by_source"])
+    frame.to_parquet(folder / "coverage.parquet", index=False)
+    (folder / "coverage.json").write_text(
+        json.dumps(result, indent=2), encoding="utf-8"
+    )
+    with open(OUTPUT / "coverage.jsonl", "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(result) + "\n")
+
+
 def analyze(args):
     """Permutation importance and SHAP values of the random forest.
 
@@ -309,14 +400,16 @@ def analyze(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("step", choices=("split", "fit", "analyze"))
+    parser.add_argument("step", choices=("split", "fit", "coverage", "analyze"))
     parser.add_argument("--name", default="trial")
     parser.add_argument("--workers", type=int, default=10)
     parser.add_argument("--count", type=int, default=500)
     parser.add_argument("--top", type=int, default=25)
     parser.add_argument("--permutation-rows", type=int, default=8000)
     args = parser.parse_args()
-    {"split": split, "fit": fit, "analyze": analyze}[args.step](args)
+    {"split": split, "fit": fit, "coverage": coverage, "analyze": analyze}[args.step](
+        args
+    )
 
 
 if __name__ == "__main__":

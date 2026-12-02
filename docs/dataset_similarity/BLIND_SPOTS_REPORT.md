@@ -1066,3 +1066,70 @@ from 0.9845 to 0.977 only. A p95 of 0.75 means a third of the generated
 density everywhere the real collection is dense: about a third of the
 generator's output statistically interchangeable with these 21 sources, in
 their proportions.
+
+# Round 3 (from 2026-12-02, 12:30): steering by coverage
+
+Round 2 ends with R2-12 (kept). Its diagnosis showed that P(real) rewards
+copies of the 21 sources in their proportions, which is not what the
+generator is for. Round 3, the last, asks instead whether the generator can
+reach each real table at all. One thing is ruled out by the user: a
+generated table must be made from scratch, never from a real table with
+jitter or light changes.
+
+## The measure
+
+`blind_spot_measure.py coverage` (run by `run_measure.sh` after the fit):
+
+- Every descriptor is mapped to its rank among the usable real tables, so
+  the scale is the same for every trial; missing values sit at -0.25.
+- The yardstick is the distance at which real tables have real company: the
+  median distance from a held-out real table to its nearest real training
+  table, 1.162. (Real tables would cover half of the held-out tables.)
+- A held-out real table is **covered** when one of the 40,000 generated
+  training tables lies within the yardstick. Adding generated tables
+  somewhere can never uncover a table, and a source needs no more generated
+  tables for having more sibling tables.
+- Reported over all tables, as the mean over sources (each source counts
+  once), and per source; with the median distance to the nearest generated
+  table and the withheld-source P(real) of the diagnosis.
+
+A first definition (a generated table within its own 5th-neighbour distance;
+61% covered) was dropped before any trial: it fell when generated tables
+were added near a source (CWRU 0.76 to 0.47 with the vibration family),
+because denser generated tables have smaller reaches, and it moved by up to
+0.15 per source between sample seeds.
+
+**Acceptance rule:** the coverage score is the mean of the two coverages
+(over tables, over sources). A change is kept when the score rises and no
+source with 100 or more held-out tables loses more than 0.05. The four
+P(real) columns are still reported.
+
+Run-to-run noise (round 2's baseline generator, sample seeds 11 and 12):
+0.1470 / 0.1688 against 0.1457 / 0.1666, a score difference of 0.0018.
+
+## Baseline (R2-12)
+
+| Run | Covered, tables | Covered, mean over sources | Score | Median distance | Withheld-source P(real) mean / p95 |
+|---|---|---|---|---|---|
+| Round 2 baseline (R2-0), for reference | 0.1470 | 0.1688 | 0.1579 | 1.531 | 0.100 / 0.437 |
+| **R3-0: R2-12** | 0.1789 | 0.2127 | **0.1958** | 1.493 | 0.097 / 0.436 |
+
+Covered by source (R3-0): ETT 0.00, milling 0.02, BATADAL 0.04, Kelmarsh
+0.05, hydraulic 0.07, MetroPT-3 0.08, 3W 0.09, Pronto 0.09, MDS 0.10,
+caster 0.11, battery 0.12, NEATS 0.12, boiler 0.15, CWRU 0.15, electricity
+0.18, Tennessee Eastman 0.33, SKAB 0.40, battery cycling 0.44, triaxial
+bearing 0.48, tablet compression 0.57, solar 0.88. Round 2 raised battery
+cycling from 0.00 (cycle counter), CWRU from 0.00 (vibration), electricity
+from 0.11 and solar from 0.79 (seasonal meter).
+
+The distance to the nearest generated table is spread over all 119
+descriptors (none carries more than 7% of it for any source); the largest
+shares belong to descriptors with few distinct values, where a miss is a
+whole step: on a stored grid or not, resting at the ceiling or floor, the
+flat run at the end.
+
+## Trials (round 3)
+
+| # | Change | Covered, tables | Covered, sources | Score | LGBM mean / p95 | RF mean / p95 | Kept |
+|---|---|---|---|---|---|---|---|
+| R3-0 | Baseline (R2-12) | 0.1789 | 0.2127 | 0.1958 | 0.7748 / 0.9835 | 0.6940 / 0.9748 | - |
