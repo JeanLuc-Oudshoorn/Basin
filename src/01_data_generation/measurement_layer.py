@@ -67,6 +67,10 @@ COARSE_RESOLUTION_LEVELS = (2, 40)
 # Instrument noise before rounding (setting resolution_dither_probability):
 # its standard deviation in stored steps, log-uniform.
 DITHER_STEPS = (0.15, 1.2)
+# Means of faster readings (setting block_mean_probability): readings per
+# stored row, log-uniform, and the noise of each reading in instrument steps.
+BLOCK_MEAN_READINGS = (2, 100)
+BLOCK_MEAN_NOISE = (0.3, 3.0)
 
 
 def decimal_step(step):
@@ -331,6 +335,12 @@ def sample_observation(rng, columns, settings):
                 # The instrument's own noise, about one stored step in size:
                 # a reading near a level boundary flickers between the two.
                 stored["dither"] = _log_uniform(rng, *DITHER_STEPS)
+            chance = settings.get("block_mean_probability", 0)
+            if chance and rng.random() < chance:
+                # The export stores the mean of several faster readings, each
+                # rounded by the instrument: a step that many times finer.
+                stored["average"] = int(round(_log_uniform(rng, *BLOCK_MEAN_READINGS)))
+                stored["fine_noise"] = _log_uniform(rng, *BLOCK_MEAN_NOISE)
             chance = settings.get("decimal_step_probability", 0)
             if chance and rng.random() < chance:
                 # Stored on a decimal step aligned to zero, as historians do.
@@ -428,9 +438,12 @@ def _apply_artifacts(clean, artifacts, rng):
                 origin = low + spec["phase"] * step
                 if spec.get("decimal"):
                     step, origin = decimal_step(step), 0.0
-                if spec.get("dither"):
-                    value = value + rng.normal(0, spec["dither"] * step, rows)
-                value = origin + step * np.round((value - origin) / step)
+                if spec.get("average", 0) > 1:
+                    value = _block_mean(value, spec, step, origin, rng)
+                else:
+                    if spec.get("dither"):
+                        value = value + rng.normal(0, spec["dither"] * step, rows)
+                    value = origin + step * np.round((value - origin) / step)
             elif kind == "stuck":
                 # The transmitter freezes on its last reading, then recovers.
                 for segment in spec["segments"]:
@@ -441,6 +454,23 @@ def _apply_artifacts(clean, artifacts, rng):
                 fill = 0.0 if spec["value"] == "zero" else float(clean.min())
                 value[_blocks(spec["segments"], rows)] = fill
     return value
+
+
+def _block_mean(value, spec, step, origin, rng):
+    """The mean of `average` readings over the interval that ends at each
+    row (causal), each with its own noise and rounded to the instrument's
+    step; a decimal step stores the mean with one decimal step more."""
+    count = spec["average"]
+    before = np.r_[value[0], value[:-1]]
+    share = (np.arange(count) + 1.0) / count
+    fine = before[:, None] + (value - before)[:, None] * share[None, :]
+    fine = fine + rng.normal(0, spec["fine_noise"] * step, fine.shape)
+    fine = origin + step * np.round((fine - origin) / step)
+    mean = fine.mean(axis=1)
+    if spec.get("decimal"):
+        finer = decimal_step(step / count)
+        mean = np.round(mean / finer) * finer
+    return mean
 
 
 def _interpolated(value, spec, span, rng):

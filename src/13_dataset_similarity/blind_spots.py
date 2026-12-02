@@ -40,6 +40,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
 from time import perf_counter
@@ -300,7 +301,11 @@ def worker_generator():
         from scm_generator import OperationalSCMGenerator
 
         unused = Path(tempfile.gettempdir()) / "basin_blind_spots_unused"
-        _GENERATOR = OperationalSCMGenerator(unused, **runner.generator_settings())
+        settings = runner.generator_settings()
+        # A trial may change settings without editing the runner, so that two
+        # trials can be drawn side by side: a JSON object of settings.
+        settings.update(json.loads(os.environ.get("BLIND_SPOT_SETTINGS", "{}")))
+        _GENERATOR = OperationalSCMGenerator(unused, **settings)
     return _GENERATOR
 
 

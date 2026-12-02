@@ -214,6 +214,38 @@ class RecordingTests(unittest.TestCase):
         # It moves often, and back and forth between neighbouring levels.
         self.assertGreater((np.diff(stored) != 0).mean(), 0.2)
 
+    def test_block_means_lie_on_a_finer_step_and_stay_causal(self):
+        spec = {
+            "kind": "quantize",
+            "levels": 50.0,
+            "phase": 0.0,
+            "decimal": True,
+            "average": 10,
+            "fine_noise": 1.0,
+        }
+        stored = _apply_artifacts(self.clean, [spec], np.random.default_rng(1))
+        plain = _apply_artifacts(
+            self.clean, [{**spec, "average": 0}], np.random.default_rng(1)
+        )
+        # Means of ten rounded readings: many more values than the grid holds,
+        # all on a step ten times finer.
+        self.assertGreater(len(np.unique(stored)), 3 * len(np.unique(plain)))
+        step = np.diff(np.unique(plain)).min()
+        finer = stored / (step / 10)
+        self.assertLess(np.abs(finer - np.round(finer)).max(), 1e-6)
+        # Each row averages the interval that ends at it: a later change
+        # leaves earlier rows as they were (at a fixed instrument step; the
+        # step itself is sized on the whole column, as for any stored grid).
+        from measurement_layer import _block_mean
+
+        later = self.clean.copy()
+        later[LENGTH // 2 :] += 5.0
+        before, after = (
+            _block_mean(series, spec, 0.05, 0.0, np.random.default_rng(1))
+            for series in (self.clean, later)
+        )
+        np.testing.assert_array_equal(after[: LENGTH // 2], before[: LENGTH // 2])
+
     def test_coarse_resolution_and_instrument_noise_are_settings(self):
         columns = [{"name": "outcome", "discrete": False}]
         base = {

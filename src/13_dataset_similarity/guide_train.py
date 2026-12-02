@@ -148,32 +148,38 @@ def fit(args):
     sys.path.insert(0, str(GENERATION))
     from parameter_guide import FAMILIES
 
-    folder = OUTPUT / "trials" / args.name
-    matrix = np.load(folder / "guide_vectors.npy")
+    # Several trials (comma-separated) drawn with the same generator may be
+    # pooled; P(real) is standardised within each trial, as each has its own
+    # classifier.
+    parts = []
+    for name in args.name.split(","):
+        folder = OUTPUT / "trials" / name
+        matrix = np.load(folder / "guide_vectors.npy")
+        if args.target == "both":
+            closeness = np.load(folder / "guide_near.npy")
+            chance = np.clip(np.load(folder / "guide_oof.npy"), 1e-4, 1 - 1e-4)
+            odds = np.log(chance / (1 - chance))
+            keep = (
+                np.isfinite(closeness)
+                & np.isfinite(odds)
+                & np.isfinite(matrix).any(axis=1)
+            )
+            odds = (odds[keep] - odds[keep].mean()) / odds[keep].std()
+            parts.append((matrix[keep], closeness[keep], odds))
+        else:
+            score = np.load(folder / f"guide_{args.target}.npy")
+            keep = np.isfinite(score) & np.isfinite(matrix).any(axis=1)
+            parts.append((matrix[keep], score[keep], None))
+    x = np.concatenate([part[0] for part in parts])
     if args.target == "both":
         # Closeness and P(real) with equal weight, in units of distance.
-        closeness = np.load(folder / "guide_near.npy")
-        chance = np.clip(np.load(folder / "guide_oof.npy"), 1e-4, 1 - 1e-4)
-        odds = np.log(chance / (1 - chance))
-        keep = (
-            np.isfinite(closeness) & np.isfinite(odds) & np.isfinite(matrix).any(axis=1)
-        )
-        spread = closeness[keep].std()
-        x = matrix[keep]
-        y = (
-            closeness[keep]
-            + spread * (odds[keep] - odds[keep].mean()) / odds[keep].std()
-        ) / np.sqrt(2)
-        p = np.exp(y)
+        closeness = np.concatenate([part[1] for part in parts])
+        odds = np.concatenate([part[2] for part in parts])
+        y = (closeness + closeness.std() * odds) / np.sqrt(2)
     elif args.target == "near":
-        score = np.load(folder / "guide_near.npy")
-        keep = np.isfinite(score) & np.isfinite(matrix).any(axis=1)
-        x, y = matrix[keep], score[keep]
-        p = np.exp(y)  # Only for the report below.
+        y = np.concatenate([part[1] for part in parts])
     else:
-        score = np.load(folder / "guide_oof.npy")
-        keep = np.isfinite(score) & np.isfinite(matrix).any(axis=1)
-        x, p = matrix[keep], np.clip(score[keep], 1e-4, 1 - 1e-4)
+        p = np.clip(np.concatenate([part[1] for part in parts]), 1e-4, 1 - 1e-4)
         y = np.log(p / (1 - p))
     folds = np.random.default_rng(7).integers(0, 5, len(y))
     predicted = np.zeros(len(y))
@@ -203,12 +209,13 @@ def fit(args):
         f"against {y.mean():.4f} overall"
     )
     booster = lightgbm.train(parameters, lightgbm.Dataset(x, y), 400)
-    GUIDE.mkdir(exist_ok=True)
-    booster.save_model(str(GUIDE / "guide.txt"))
+    output = Path(args.output) if args.output else GUIDE
+    output.mkdir(parents=True, exist_ok=True)
+    booster.save_model(str(output / "guide.txt"))
     quantiles = {
         str(q): float(np.quantile(predicted, q)) for q in (0.1, 0.25, 0.5, 0.75, 0.9)
     }
-    (GUIDE / "guide.json").write_text(
+    (output / "guide.json").write_text(
         json.dumps(
             {
                 "trial": args.name,
@@ -228,11 +235,11 @@ def fit(args):
             indent=2,
         )
     )
-    for written in (GUIDE / "guide.txt", GUIDE / "guide.json"):
+    for written in (output / "guide.txt", output / "guide.json"):
         # Line ends as the repository keeps them, whatever the platform.
         text = written.read_bytes().replace(b"\r\n", b"\n").rstrip(b"\n")
         written.write_bytes(text + b"\n")
-    log(f"guide written to {GUIDE}; predicted log-odds quantiles {quantiles}")
+    log(f"guide written to {output}; predicted log-odds quantiles {quantiles}")
 
 
 def main():
@@ -243,6 +250,8 @@ def main():
     parser.add_argument("--seed", type=int, default=11)
     parser.add_argument("--tables", type=int, default=50000)
     parser.add_argument("--workers", type=int, default=10)
+    # Where `fit` writes the guide (default: the generator's own folder).
+    parser.add_argument("--output", default=None)
     args = parser.parse_args()
     {"vectors": vectors, "oof": oof, "near": near, "fit": fit}[args.step](args)
 

@@ -1302,3 +1302,99 @@ Real tables themselves would cover 0.50 by construction.
   a record's series. They are the closest thing in the generator to the
   "real table plus jitter" that round 3 rules out; whether they stay is the
   user's call.
+
+## Round 3, continued (2026-12-02, from 18:15)
+
+Two more hours at the user's request. Every trial is now drawn with two
+sample seeds (11 and 12) and judged on the means of the two, against R3-5
+drawn with the same two seeds:
+
+| R3-5, two seeds | Covered, tables | Covered, sources | Score | Sources with ≥100 held-out tables | P(real) average |
+|---|---|---|---|---|---|
+| seeds 11 / 12 | 0.197 / 0.187 | 0.229 / 0.216 | 0.2129 / 0.2015 | 0.260 / 0.243 | 0.8533 / 0.8549 |
+| **mean** | 0.192 | 0.223 | **0.2072** | **0.2512** | **0.8541** |
+
+**Rule for these trials (set before any result):** kept when, on the
+two-seed means, the score rises, the mean over the 14 sources with 100 or
+more held-out tables does not fall, no such source loses more than 0.05,
+and the P(real) average stays at or below 0.8618. One seed's score moves by
+about 0.008 (0.011 between the two seeds of R3-5), so a two-seed mean moves
+by about 0.006 and a difference of two such means by about 0.008: steps
+below that are reported as ties in substance even where the rule keeps
+them.
+
+Trials can now be drawn side by side: `blind_spots.py sample` reads
+generator settings from the environment variable `BLIND_SPOT_SETTINGS` (a
+JSON object), so a trial no longer needs the runner edited.
+
+### Trials
+
+| Trial | Change | Covered, tables | Covered, sources | Score (seeds 11 / 12) | Sources ≥100 | P(real) average | Kept |
+|---|---|---|---|---|---|---|---|
+| R3-5 | Committed state (baseline) | 0.192 | 0.223 | **0.2072** (0.2129 / 0.2015) | 0.2512 | 0.8541 | - |
+| R3-9 | Block means for 20% of stored columns | 0.187 | 0.216 | 0.2014 (0.2051 / 0.1977) | 0.2443 | 0.8554 | no |
+| R3-8 | Guide's fifth round, strength 4 | - | - | - | - | - | not measured |
+| R3-10 | Guide's fifth round, strength 6 | - | - | - | - | - | not measured |
+
+### Hydraulic, looked at again
+
+Real hydraulic tables are of two kinds: the rig's pressure, flow and power
+lines step through one fixed load program again and again (levels held for
+a phase, a spike at some phase starts), and its slow lines (temperatures,
+efficiency, vibration) cycle with it. The values of the 10 Hz lines are
+means of ten 100 Hz readings: PS1 is read to 0.01 bar and stored to
+0.001 (1,481 distinct values in 2,054 rows, 0.2% repeats); PS5 to 0.0001.
+
+The generator already has a family written for such rigs, `rig_cycle`
+(round 1, weight 0, never tried). Pure draws of it came within the
+yardstick of no hydraulic table (median distance 2.26; with its own stored
+grid removed 2.50, with block means 2.41). It misses on many descriptors at
+once (flat runs, the share of the modal value, resting at the ceiling,
+seasonal descriptors), so it stays at weight 0; tuning it is more than this
+session allowed.
+
+### R3-9, block means (not kept)
+
+A new recording step: among columns stored on a grid, a share has its
+stored value made as the mean of 2 to 100 faster readings over the interval
+that ends at the row (causal), each with its own noise of 0.3 to 3
+instrument steps and rounded to the instrument's step; a decimal step
+stores the mean on the next finer decimal step. That is how the hydraulic
+rig's 10 Hz values and ten-minute SCADA values (Kelmarsh) are made. On pure
+`rig_cycle` draws it moved the grid descriptor to where hydraulic is
+(`short_quantum_fit` rank 0.28 against 0.27, was 1.00).
+
+At 20% of the stored columns, on both seeds: score 0.2014 against 0.2072,
+lower on each seed; mean over the large sources 0.2443 against 0.2512;
+battery (119 tables) loses 0.055; P(real) average 0.8554 against 0.8541.
+Hydraulic gains 0.012, battery cycling 0.028 and CWRU 0.020, while Tennessee
+Eastman loses 0.041 and MetroPT-3 0.019. The withheld-source p95 is lower
+(0.405 against 0.428). Not kept; the step stays in `measurement_layer.py`
+with `BLOCK_MEAN_PROBABILITY = 0` (no random number drawn, tables as
+before) and a unit test.
+
+### R3-8 and R3-10, not measured
+
+The guide's fifth round was trained on R3-5's seed-11 tables (45,602 usable;
+out-of-fold Spearman 0.508, R² 0.271; centre −0.955, its 90th percentile;
+saved in `results/model/blind_spots/guides/r3_08_guide3/`). R3-8 (strength
+4) and R3-10 (strength 6) were half drawn on both seeds when Claude Code
+stopped the session's jobs for low memory (2.5 GB free; a 9.6 GB process
+of another session was running). At the user's word the runs were stopped
+and not repeated. `guide_train.py fit` now takes several trials at once
+(comma-separated, P(real) standardised per trial) and an `--output`
+folder; pooling the two seeds of R3-5 (100,000 tables) was prepared but
+dropped for time.
+
+### Where round 3 ends (2026-12-02, about 19:30)
+
+The committed generator is unchanged from R3-5. Of this session's ideas
+one was measured and failed; the two cheap guide changes are ready to run
+(about 30 minutes for both seeds of one trial on a free machine):
+
+    BLIND_SPOT_SETTINGS='{"parameter_guide": ".../guides/r3_08_guide3/guide.txt", "guide_centre": -0.955}'         WORKERS=6 bash results/model/blind_spots/run_measure.sh r3_08_guide3 11
+    (and with 12, name r3_08_guide3_seed12; add "guide_strength": 6.0 for R3-10)
+
+Hydraulic and MetroPT-3 stay the largest gaps; for hydraulic the work is a
+rig family that holds its program's levels the way the rig does, not its
+recording.

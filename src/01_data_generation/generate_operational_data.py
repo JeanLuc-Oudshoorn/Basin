@@ -330,6 +330,11 @@ DECIMAL_STEP_PROBABILITY = 0.5
 # reading near a level boundary flickers between neighbouring levels.
 COARSE_RESOLUTION_PROBABILITY = 0.22  # Was 0.3.
 RESOLUTION_DITHER_PROBABILITY = 0.4
+# Among those columns: the share whose export stores the mean of 2 to 100
+# faster readings per row, each rounded by the instrument (a 100 Hz rig
+# logged at 10 Hz, ten-minute SCADA means): values on a step k times finer.
+# 0.2 was not kept (blind-spot report, R3-9); 0 draws no random number.
+BLOCK_MEAN_PROBABILITY = 0.0
 # Per continuous column: the historian kept only some readings (at irregular
 # moments, or when the value had moved enough) and the export joined them
 # with straight lines (measurement_layer, artifact "interpolated").
@@ -528,6 +533,7 @@ def generator_settings():
         guide_floor=GUIDE_FLOOR,
         coarse_resolution_probability=COARSE_RESOLUTION_PROBABILITY,
         resolution_dither_probability=RESOLUTION_DITHER_PROBABILITY,
+        block_mean_probability=BLOCK_MEAN_PROBABILITY,
         interpolated_recording_probability=INTERPOLATED_RECORDING_PROBABILITY,
         damping_probability=DAMPING_PROBABILITY,
         volatility_burst_share=VOLATILITY_BURST_SHARE,
