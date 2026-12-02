@@ -105,6 +105,42 @@ def oof(args):
     )
 
 
+def near(args):
+    """For every usable generated table, minus its distance to the nearest
+    real training table, in the scale of the coverage measure (round 3): a
+    model whose table lands close to real tables helps to cover them."""
+    from blind_spot_measure import SEED, load_real
+    from sklearn.neighbors import NearestNeighbors
+    from sklearn.preprocessing import QuantileTransformer
+
+    folder = OUTPUT / "trials" / args.name
+    index, real = load_real()
+    tables = pd.read_parquet(folder / "tables.parquet")
+    features = pd.read_parquet(folder / "features.parquet")
+    usable = np.flatnonzero(
+        (tables["rows"].to_numpy() >= WINDOW)
+        & (features[SHAPE[0]].notna() | features[SHORT[0]].notna()).to_numpy()
+    )
+    known = index["split"].isin(["train", "holdout"]).to_numpy()
+    scale = QuantileTransformer(
+        n_quantiles=500, output_distribution="uniform", random_state=SEED
+    ).fit(real.loc[known, FEATURE_NAMES])
+
+    def place(frame):
+        return np.nan_to_num(scale.transform(frame[FEATURE_NAMES]), nan=-0.25)
+
+    company = NearestNeighbors(n_jobs=args.workers).fit(
+        place(real[(index["split"] == "train").to_numpy()])
+    )
+    score = np.full(len(tables), np.nan)
+    score[usable] = -company.kneighbors(place(features.iloc[usable]), 1)[0][:, 0]
+    np.save(folder / "guide_near.npy", score)
+    log(
+        f"near: {len(usable):,} tables, median distance {-np.nanmedian(score):.3f}, "
+        f"within 1.162: {np.nanmean(score[usable] >= -1.162):.3f}"
+    )
+
+
 def fit(args):
     import lightgbm
     from scipy.stats import spearmanr
@@ -114,10 +150,16 @@ def fit(args):
 
     folder = OUTPUT / "trials" / args.name
     matrix = np.load(folder / "guide_vectors.npy")
-    score = np.load(folder / "guide_oof.npy")
-    keep = np.isfinite(score) & np.isfinite(matrix).any(axis=1)
-    x, p = matrix[keep], np.clip(score[keep], 1e-4, 1 - 1e-4)
-    y = np.log(p / (1 - p))
+    if args.target == "near":
+        score = np.load(folder / "guide_near.npy")
+        keep = np.isfinite(score) & np.isfinite(matrix).any(axis=1)
+        x, y = matrix[keep], score[keep]
+        p = np.exp(y)  # Only for the report below.
+    else:
+        score = np.load(folder / "guide_oof.npy")
+        keep = np.isfinite(score) & np.isfinite(matrix).any(axis=1)
+        x, p = matrix[keep], np.clip(score[keep], 1e-4, 1 - 1e-4)
+        y = np.log(p / (1 - p))
     folds = np.random.default_rng(7).integers(0, 5, len(y))
     predicted = np.zeros(len(y))
     parameters = dict(
@@ -142,19 +184,20 @@ def fit(args):
     top = predicted >= np.quantile(predicted, 0.75)
     log(
         f"guide: {len(y):,} tables, out-of-fold Spearman {rho:.3f}, R2 {r2:.3f}; "
-        f"mean P(real) of the predicted best quarter {p[top].mean():.4f} "
-        f"against {p.mean():.4f} overall"
+        f"mean target of the predicted best quarter {y[top].mean():.4f} "
+        f"against {y.mean():.4f} overall"
     )
     booster = lightgbm.train(parameters, lightgbm.Dataset(x, y), 400)
     GUIDE.mkdir(exist_ok=True)
     booster.save_model(str(GUIDE / "guide.txt"))
     quantiles = {
-        str(q): float(np.quantile(predicted, q)) for q in (0.25, 0.5, 0.75, 0.9)
+        str(q): float(np.quantile(predicted, q)) for q in (0.1, 0.25, 0.5, 0.75, 0.9)
     }
     (GUIDE / "guide.json").write_text(
         json.dumps(
             {
                 "trial": args.name,
+                "target": args.target,
                 "tables": int(len(y)),
                 "spearman": float(rho),
                 "r2": float(r2),
@@ -179,13 +222,14 @@ def fit(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("step", choices=("vectors", "oof", "fit"))
+    parser.add_argument("step", choices=("vectors", "oof", "near", "fit"))
+    parser.add_argument("--target", choices=("oof", "near"), default="oof")
     parser.add_argument("--name", required=True)
     parser.add_argument("--seed", type=int, default=11)
     parser.add_argument("--tables", type=int, default=50000)
     parser.add_argument("--workers", type=int, default=10)
     args = parser.parse_args()
-    {"vectors": vectors, "oof": oof, "fit": fit}[args.step](args)
+    {"vectors": vectors, "oof": oof, "near": near, "fit": fit}[args.step](args)
 
 
 if __name__ == "__main__":

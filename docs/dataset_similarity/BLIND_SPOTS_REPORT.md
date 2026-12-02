@@ -1133,3 +1133,23 @@ flat run at the end.
 | # | Change | Covered, tables | Covered, sources | Score | LGBM mean / p95 | RF mean / p95 | Kept |
 |---|---|---|---|---|---|---|---|
 | R3-0 | Baseline (R2-12) | 0.1789 | 0.2127 | 0.1958 | 0.7748 / 0.9835 | 0.6940 / 0.9748 | - |
+| R3-1 | Parameter guide trained on closeness to real tables (strength 4, centre −1.53) | 0.1945 | 0.2235 | **0.2090** | 0.8024 / 0.9873 | 0.7218 / 0.9811 | yes |
+
+### R3-1, the guide steers towards real tables (kept)
+
+Only 4.9% of generated tables lay within the yardstick of any real training
+table (median distance 1.84); most of the generator's output is far from
+all real data. The parameter guide now predicts, from a model's parameters,
+minus the distance from its table to the nearest real training table
+(`guide_train.py near`, then `fit --target near`), instead of the log-odds
+of P(real). Closeness is easier to predict (out-of-fold Spearman 0.613, R2
+0.395, against 0.468 and 0.244). Strength 4, centre at the 90th percentile
+of the predictions, floor 0.1 as before; sampling 780 s for 50,000 tables
+(was 735-750 s).
+
+Score 0.2090 against 0.1958, about seven times the run-to-run noise.
+Electricity 0.18 to 0.25, Tennessee Eastman 0.33 to 0.41, solar 0.88 to
+0.92, battery cycling 0.44 to 0.47; largest loss CWRU 0.15 to 0.13. The
+P(real) columns rose (LightGBM mean 0.775 to 0.802, obviously generated 1.1%
+to 6.1%): the guide that held them down was replaced. Kept under the rule;
+R3-2 tries a guide trained on both.

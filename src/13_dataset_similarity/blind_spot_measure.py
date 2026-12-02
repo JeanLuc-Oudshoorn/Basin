@@ -264,13 +264,16 @@ def coverage(args):
     company = NearestNeighbors(n_jobs=args.workers).fit(
         place(real[(index["split"] == "train").to_numpy()])
     )
-    yardstick = float(np.median(company.kneighbors(z_held, 1)[0][:, 0]))
+    real_distance = company.kneighbors(z_held, 1)[0][:, 0]
+    yardstick = float(np.median(real_distance))
     neighbours = NearestNeighbors(n_jobs=args.workers).fit(place(features.iloc[train]))
     distance, nearest = neighbours.kneighbors(z_held, 1)
     distance, nearest = distance[:, 0], nearest[:, 0]
     frame = index.loc[held, ["table", "source", "channel"]].copy()
     frame["distance"] = distance
     frame["covered"] = distance <= yardstick
+    # For reference: what the real training tables themselves would cover.
+    frame["covered_by_real"] = real_distance <= yardstick
     frame["nearest_plant"] = tables.iloc[train]["plant"].to_numpy()[nearest]
     # The withheld-source score.
     data, label = training_data(index, real, features, train)
@@ -290,6 +293,10 @@ def coverage(args):
         "coverage_by_source_mean": float(by_source.mean()),
         "coverage_by_source": {s: round(float(v), 4) for s, v in by_source.items()},
         "yardstick": yardstick,
+        "real_reference_by_source": {
+            s: round(float(v), 4)
+            for s, v in frame.groupby("source")["covered_by_real"].mean().items()
+        },
         "distance_median": float(frame["distance"].median()),
         "distance_by_source": {
             s: round(float(v), 3)
