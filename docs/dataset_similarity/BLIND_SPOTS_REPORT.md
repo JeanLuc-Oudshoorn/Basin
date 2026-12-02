@@ -1144,6 +1144,7 @@ flat run at the end.
 | R3-2b | R3-2 with the vibration weight doubled (0.5) | 0.1951 | 0.2165 | **0.2058** | 0.7784 / 0.9854 | 0.6970 / 0.9773 | yes (P(real) average 0.8595) |
 | R3-3 | Stored resolution for 75% of columns (was 85%) | 0.1965 | 0.2231 | **0.2098** | 0.7804 / 0.9856 | 0.6987 / 0.9770 | yes (P(real) average 0.8604) |
 | R3-4 | Stored grids up to 20,000 levels (was 5,000); coarse grids for 22% (was 30%) | 0.1914 | 0.2332 | **0.2123** | 0.7780 / 0.9851 | 0.6944 / 0.9756 | yes, marginal (P(real) average 0.8583) |
+| R3-5 | Combined guide retrained on R3-4 (centre −0.97) | 0.1966 | 0.2292 | **0.2129** | 0.7699 / 0.9827 | 0.6878 / 0.9727 | yes (P(real) average 0.8533) |
 
 ### R3-1, the guide steers towards real tables (kept at first, withdrawn under the amended rule)
 
@@ -1208,3 +1209,14 @@ Tennessee Eastman 0.35 to 0.40, triaxial bearing 0.45 to 0.52), by table
 down (0.197 to 0.191: MDS 0.12 to 0.09, tablet compression 0.59 to 0.56,
 whose values are coarse). P(real) average 0.8583, better than before. Kept
 under the rule.
+
+### R3-5, the combined guide retrained (kept)
+
+The guide of R3-2 was trained before the recording changes of R3-3 and
+R3-4 and on tables drawn without it. Retrained on R3-4's 50,000 tables, of
+which 9.4% lie within the yardstick of a real training table (4.9% at the
+start of round 3; median distance 1.70, was 1.84). Coverage is level (score
+0.2129 against 0.2123), but the P(real) columns are the best of all rounds:
+average 0.8533 (round 2 ended at 0.8568), obviously generated 0.9% / 0.1%
+(was 2.7% / 0.7%), withheld-source p95 0.418. Kept. Guide saved in
+`results/model/blind_spots/guides/r3_05_both2/`.
