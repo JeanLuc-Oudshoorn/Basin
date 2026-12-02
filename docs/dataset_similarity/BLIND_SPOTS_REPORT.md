@@ -795,6 +795,8 @@ hydraulic 0.90 / 0.84, metropt3 0.90 / 0.83, **battery cycling 0.95 /
 |---|---|---|---|---|---|---|---|
 | R2-0 | Baseline (round 1 #24 against real_v4) | 0.7809 | 0.9866 | 0.6968 | 0.9791 | 0.8609 | - |
 | R2-1 | Bank also describes battery cycling, milling, triaxial bearing | 0.7797 | 0.9851 | 0.6981 | 0.9791 | 0.8605 | yes (within noise) |
+| R2-2 | Holds: surrogates repeat the previous reading as often as their record did | 0.7794 | 0.9854 | 0.6971 | 0.9800 | 0.8605 | no (tie: 0.86048 vs 0.86050) |
+| R2-3 | R2-2 plus a cycle counter (charge/discharge integrators) and a seasonal meter (solar, electricity) | 0.7765 | 0.9857 | 0.6951 | 0.9769 | **0.8586** | yes |
 
 ### R2-1 attribution and counter pilot (2026-12-02)
 
@@ -821,3 +823,35 @@ idle time and varying cycle length and capacity reduced pilot AUC to 0.989
 and real mean/p95 from 0.855/0.994 to 0.746/0.922. Coarse sample entropy
 then matched at 0.021. Coarse slow-band power remained too low (0.160
 versus 0.426). These are family-specific pilot scores.
+
+### R2-2 and R2-3 (2026-12-02)
+
+**R2-2, holds.** Real 3W and hydraulic records repeat their previous reading
+on 6-8% of rows, surrogates of them on 1-2%. The bank now stores each
+record's share of repeats (`hold_share`) and their mean run (`hold_run`);
+a surrogate (90% of them) adds the repeats it still lacks, as runs that copy
+an earlier row, so it stays causal. The average did not move (0.86048 against
+0.86050): not kept on its own, but kept as the ground of R2-3, which was
+measured with it.
+
+**R2-3, cycle counter and seasonal meter** (built by the Codex session that
+also wrote the R2-1 attribution above; it ran out of quota before measuring
+this, so it was measured again from scratch).
+
+- `cycle_counter` (weight 0.35): a charge or discharge counter that
+  integrates a current until cut-off and resets at each cycle boundary, with
+  idle time, run-to-run cycle length and capacity varied (see the counter
+  pilot above).
+- `seasonal_meter` (weight 1.2, `src/01_data_generation/seasonal_meter.py`):
+  a day profile with day-to-day deviations correlated across the phases of
+  the day (four factors of the daily residuals), a within-day remainder with
+  its measured spectrum and spread per phase, bounds and stored resolution.
+  Its bank (`data/01_real_tables/real_v4/seasonal_meter.npz`, not in git) is
+  built by `src/13_dataset_similarity/seasonal_meter_bank.py` from the solar
+  and electricity tables in the training half of both splits.
+
+Average 0.8586 against 0.8605 (−0.0020, at the edge of the run-to-run noise,
+but every column but LightGBM's p95 fell). Battery cycling fell from 0.94 /
+0.92 to 0.89 / 0.85, electricity from 0.84 / 0.76 to 0.79 / 0.69, solar from
+0.96 / 0.94 to 0.95 / 0.92. Split by recording: 0.7471 / 0.9838, 0.6650 /
+0.9691 (average 0.8413, was 0.8462). Kept.

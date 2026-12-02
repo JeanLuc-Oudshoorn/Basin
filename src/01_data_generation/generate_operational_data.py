@@ -268,6 +268,8 @@ PLANT_WEIGHTS = {
     **{family: weight * BROAD_FACTOR for family, weight in BROAD_WEIGHTS.items()},
     # A machine's operating program, repeated cycle after cycle (often exactly).
     "program_cycle": 0.8,
+    "cycle_counter": 0.35,
+    "seasonal_meter": 1.2,
     # A setpoint: a level line, one change that never goes back, a straight
     # ramp, or a few changes with long holds; 60% without any noise.
     "setpoint_schedule": 0.25,
@@ -385,11 +387,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from basic_shapes import write_run_tables
 from operational_patterns import EMPIRICAL_BANK, empirical_available
 from scm_generator import OperationalSCMGenerator
+from seasonal_meter import BANK as SEASONAL_METER_BANK
 
 
 def plant_weights():
     """PLANT_WEIGHTS, without empirical_profile where its bank is missing."""
     weights = dict(PLANT_WEIGHTS)
+    if not SEASONAL_METER_BANK.is_file():
+        weights["seasonal_meter"] = 0.0
     if weights.get("empirical_profile") and not empirical_available():
         print(
             f"No empirical bank at {EMPIRICAL_BANK} (build it with "

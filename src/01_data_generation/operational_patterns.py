@@ -37,6 +37,12 @@ from pathlib import Path
 import numpy as np
 from scipy.signal import lfilter
 
+if __package__:
+    from .seasonal_meter import sample_meter, simulate_meter
+else:
+    from seasonal_meter import sample_meter, simulate_meter
+
+
 PATTERNS = (
     "held_value",
     "daily_load",
@@ -54,6 +60,8 @@ PATTERNS = (
     "coarse_reading",
     "solar_power",
     "rig_cycle",
+    "seasonal_meter",
+    "cycle_counter",
     "empirical_profile",
 )
 # Patterns that can ride on a trend (a growing load, a drifting setpoint),
@@ -88,10 +96,14 @@ DRIVER_SPREAD = {
     "coarse_reading": 1.0,
     "solar_power": 0.25,
     "rig_cycle": 0.6,
+    "seasonal_meter": 1.0,
+    "cycle_counter": 0.4,
     "empirical_profile": 1.0,
 }
 # Patterns whose direction has a meaning: a count or a generation is not negative.
 UPRIGHT = (
+    "seasonal_meter",
+    "cycle_counter",
     "daylight",
     "counts",
     "resource_use",
@@ -443,6 +455,23 @@ def _sample_family(rng, rows, family):
         return _sample_coarse_reading(rng, rows)
     if family == "solar_power":
         return _sample_solar_power(rng, rows)
+    if family == "seasonal_meter":
+        return sample_meter(rng)
+    if family == "cycle_counter":
+        discharge = rng.random() < 0.5
+        return {
+            "period": float(np.clip(rng.lognormal(np.log(478), 0.065), 360, 650)),
+            "phase": float(rng.random()),
+            "idle": float(
+                rng.uniform(0.75, 0.87) if discharge else rng.uniform(0.14, 0.24)
+            ),
+            "ramp": float(
+                rng.uniform(0.05, 0.20) if discharge else rng.uniform(0.30, 0.43)
+            ),
+            "taper": float(rng.uniform(0.05, 0.18)),
+            "discharge": bool(discharge),
+            "load_gain": float(rng.uniform(0, 0.003)),
+        }
     if family == "rig_cycle":
         return _sample_rig_cycle(rng, rows)
     if family == "empirical_profile":
@@ -578,6 +607,8 @@ OWN_STORAGE = (
     "coarse_reading",
     "solar_power",
     "rig_cycle",
+    "seasonal_meter",
+    "cycle_counter",
     "empirical_profile",
 )
 # The parameter bank of `empirical_profile`: statistical descriptions of real
@@ -839,6 +870,7 @@ def _sample_empirical_profile(rng, rows):
         "rank_map": bool(rng.random() < 0.9),
         "step_map": bool(rng.random() < 0.7),
         "phase_map": bool(rng.random() < 0.8),
+        "holds": bool(rng.random() < 0.9),
         "slope_gain": float(rng.choice([-1.0, 1.0], p=[0.3, 0.7]) * jitter(0.3)),
         "spread_gain": jitter(0.05),
         # The stored resolution of the record, a little coarser or finer.
@@ -904,6 +936,8 @@ def simulate_pattern(spec, drive, rng):
         "coarse_reading": _coarse_reading,
         "solar_power": _solar_power,
         "rig_cycle": _rig_cycle,
+        "seasonal_meter": simulate_meter,
+        "cycle_counter": _cycle_counter,
         "empirical_profile": _empirical_profile,
     }
     if family not in simulate:
@@ -1507,6 +1541,30 @@ def _phase_map(values, within, quantiles, levels):
     return at(left) * (1 - weight) + at(right) * weight
 
 
+def _cycle_counter(spec, drive, rng, parts):
+    """Integrate a metered current until cut-off and reset at the cycle boundary."""
+    period = spec["period"]
+    # Each run has its own duration and accumulated capacity.
+    clock = np.arange(len(drive)) + period * spec["phase"]
+    count = int(clock[-1] / (period * 0.85)) + 2
+    durations = period * np.clip(rng.normal(1.0, 0.018, count), 0.85, 1.15)
+    boundaries = np.r_[0, np.cumsum(durations)]
+    cycle = np.searchsorted(boundaries[1:], clock, side="right")
+    active = clock - boundaries[cycle] - spec["idle"] * durations[cycle]
+    ramp = period * spec["ramp"]
+    knee = ramp * (1 - spec["taper"])
+    decay = np.maximum(0, active - knee) / (ramp - knee)
+    cutoff = ramp if spec["discharge"] else period * rng.uniform(0.52, 0.60)
+    rate = np.where((active > 0) & (active < cutoff), np.exp(-decay) / ramp, 0)
+    rate *= rng.lognormal(0, 0.008, count)[cycle]
+    rate *= np.clip(drive, 0.3, 3.0) ** spec["load_gain"]
+    parts["driver"] = rate * period
+    total = np.cumsum(rate * (1 + rng.normal(0, 0.0001, len(rate))))
+    starts = np.r_[0, np.flatnonzero(np.diff(cycle)) + 1]
+    offsets = np.r_[0, total[starts[1:] - 1]]
+    return total - np.repeat(offsets, np.diff(np.r_[starts, len(total)]))
+
+
 def _empirical_profile(spec, drive, rng, parts):
     """A spectral surrogate of a real record: its cycle, phase-locked, plus a
     remainder with its spectrum and random phases, rank-mapped onto its value
@@ -1574,10 +1632,33 @@ def _empirical_profile(spec, drive, rng, parts):
                 np.diff(value), bank["increments"][entry].astype(float), levels
             )
             value = _rank_map(np.r_[0.0, np.cumsum(steps)], marginal, levels)
+    # The repeats the series still lacks, counted before the demand is added
+    # (so that earlier rows never depend on later demand).
+    lacking = 0.0
+    if spec.get("holds") and "hold_share" in bank:
+        lacking = float(bank["hold_share"][entry]) - float(np.mean(np.diff(value) == 0))
     # The demand is added after the rank map: what has been recorded never
     # depends on later demand.
     value = value + spec["load_gain"] * (np.clip(drive, 0.3, 3.0) - 1)
     parts["driver"] = value.copy()
+    if lacking >= 0.01:
+        value = _holds(value, lacking, float(bank["hold_run"][entry]), rng)
+    return value
+
+
+def _holds(value, extra, run, rng):
+    """Runs that repeat the previous reading, as the record's logger wrote
+    them: a share `extra` of the rows, in runs of mean length `run` (causal:
+    a repeat copies an earlier row)."""
+    run = max(1.0, run)
+    # Mean free stretch between repeats (a geometric draw adds one row).
+    free = max(0.0, run * (1 - extra) / extra - 1)
+    value = value.copy()
+    i = int(rng.geometric(1 / (free + 1)))
+    while i < len(value):
+        length = int(rng.geometric(1 / run))
+        value[i : i + length] = value[i - 1]
+        i += length + int(rng.geometric(1 / (free + 1)))
     return value
 
 

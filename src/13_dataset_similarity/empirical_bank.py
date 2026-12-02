@@ -23,6 +23,9 @@ its outcome, in standardised units:
   increments           101 quantiles of its steps from one row to the next
                        (rises against falls, stillness against jumps)
   slope                its straight-line trend per row
+  hold_share, hold_run the share of rows that repeat the previous reading,
+                       and the mean length of such repeats (a logger
+                       writing its last reading again)
   phase_quantiles      for a record with a cycle: 21 quantiles of its values
                        in each of 24 phases of the cycle (night at zero,
                        midday spread wide); NaN otherwise
@@ -131,6 +134,10 @@ def describe(values):
     remainder_sd = float(np.std(centred))
     marginal = np.quantile(z, MARGINAL)
     increments = np.quantile(np.diff(z), MARGINAL)
+    still = np.diff(x) == 0
+    hold_share = float(still.mean())
+    starts = np.flatnonzero(np.diff(np.r_[0, still.astype(int)]) == 1)
+    hold_run = float(still.sum() / len(starts)) if len(starts) else 0.0
     slope = float(np.polyfit(np.arange(n), z, 1)[0])
     # The slow component: a moving mean over a cycle or 32 points.
     width = int(max(period or 0, 32))
@@ -200,6 +207,8 @@ def describe(values):
         "marginal": marginal.astype(np.float32),
         "increments": increments.astype(np.float32),
         "slope": slope,
+        "hold_share": hold_share,
+        "hold_run": hold_run,
         "phase_quantiles": phase_quantiles.astype(np.float32),
     }
 
@@ -258,6 +267,8 @@ def main():
         "levels",
         "remainder_sd",
         "slope",
+        "hold_share",
+        "hold_run",
     )
     BANK.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
