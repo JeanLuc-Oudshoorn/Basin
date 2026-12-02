@@ -189,6 +189,85 @@ are per experiment (tool worn or not, inspection passed), not series;
 `Machining_Process` labels the step of the program. The `Command` columns
 are what the controller asks of the drives.
 
+### Publishing the model under a permissive licence (decided 2026-12-02)
+
+The model is to be published under a permissive licence. Two kinds of
+licence could stand in the way, if a trained model counts as "made from" its
+training data, which is not settled:
+
+- **Share-alike (CC BY-SA):** what is made from the data must carry the same
+  licence. A permissive licence is not the same licence.
+- **No-derivatives (CC BY-ND):** what is made from the data may not be
+  published at all.
+
+Sources under these licences are therefore left out of a collection unless
+`--restricted-licences` is given: ETT (CC BY-ND), the CWRU bearing data, the
+electric motor test bench and the production-plant data (all CC BY-SA).
+Collections `real_v2` to `real_v4`, and the sets built from them, still
+contain ETT, and `real_v4` the CWRU data. A non-commercial licence
+(CC BY-NC) would restrict everyone who uses the model, so such data is not
+taken at all, and neither is data without a stated licence.
+
+Attribution licences (CC BY, Apache) and public-domain data do not stand in
+the way: they ask for the credits in [ATTRIBUTIONS.md](ATTRIBUTIONS.md).
+
+### Datasets found on 2026-12-02
+
+Searched on Kaggle, Zenodo, Mendeley Data and UCI for the topics of the
+NASA benchmark and for whole industrial processes, and checked before use for: a licence that allows a
+permissive release, real measurements (the description must not say
+synthetic, simulated or generated), no NASA data (the benchmark), at most
+2 GB, and series that really are series (the files were opened).
+
+| Dataset | Where from | Licence | What it is | Target named by the source |
+|---|---|---|---|---|
+| Marine diesel engine faults | Zenodo 19857425 | CC BY 4.0 | test-bench engine, about 70 readings every 2 s, a reference run and 16 fault runs | none; `Anomaly State` is a label |
+| Refinery compressor | Zenodo 14866092 | CC BY 4.0 | 25 sensors of a centrifugal compressor, every 15 min for a year | none |
+| Gas turbine emissions | UCI 551 | CC BY 4.0 | 11 hourly readings of a power-plant gas turbine, 2011-2015 | `CO` and `NOX` (emissions); `TEY` (energy yield) in a sister dataset |
+| Filter clogging | Kaggle, Prognostics @ HSE | CC BY 4.0 | 100 run-to-failure tests of filters, 10 readings a second | remaining life (`RUL`), a label; of the series, `Differential_pressure` |
+| Rolling mill bearing | Kaggle, L. Duss | CC0 | vibration and temperature of a roll stand while a bearing wears out, every 2 s | none |
+| CNC turning | Kaggle, CETIM | CC BY 4.0 | forces and vibration of 62 turned parts, two cuts each | normal/abnormal per part, a label |
+| Car engine (OBD-II) | Kaggle, "Pedro" | CC BY 4.0 | 100 hours of driving of a 2012 Opel Corsa, every 1.2 s | none |
+| PoliTO bearing endurance | Zenodo 3559553 | CC BY 4.0 | 223 hours of a damaged bearing, six acceleration channels at 51.2 kHz | none |
+| Battery drive cycles | Mendeley, P. Kollmeyer | CC BY 4.0 | a Panasonic and an LG cell driven through car driving cycles | state of charge in the papers; not a column |
+| Sodium-ion, zinc-ion, CALB and XJTU cells | Zenodo 19688272 (BatteryLife) | CC BY 4.0 | cells cycled to the end of life | cycle life per cell, a label |
+| Iron ore flotation plant | Kaggle, E. Magalhães Oliveira | CC0 | half a year of a real flotation plant, 23 readings every 20 s | `% Silica Concentrate` (and `% Iron Concentrate`), hourly laboratory values |
+| District heating substations | Zenodo 19496480 (PreDist) | CC BY 4.0 | 93 substations of a German utility, every 10 min, for years | none; faults are listed in separate files |
+| Wind turbine SCADA | Zenodo 13284787 (CAICT) | CC BY 4.0 | two turbines, 26 readings every 7-10 s, scaled by the publisher | icing periods, in separate files |
+| Splitting saw | Zenodo 6337356 | CC BY 4.0 | blade temperature, motor current and vibration of an industrial saw over ten months | none |
+| Steel works energy | UCI 851 | CC BY 4.0 | electricity use of a steel works every 15 min for a year | `Usage_kWh` |
+| Gas sensor array | UCI 322 | CC BY 4.0 | 16 chemical sensors in changing gas mixtures, two 12-hour runs | the gas concentrations, which are set by the experiment |
+| Electric motor test bench | Kaggle, Paderborn University | CC BY-SA 4.0 | left out by default | rotor and stator temperatures, torque |
+| Production plant | Kaggle, inIT-OWL | CC BY-SA 3.0 | left out by default | none |
+
+Looked at and not taken:
+
+- **Synthetic by their own description:** the marine engine set by "ziya07"
+  and the spacecraft thruster firing tests on Kaggle; the automotive diesel
+  engine set on Zenodo (18467559, a simulation model).
+- **Synthetic by the look of the data:** "Wastewater Treatment" on Kaggle
+  (drsayed). The description says real, but a tank temperature that moves
+  0.7 °C every five minutes, a ratio that never changes and values cut off
+  at round limits say otherwise.
+- **Could not be told:** power transformer gas concentrations on Kaggle
+  (3,000 files of exactly 420 smooth points each).
+- **Licence:** SUBF bearing data (CC BY-NC-SA); the water pump sensor data
+  (the original states no licence, only a copy claims CC0).
+- **Looks like NASA data:** "Capacitor Aging Analysis Under Electrical
+  Stress" on Kaggle.
+- **Over 2 GB:** KAIST bearing run-to-failure (4.3 GB), i-CNC milling
+  vibration (3 GB), the Bosch CNC machining data (3 GB), several battery
+  sets.
+- **Format:** the LCO battery ageing set on Zenodo (14914172), nested
+  per-test structures that were not worth a reader.
+
+Nothing usable was found for capacitors or composite materials outside
+NASA's own data.
+
+The BatteryLife files are Python pickles, which can run code when loaded.
+They are read with a loader that accepts lists, dictionaries, numbers and
+two numpy names, and refuses everything else.
+
 ### IND-Eval (stage 12)
 
 IND-Eval as a whole is Apache 2.0 (Cognite). Each source keeps its own

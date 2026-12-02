@@ -116,6 +116,73 @@ licensed under
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Tables cut
 from this data, if they are ever published, carry the same licence.
 
+**Marine Engine Fault.** BahooToroody, A., Bondarenko, O., Abaei, M.M.,
+Niki, Y. and Zio, E. (2026). Zenodo.
+<https://doi.org/10.5281/zenodo.19857425>. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Refinery Compressor Sensor Data, One-Year Dataset.** Ntafalias, A.,
+Chrysovalantis, S., Lamprinoudakis, P. and Kitsatoglou, A. (2025). Zenodo.
+<https://doi.org/10.5281/zenodo.14866092>. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Gas Turbine CO and NOx Emission Data Set.** UCI Machine Learning
+Repository (2019). <https://doi.org/10.24432/C5WC95>. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Described in Kaya, H., Tüfekci, P. and Uzun, E., "Predicting CO and NOx
+emissions from gas turbines: novel data and a benchmark PEMS", *Turkish
+Journal of Electrical Engineering and Computer Sciences* 27 (2019).
+
+**Preventive to Predictive Maintenance** (filter clogging test bench).
+Prognostics @ HSE, Esslingen University of Applied Sciences. Kaggle.
+<https://www.kaggle.com/datasets/prognosticshse/preventive-to-predicitve-maintenance>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**XQuality - CNC Turning Data.** CETIM (2026). Kaggle.
+<https://www.kaggle.com/datasets/cetimai/xquality-cnc-turning-data>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**OBD2 panel, Opel Corsa 2012.** "Pedro" (2026). Kaggle.
+<https://www.kaggle.com/datasets/pedro2025/obd2-panel-opel-2012>. Licensed
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**The Politecnico di Torino rolling bearing test rig** (endurance test).
+Garibaldi, L., Fasana, A., Marchesiello, S. and Daga, A.P. (2019). Zenodo.
+<https://doi.org/10.5281/zenodo.3559553>. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Panasonic 18650PF Li-ion Battery Data.** Kollmeyer, P. (2018). Mendeley
+Data, V1. <https://doi.org/10.17632/wykht8y7tg.1>. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**LG 18650HG2 Li-ion Battery Data.** Kollmeyer, P., Naguib, M. and Skells,
+M. (2020). Mendeley Data, V2. <https://doi.org/10.17632/b5mj79w5w9.2>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**BatteryLife** (processed data: the Zn-ion, Na-ion and CALB sets, and the
+standardised copy of the XJTU set). Tan, R., Hong, W., Tang, J., Lu, X.,
+Ma, R., Zheng, X. et al. (2026). Zenodo.
+<https://doi.org/10.5281/zenodo.19688272>. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The XJTU
+cells are from Wang, F. (2024), Zenodo,
+<https://doi.org/10.5281/zenodo.10963339> ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), described in "Physics-informed
+neural network for lithium-ion battery degradation stable modeling and
+prognosis", *Nature Communications* (2024).
+
+**PreDist Dataset** (district heating substations). Roelofs, C., Bastidas
+Guevara, E., Hugo, T., Faulstich, S. and Cadenbach, A. (2026), data of
+enercity Netz GmbH. Zenodo. <https://doi.org/10.5281/zenodo.19496480>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Industrial Big Data Innovation Platform SCADA Dataset** (wind turbines).
+China Academy of Information and Communications Technology (2024). Zenodo.
+<https://doi.org/10.5281/zenodo.13284787>. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Sensor data from industrial splitting saw machine.** Fordal, J.M. (2022).
+Zenodo. <https://doi.org/10.5281/zenodo.6337356>. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Steel Industry Energy Consumption.** UCI Machine Learning Repository
+(2021), data of DAEWOO Steel Co. Ltd. <https://doi.org/10.24432/C52G8C>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Gas sensor array under dynamic gas mixtures.** Fonollosa, J. (2015). UCI
+Machine Learning Repository. <https://doi.org/10.24432/C5WP4C>. Licensed
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 **IND-Eval** (the compilation through which 3W, Electricity, Mesa del Sol,
 MetroPT-3, NEATS, PRONTO, Solar and tablet compression were obtained).
 Cognite. <https://huggingface.co/datasets/cognitedata/IND-Eval>, release
@@ -147,6 +214,16 @@ and Automation Research Testbed (SMART) at the University of Michigan. Kaggle.
 <https://www.kaggle.com/datasets/shasun/tool-wear-detection-in-cnc-mill>.
 Public domain ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).
 
+**Vibration Data from Rolling Mill.** Duss, L. (2025), sensors by SOMAR SA.
+Kaggle.
+<https://www.kaggle.com/datasets/lukaszduss/vibration-data-from-rolling-mill>.
+Public domain ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).
+
+**Quality Prediction in a Mining Process** (flotation plant). Magalhães
+Oliveira, E. (2017). Kaggle.
+<https://www.kaggle.com/datasets/edumagalhaes/quality-prediction-in-a-mining-process>.
+Public domain ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).
+
 **Solar Power Data for Integration Studies.** National Renewable Energy
 Laboratory (NREL), operated by Alliance for Sustainable Energy, LLC, for the
 U.S. Department of Energy. <https://www.nrel.gov/grid/solar-power-data.html>.
@@ -154,3 +231,24 @@ The data is provided "as is", without warranty. The 137-plant subset is that
 of Lai, G., Chang, W.-C., Yang, Y. and Liu, H., "Modeling Long- and
 Short-Term Temporal Patterns with Deep Neural Networks", *SIGIR* 2018, as
 prepared for GIFT-Eval (Aksu, T. et al., arXiv:2410.10393).
+
+## Not used unless asked for
+
+These sources are on disk and can be read, but are left out of a collection
+by default, because their licence could stand in the way of publishing a
+model under a permissive licence (see README.md). If they are used
+(`--restricted-licences`), they need these credits, and ETT's and CWRU's
+entries above apply too.
+
+**Electric Motor Temperature.** Kirchgässner, W., Wallscheid, O. and Böcker,
+J., Paderborn University, LEA department (2021). Kaggle.
+<https://www.kaggle.com/datasets/wkirgsn/electric-motor-temperature>.
+Licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
+**Production Plant Data for Condition Monitoring.** inIT, Technische
+Hochschule Ostwestfalen-Lippe (2018). Kaggle.
+<https://www.kaggle.com/datasets/inIT-OWL/production-plant-data-for-condition-monitoring>.
+Licensed under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
+Described in von Birgelen, A., Buratti, D., Mager, J. and Niggemann, O.,
+"Self-Organizing Maps for Anomaly Localization and Predictive Maintenance in
+Cyber-Physical Production Systems", CIRP CMS 2018.
