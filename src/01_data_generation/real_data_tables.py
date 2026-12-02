@@ -39,6 +39,7 @@ selection gets a new name.
 import argparse
 import hashlib
 import json
+import pickle  # nosec B403
 import re
 import subprocess  # nosec B404
 import sys
@@ -93,6 +94,33 @@ METROPT3_DIGITAL = (
 CWRU_PIECES = 60
 BATTERY_CYCLING_PIECES = 60
 BATTERY_CYCLING_SECONDS = 30  # One row; a charge and discharge is ~500 rows.
+# Sources whose licence could stand in the way of publishing a model under a
+# permissive licence, if a trained model counts as "made from" its training
+# data (which is not settled). Share-alike (CC BY-SA): what is made from the
+# data has to carry the same licence. No-derivatives (CC BY-ND): what is made
+# from the data may not be published at all. They are left out of a
+# collection unless they are asked for (--restricted-licences).
+RESTRICTED_LICENCES = {
+    "cwru_bearing": "CC BY-SA 4.0",
+    "production_plant": "CC BY-SA 3.0",
+    "motor_temperature": "CC BY-SA 4.0",
+    "ett": "CC BY-ND 4.0",
+}
+# Datasets found on 2026-12-02 (docs/data_licenses/README.md). The most pieces
+# taken of one recording, session or file, spread evenly over it.
+MOTOR_PIECES = 4  # per measurement session of the motor test bench
+OBD_PIECES = 250  # of all drives of the car together
+POLITO_PIECES = 4  # per recording of the bearing endurance test
+DRIVE_CYCLE_PIECES = 6  # per battery test file
+FLOTATION_PIECES = 120  # of the half year of the flotation plant
+HEATING_PIECES = 3  # per district heating substation
+SAW_PIECES = 20  # per sensor of the splitting saw
+WIND_SCADA_PIECES = 60  # per wind turbine
+# BatteryLife (standardised cycling records of several laboratories): the
+# folders used, the seconds one row stands for (so that a charge and
+# discharge is a few hundred rows), and the pieces taken per cell.
+BATTERYLIFE_SETS = {"CALB": 30, "NA-ion": 5, "XJTU": 10, "ZN-coin": 2}
+BATTERYLIFE_PIECES = 3
 # Hydraulic test rig: sensors recorded once a second, and faster ones.
 HYDRAULIC_SLOW = ("TS1", "TS2", "TS3", "TS4", "VS1", "CE", "CP", "SE")
 HYDRAULIC_FAST = ("FS1", "FS2", "PS1", "PS2", "PS3", "PS4", "PS5", "PS6", "EPS1")
@@ -364,6 +392,546 @@ def battery_cycling(public):
             )
 
 
+def marine_engine(public):
+    """Marine diesel engine on a test bench: a reference run and induced faults.
+
+    About seventy readings every two seconds (pressures, temperatures, flows,
+    speeds). The fault label is not read.
+    """
+    folder = public / "marine_engine_fault" / "Marine_Engine_Fault_Data"
+    files = [*sorted(folder.glob("*/*_Load.csv")), folder / "Reference_Data.csv"]
+    for file in files:
+        if not file.is_file():
+            continue
+        # Three header rows: names, then two rows that describe them.
+        frame = _numeric(pd.read_csv(file, skiprows=[1, 2], low_memory=False))
+        skipped = ("time_abs", "time_rel", "time", "t", "anomaly state")
+        frame = frame[[c for c in frame.columns if c.strip().lower() not in skipped]]
+        yield Stretch(
+            "marine_engine",
+            file.stem,
+            [c.strip() for c in frame.columns],
+            frame.to_numpy(dtype=np.float64),
+        )
+
+
+def refinery_compressor(public):
+    """Centrifugal compressor of a refinery: 25 sensors every 15 minutes for a year.
+
+    The source is an Excel workbook. Reading it needs the package openpyxl,
+    which the project does not have; a CSV copy next to it is read instead
+    (made once with: uv run --with openpyxl python -c "import pandas as pd;
+    pd.read_excel('<workbook>').to_csv('centrifugal_compressor_2022.csv',
+    index=False)").
+    """
+    file = public / "refinery_compressor" / "centrifugal_compressor_2022.csv"
+    if not file.is_file():
+        return
+    frame = pd.read_csv(file, parse_dates=["Timestamp"]).sort_values("Timestamp")
+    gap = frame["Timestamp"].diff().dt.total_seconds().to_numpy() > 900
+    starts = np.r_[0, np.flatnonzero(gap), len(frame)]
+    values = _numeric(frame.drop(columns="Timestamp"))
+    channels = [c.removesuffix(".pv") for c in values.columns]
+    values = values.to_numpy(dtype=np.float64)
+    for number, (start, stop) in enumerate(zip(starts[:-1], starts[1:])):
+        yield Stretch(
+            "refinery_compressor", f"run-{number:02d}", channels, values[start:stop]
+        )
+
+
+def gas_turbine(public):
+    """Gas turbine of a power plant (UCI): eleven hourly readings over five years."""
+    for file in sorted((public / "uci_gas_turbine_emissions").glob("gt_*.csv")):
+        frame = _numeric(pd.read_csv(file))
+        yield Stretch(
+            "gas_turbine", file.stem, list(frame.columns), frame.to_numpy(np.float64)
+        )
+
+
+def filter_clogging(public):
+    """Filter test bench (HSE): filters loaded with dust until they are clogged.
+
+    One stretch per test, ten readings a second: the pressure drop over the
+    filter and the flow through it. The dust feed is one number per test and
+    the remaining life is the label; neither is read.
+    """
+    folder = public / "hse_filter_clogging"
+    for part in ("Train", "Test"):
+        file = folder / f"{part}_Data_CSV.csv"
+        if not file.is_file():
+            continue
+        frame = pd.read_csv(file)
+        for test, rows in frame.groupby("Data_No", sort=True):
+            values = _numeric(
+                rows.sort_values("Time")[["Differential_pressure", "Flow_rate"]]
+            )
+            yield Stretch(
+                "filter_clogging",
+                f"{part.lower()}-{int(test):03d}",
+                ["differential pressure", "flow rate"],
+                values.to_numpy(dtype=np.float64),
+            )
+
+
+def rolling_mill(public):
+    """Roll stand of a steel bar mill while a shaft bearing wears out.
+
+    Three wireless sensors report about every two seconds: the largest and
+    the RMS vibration, and the temperature. Battery voltage and signal
+    strength of the sensor are not read. A pause of more than a minute ends
+    a stretch.
+    """
+    names = ["vibration max", "vibration rms", "temperature"]
+    for file in sorted((public / "rolling_mill_vibration").glob("C*.csv")):
+        frame = pd.read_csv(file, sep="\t", header=None, usecols=[1, 4, 5, 6])
+        when = pd.to_datetime(frame[1], errors="coerce", utc=True, format="mixed")
+        frame = frame[when.notna()].assign(when=when.dropna()).sort_values("when")
+        gap = frame["when"].diff().dt.total_seconds().to_numpy() > 60
+        starts = np.r_[0, np.flatnonzero(gap), len(frame)]
+        values = _numeric(frame[[4, 5, 6]]).to_numpy(dtype=np.float64)
+        for number, (start, stop) in enumerate(zip(starts[:-1], starts[1:])):
+            yield Stretch(
+                "rolling_mill", f"{file.stem}-{number:03d}", names, values[start:stop]
+            )
+
+
+def production_plant(public):
+    """Component of a production line (inIT-OWL): run-to-failure recordings.
+
+    Twenty-five anonymised signals per recording, scaled by the publisher.
+    """
+    for file in sorted((public / "init_owl_production_plant").glob("C*.csv")):
+        frame = _numeric(pd.read_csv(file)).drop(columns="Timestamp", errors="ignore")
+        yield Stretch(
+            "production_plant",
+            file.stem,
+            list(frame.columns),
+            frame.to_numpy(dtype=np.float64),
+        )
+
+
+def motor_temperature(public):
+    """Permanent-magnet synchronous motor on a test bench: 185 hours, twice a second.
+
+    Voltages, currents, speed, torque and the temperatures of coolant,
+    stator and rotor, in 69 measurement sessions. Ambient and coolant
+    temperature are set by the bench, so they are covariates only.
+    """
+    file = public / "electric_motor_temperature" / "measures_v2.csv"
+    if not file.is_file():
+        return
+    frame = pd.read_csv(file)
+    channels = [c for c in frame.columns if c != "profile_id"]
+    for session, rows in frame.groupby("profile_id", sort=True):
+        yield from spread_pieces(
+            "motor_temperature",
+            f"session-{int(session):02d}",
+            channels,
+            _numeric(rows[channels]).to_numpy(dtype=np.float64),
+            MOTOR_PIECES,
+            covariate_only=frozenset(("ambient", "coolant")),
+        )
+
+
+def obd_driving(public):
+    """A 2012 Opel Corsa in daily use: engine readings from its diagnostic port.
+
+    About one reading every 1.2 seconds, one stretch per drive. What the
+    logger computed from the readings (torque, power, fuel estimates) is not
+    read; the pedal and throttle positions are covariates only.
+    """
+    file = public / "opel_corsa_obd2" / "dataset.csv"
+    if not file.is_file():
+        return
+    sensors = [
+        "RPM",
+        "SPEED",
+        "THROTTLE_POS",
+        "MAF",
+        "ACCELERATOR_POS_D",
+        "SHORT_FUEL_TRIM_1",
+        "COOLANT_TEMP",
+        "INTAKE_TEMP",
+        "LONG_FUEL_TRIM_1",
+        "O2_B1S1",
+        "ENGINE_LOAD",
+        "FUEL_LEVEL",
+        "ELM_VOLTAGE",
+        "O2_B1S2",
+        "RELATIVE_THROTTLE_POS",
+        "ABSOLUTE_LOAD",
+        "INTAKE_PRESSURE",
+    ]
+    frame = pd.read_csv(file, usecols=["segment_file", *sensors], low_memory=False)
+    driver = frozenset(("THROTTLE_POS", "ACCELERATOR_POS_D", "RELATIVE_THROTTLE_POS"))
+    drives = [
+        (drive, _numeric(rows[sensors]).to_numpy(dtype=np.float64))
+        for drive, rows in frame.groupby("segment_file", sort=True)
+    ]
+    whole = [(d, a, b) for d, (_, v) in enumerate(drives) for a, b in pieces(len(v))]
+    if len(whole) > OBD_PIECES:
+        chosen = np.linspace(0, len(whole) - 1, OBD_PIECES).round().astype(int)
+        whole = [whole[i] for i in chosen]
+    for d, start, stop in whole:
+        yield Stretch(
+            "obd_driving",
+            f"drive-{drives[d][0]}@{start}",
+            sensors,
+            drives[d][1][start:stop],
+            covariate_only=driver,
+        )
+
+
+def cnc_turning(public):
+    """CNC lathe (CETIM): 62 parts, a roughing and a finishing cut each.
+
+    Cutting forces, a spindle signal and four accelerometers. Every signal
+    is a file of its own with its own time column; they are put on the time
+    grid of the first. The RMS files are computed from the vibration files
+    and are not read.
+    """
+    signals = ("FX", "FY", "FZ", "AI1", "VIB_1", "VIB_2", "VIB_9", "VIB_11")
+    for folder in sorted((public / "cetim_cnc_turning" / "data").glob("part_*/OP*")):
+        series = {}
+        for signal in signals:
+            file = folder / f"{signal}_decimate.crv"
+            if file.is_file():
+                read = pd.read_csv(file, sep=";", skiprows=1, header=None)
+                series[signal] = _numeric(read).dropna().to_numpy(dtype=np.float64)
+        if len(series) < 2:
+            continue
+        grid = next(iter(series.values()))[:, 0]
+        values = np.column_stack(
+            [np.interp(grid, s[:, 0], s[:, 1]) for s in series.values()]
+        )
+        yield Stretch(
+            "cnc_turning", f"{folder.parent.name}-{folder.name}", list(series), values
+        )
+
+
+def polito_bearing(public):
+    """Bearing test rig of the Politecnico di Torino: the endurance test.
+
+    A damaged bearing run for 223 hours; 66 recordings of 16 seconds from two
+    accelerometers with three axes each, 51,200 values a second.
+    """
+    from scipy.io import loadmat
+
+    folder = public / "polito_bearing_endurance" / "EnduranceTest"
+    axes = [f"accelerometer {a} {x}" for a in (1, 2) for x in "xyz"]
+    for file in sorted(folder.glob("E4A*.mat")):
+        content = loadmat(file)
+        values = next(v for k, v in content.items() if not k.startswith("__"))
+        if values.ndim != 2 or values.shape[1] != len(axes):
+            continue
+        yield from spread_pieces(
+            "polito_bearing",
+            file.stem,
+            axes,
+            values.astype(np.float64),
+            POLITO_PIECES,
+        )
+
+
+def battery_drive_cycles(public):
+    """Li-ion cells driven through car driving cycles (Kollmeyer): two cell types.
+
+    The tester records ten values a second; they are averaged to one a
+    second, which is the pace of a driving cycle. Voltage, current, charge
+    and cell temperature; energy and power follow from these and are not
+    read. The chamber temperature is set, so it is a covariate only.
+    """
+    from scipy.io import loadmat
+
+    fields = {
+        "Voltage": "voltage",
+        "Current": "current",
+        "Ah": "charge",
+        "Battery_Temp_degC": "cell temperature",
+        "Chamber_Temp_degC": "chamber temperature",
+    }
+    for cell in ("kollmeyer_panasonic_18650pf", "kollmeyer_lg_hg2"):
+        for file in sorted((public / cell).glob("*.mat")):
+            try:
+                content = loadmat(file, squeeze_me=True, struct_as_record=False)
+            except (ValueError, NotImplementedError):
+                continue
+            meas = content.get("meas")
+            if meas is None or any(not hasattr(meas, f) for f in (*fields, "Time")):
+                continue
+            seconds = np.atleast_1d(np.asarray(meas.Time, dtype=np.float64))
+            columns = [
+                np.atleast_1d(np.asarray(getattr(meas, f), dtype=np.float64))
+                for f in fields
+            ]
+            if len(seconds) < 2 or any(len(c) != len(seconds) for c in columns):
+                continue
+            frame = pd.DataFrame(dict(zip(fields.values(), columns)))
+            # One row a second; a second without a reading stays empty.
+            second = np.floor(seconds - seconds[0]).astype(np.int64)
+            grid = frame.groupby(second).mean()
+            grid = grid.reindex(range(int(second.max()) + 1))
+            yield from spread_pieces(
+                "battery_drive_cycles",
+                f"{cell.split('_', 1)[1]}/{file.stem}",
+                list(fields.values()),
+                grid.to_numpy(dtype=np.float64),
+                DRIVE_CYCLE_PIECES,
+                covariate_only=frozenset(("chamber temperature",)),
+            )
+
+
+class _PlainUnpickler(pickle.Unpickler):
+    """Reads a pickle of lists, dictionaries and numbers; refuses anything else.
+
+    A pickle can run code when it is loaded. The BatteryLife files need only
+    two harmless numpy names, so every other name is refused.
+    """
+
+    ALLOWED = {
+        ("numpy.core.multiarray", "scalar"),
+        ("numpy._core.multiarray", "scalar"),
+        ("numpy", "dtype"),
+    }
+
+    def find_class(self, module, name):
+        if (module, name) in self.ALLOWED:
+            return super().find_class(module, name)
+        raise pickle.UnpicklingError(f"Refused to load {module}.{name}")
+
+
+def batterylife(public, folder, seconds):
+    """One set of the BatteryLife collection: cells cycled until worn out.
+
+    A file is one cell: for every cycle the time, current, voltage and the
+    two charge counters. The cycles are joined and put on a grid of
+    `seconds` (current and voltage as means, the counters as last values);
+    a pause in the record ends a stretch. `BATTERYLIFE_PIECES` pieces are
+    taken per cell, spread over its life.
+    """
+    means = {"current_in_A": "current", "voltage_in_V": "voltage"}
+    lasts = {
+        "charge_capacity_in_Ah": "charge put in",
+        "discharge_capacity_in_Ah": "charge taken out",
+    }
+    channels = [*means.values(), *lasts.values()]
+    source = "battery_" + folder.lower().replace("-", "_")
+    for file in sorted((public / "batterylife_processed" / folder).glob("*.pkl")):
+        with file.open("rb") as stream:
+            cell = _PlainUnpickler(stream).load()
+        columns = {name: [] for name in ("time_in_s", *means, *lasts)}
+        for cycle in cell["cycle_data"]:
+            rows = len(cycle["time_in_s"])
+            if any(cycle.get(n) is None or len(cycle[n]) != rows for n in columns):
+                continue
+            for name in columns:
+                columns[name].append(np.asarray(cycle[name], dtype=np.float64))
+        del cell
+        if not columns["time_in_s"]:
+            continue
+        frame = pd.DataFrame({n: np.concatenate(v) for n, v in columns.items()})
+        frame = frame[np.isfinite(frame["time_in_s"])]
+        row = (frame["time_in_s"] // seconds).astype(np.int64)
+        grouped = frame.groupby(row, sort=True)
+        grid = pd.concat(
+            [grouped[list(means)].mean(), grouped[list(lasts)].last()], axis=1
+        )
+        values = grid.to_numpy(dtype=np.float64)
+        breaks = np.flatnonzero(np.diff(grid.index.to_numpy()) > 1) + 1
+        edges = [0, *breaks.tolist(), len(values)]
+        whole = [
+            (start + a, start + b)
+            for start, stop in zip(edges[:-1], edges[1:])
+            for a, b in pieces(stop - start)
+        ]
+        if len(whole) > BATTERYLIFE_PIECES:
+            chosen = np.linspace(0, len(whole) - 1, BATTERYLIFE_PIECES)
+            whole = [whole[i] for i in chosen.round().astype(int)]
+        for start, stop in whole:
+            yield Stretch(source, f"{file.stem}@{start}", channels, values[start:stop])
+
+
+def _spread(whole, most):
+    """At most `most` of the items, evenly spread."""
+    if len(whole) <= most:
+        return whole
+    return [whole[i] for i in np.linspace(0, len(whole) - 1, most).round().astype(int)]
+
+
+def _stretch_pieces(values, breaks):
+    """(start, stop) of the pieces of the stretches that end before each break."""
+    edges = [0, *np.flatnonzero(breaks).tolist(), len(values)]
+    return [
+        (start + a, start + b)
+        for start, stop in zip(edges[:-1], edges[1:])
+        for a, b in pieces(stop - start)
+    ]
+
+
+def mining_flotation(public):
+    """Iron ore flotation plant: half a year of 23 readings every 20 seconds.
+
+    Feeds, flows, the air flow and level of seven flotation columns, and the
+    laboratory's hourly iron and silica contents (which stay the same for an
+    hour). The file gives the hour only; rows within an hour are in order.
+    """
+    folder = public / "mining_flotation_plant"
+    file = folder / "MiningProcess_Flotation_Plant_Database.csv"
+    if not file.is_file():
+        return
+    frame = pd.read_csv(file, decimal=",", parse_dates=["date"])
+    gap = frame["date"].diff().dt.total_seconds().to_numpy() > 3600
+    values = _numeric(frame.drop(columns="date"))
+    channels = list(values.columns)
+    values = values.to_numpy(dtype=np.float64)
+    for start, stop in _spread(_stretch_pieces(values, gap), FLOTATION_PIECES):
+        yield Stretch(
+            "mining_flotation", f"plant@{start}", channels, values[start:stop]
+        )
+
+
+def steel_energy(public):
+    """Steel works (UCI): electricity use every 15 minutes for a year.
+
+    The source's target is the energy used; reactive power, power factors and
+    CO2 describe it. The time of day and the day's labels are not read.
+    """
+    file = public / "uci_steel_industry_energy" / "Steel_industry_data.csv"
+    if not file.is_file():
+        return
+    frame = pd.read_csv(file)
+    channels = [
+        "Usage_kWh",
+        "Lagging_Current_Reactive.Power_kVarh",
+        "Leading_Current_Reactive_Power_kVarh",
+        "CO2(tCO2)",
+        "Lagging_Current_Power_Factor",
+        "Leading_Current_Power_Factor",
+    ]
+    yield Stretch(
+        "steel_energy",
+        "year-2018",
+        channels,
+        _numeric(frame[channels]).to_numpy(dtype=np.float64),
+        outcomes=("Usage_kWh",),
+    )
+
+
+def splitting_saw(public):
+    """Industrial splitting saw: three wireless sensors over ten months.
+
+    Blade temperature, motor current, and vibration with its own
+    temperature, each every two to four minutes on its own clock, so every
+    sensor is a recording of its own. A reading of -1 is "no reading"; a
+    pause of more than half an hour ends a stretch.
+    """
+    sensors = {
+        "Updated_Sensor A_IR Temperature_rawdata.csv": {"°C IR": "blade temperature"},
+        "Updated_Sensor B_Power usage_rawdata.csv": {"A": "motor current"},
+        "Updated_Sensor C_Vibration_rawdata.csv": {
+            "g": "vibration",
+            "°C": "sensor temperature",
+        },
+    }
+    for name, columns in sensors.items():
+        file = public / "splitting_saw_machine" / name
+        if not file.is_file():
+            continue
+        frame = pd.read_csv(file)
+        when = pd.to_datetime(frame["time"], errors="coerce", format="mixed")
+        frame = frame[when.notna()].assign(when=when.dropna()).sort_values("when")
+        gap = frame["when"].diff().dt.total_seconds().to_numpy() > 1800
+        values = _numeric(frame[list(columns)]).to_numpy(dtype=np.float64).copy()
+        values[values == -1] = np.nan
+        for start, stop in _spread(_stretch_pieces(values, gap), SAW_PIECES):
+            yield Stretch(
+                "splitting_saw",
+                f"{list(columns.values())[0]}@{start}",
+                list(columns.values()),
+                values[start:stop],
+            )
+
+
+def district_heating(public):
+    """District heating substations (PreDist): 93 buildings, every 10 minutes.
+
+    Supply and return temperatures, flow, heat power and the heat meter on
+    the network side and the building side. Setpoints are covariates only;
+    modes and states that are words are not read.
+    """
+    folder = public / "predist_district_heating"
+    for file in sorted(folder.glob("**/operational_data/substation_*.csv")):
+        with file.open(encoding="utf-8", errors="replace") as stream:
+            separator = ";" if ";" in stream.readline() else ","
+        frame = pd.read_csv(file, sep=separator, low_memory=False)
+        frame["timestamp"] = pd.to_datetime(frame["timestamp"], errors="coerce")
+        frame = frame.dropna(subset=["timestamp"]).sort_values("timestamp")
+        gap = frame["timestamp"].diff().dt.total_seconds().to_numpy() > 600
+        values = _numeric(frame.drop(columns="timestamp"))
+        channels = list(values.columns)
+        commanded = frozenset(c for c in channels if "setpoint" in c or "mode" in c)
+        values = values.to_numpy(dtype=np.float64)
+        maker = file.parent.parent.name.replace(" ", "")
+        for start, stop in _spread(_stretch_pieces(values, gap), HEATING_PIECES):
+            yield Stretch(
+                "district_heating",
+                f"{maker}-{file.stem}@{start}",
+                channels,
+                values[start:stop],
+                covariate_only=commanded,
+            )
+
+
+def wind_turbine_scada(public):
+    """Two wind turbines (CAICT competition): 26 readings every 7 to 10 seconds.
+
+    Wind, power, pitch and yaw, temperatures and tower acceleration, scaled
+    by the publisher. The file's clock shows minutes only, so a new stretch
+    starts where it jumps by more than two minutes.
+    """
+    for file in sorted((public / "caict_wind_turbine_scada").glob("*_data*.csv")):
+        frame = pd.read_csv(file)
+        when = pd.to_datetime(frame["time"], errors="coerce")
+        gap = when.diff().dt.total_seconds().to_numpy() > 120
+        values = _numeric(frame.drop(columns=["time", "group"], errors="ignore"))
+        channels = list(values.columns)
+        values = values.to_numpy(dtype=np.float64)
+        turbine = file.name.split("_")[0]
+        for start, stop in _spread(_stretch_pieces(values, gap), WIND_SCADA_PIECES):
+            yield Stretch(
+                "wind_turbine_scada",
+                f"turbine-{turbine}@{start}",
+                channels,
+                values[start:stop],
+            )
+
+
+def gas_sensor_array(public):
+    """Sixteen chemical gas sensors in changing gas mixtures (UCI), 12 hours each.
+
+    Recorded a hundred times a second; the sensors answer over seconds, so
+    the readings are averaged to one a second. The two gas concentrations
+    are what the experimenters set: covariates only.
+    """
+    folder = public / "uci_gas_sensor_dynamic_mixtures"
+    for file in sorted(folder.glob("ethylene_*.txt")):
+        frame = pd.read_csv(file, sep=r"\s+", skiprows=1, header=None, dtype=np.float64)
+        other = "CO" if "CO" in file.stem else "methane"
+        channels = [
+            f"{other} set",
+            "ethylene set",
+            *(f"sensor {n}" for n in range(1, 17)),
+        ]
+        grid = frame.iloc[:, 1:19].groupby(np.floor(frame[0]).astype(np.int64)).mean()
+        yield Stretch(
+            "gas_sensor_array",
+            file.stem,
+            channels,
+            grid.to_numpy(dtype=np.float64),
+            covariate_only=frozenset(channels[:2]),
+        )
+
+
 def milling(public):
     """CNC mill cutting wax blocks (University of Michigan): 18 short experiments.
 
@@ -618,6 +1186,29 @@ def sources(public=None, ind_eval_folder=None, caster_folder=None):
         "triaxial_bearing": lambda: triaxial_bearing(public),
         "battery_cycling": lambda: battery_cycling(public),
         "milling": lambda: milling(public),
+        "marine_engine": lambda: marine_engine(public),
+        "mining_flotation": lambda: mining_flotation(public),
+        "steel_energy": lambda: steel_energy(public),
+        "splitting_saw": lambda: splitting_saw(public),
+        "district_heating": lambda: district_heating(public),
+        "wind_turbine_scada": lambda: wind_turbine_scada(public),
+        "gas_sensor_array": lambda: gas_sensor_array(public),
+        "refinery_compressor": lambda: refinery_compressor(public),
+        "gas_turbine": lambda: gas_turbine(public),
+        "filter_clogging": lambda: filter_clogging(public),
+        "rolling_mill": lambda: rolling_mill(public),
+        "production_plant": lambda: production_plant(public),
+        "motor_temperature": lambda: motor_temperature(public),
+        "obd_driving": lambda: obd_driving(public),
+        "cnc_turning": lambda: cnc_turning(public),
+        "polito_bearing": lambda: polito_bearing(public),
+        "battery_drive_cycles": lambda: battery_drive_cycles(public),
+        **{
+            "battery_" + folder.lower().replace("-", "_"): (
+                lambda f=folder, s=seconds: batterylife(public, f, s)
+            )
+            for folder, seconds in BATTERYLIFE_SETS.items()
+        },
     }
     for source, prefix in IND_EVAL_TASKS.items():
         available[source] = lambda s=source, p=prefix: ind_eval(ind, s, p)
@@ -816,8 +1407,17 @@ def main():
         help=f"sources to use (default: all): {', '.join(sources())}",
     )
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument(
+        "--restricted-licences",
+        action="store_true",
+        help="also use the sources under a share-alike or no-derivatives "
+        "licence: " + ", ".join(RESTRICTED_LICENCES),
+    )
     args = parser.parse_args()
-    summary = build(args.name, args.sources, seed=args.seed)
+    chosen = args.sources
+    if chosen is None and not args.restricted_licences:
+        chosen = [name for name in sources() if name not in RESTRICTED_LICENCES]
+    summary = build(args.name, chosen, seed=args.seed)
     print(json.dumps(summary, indent=2))
     print(f"Collection: {collection_directory(args.name)}")
     return 0
