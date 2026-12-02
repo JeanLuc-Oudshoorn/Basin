@@ -1,13 +1,13 @@
 {
-  "trial": "m22_phase",
-  "tables": 44474,
-  "spearman": 0.454031505480083,
-  "r2": 0.2281871515352768,
+  "trial": "r2_06_bank_grid",
+  "tables": 45368,
+  "spearman": 0.46803355590692386,
+  "r2": 0.24444405604720043,
   "predicted_quantiles": {
-    "0.25": -2.332589606712031,
-    "0.5": -2.023599450028453,
-    "0.75": -1.6630264334148084,
-    "0.9": -1.286681997561746
+    "0.25": -2.1876908893128104,
+    "0.5": -1.89861449666546,
+    "0.75": -1.5761575095495477,
+    "0.9": -1.2246654195692475
   },
   "families": [
     "none",
@@ -33,9 +33,9 @@
     "program_cycle",
     "setpoint_schedule",
     "metered_load",
-    "coarse_reading",
     "solar_power",
-    "rig_cycle",
-    "empirical_profile"
+    "empirical_profile",
+    "seasonal_meter",
+    "cycle_counter"
   ]
 }

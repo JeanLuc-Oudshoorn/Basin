@@ -159,7 +159,13 @@ def fit(args):
                 "spearman": float(rho),
                 "r2": float(r2),
                 "predicted_quantiles": quantiles,
-                "families": list(FAMILIES),
+                # Only the families it has seen (column 0 is the family's
+                # code); a family added later is not judged by it.
+                "families": [
+                    family
+                    for code, family in enumerate(FAMILIES)
+                    if (x[:, 0] == code).any()
+                ],
             },
             indent=2,
         )

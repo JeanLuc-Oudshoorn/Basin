@@ -46,6 +46,12 @@ FAMILIES = (
     "solar_power",
     "rig_cycle",
     "empirical_profile",
+    # Round 2 (appended, so earlier codes keep their meaning).
+    "seasonal_meter",
+    "cycle_counter",
+    "vibration",
+    "battery_cycler",
+    "pressure_switch",
 )
 PROFILES = ("none", "clean", "low", "moderate", "noisy", "exact")
 TRENDS = (
@@ -285,7 +291,9 @@ class ParameterGuide:
         # first guide knew all but empirical_profile.
         facts = Path(path).with_suffix(".json")
         known = json.loads(facts.read_text()) if facts.is_file() else {}
-        self.families = set(known.get("families", FAMILIES[:-1]))
+        self.families = set(
+            known.get("families", FAMILIES[: FAMILIES.index("empirical_profile")])
+        )
 
     def chance(self, model):
         # A family the guide was not trained on is not judged by it.

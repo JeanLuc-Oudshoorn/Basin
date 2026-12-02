@@ -800,6 +800,10 @@ hydraulic 0.90 / 0.84, metropt3 0.90 / 0.83, **battery cycling 0.95 /
 | R2-4 | Vibration family (bearing rigs), weight 0.5 | 0.7764 | 0.9861 | 0.6960 | 0.9771 | 0.8589 | no |
 | R2-5 | Seasonal meter: half its readings joined by straight lines between every 3rd/6th/12th value | 0.7800 | 0.9856 | 0.6987 | 0.9775 | 0.8605 | no |
 | R2-6 | Bank: stored resolution found despite floating-point gaps | 0.7756 | 0.9853 | 0.6944 | 0.9762 | **0.8579** | yes |
+| R2-7 | Battery cycler (CC-CV current or voltage), weight 0.3 | 0.7769 | 0.9855 | 0.6945 | 0.9756 | 0.8581 | no |
+| R2-7b | R2-7 with irregular logging joined by straight lines, exact rests, no grid | 0.7771 | 0.9848 | 0.6947 | 0.9765 | 0.8583 | no |
+| R2-8 | Pressure switch (compressed-air receiver), weight 0.5 | 0.7769 | 0.9841 | 0.6974 | 0.9760 | 0.8586 | no |
+| R2-9 | Parameter guide round 4, trained on R2-6, centre −1.22 | 0.7750 | 0.9845 | 0.6943 | 0.9764 | **0.8576** | yes |
 
 ### R2-1 attribution and counter pilot (2026-12-02)
 
@@ -903,3 +907,58 @@ Average 0.8579 against 0.8586; hydraulic 0.897 / 0.846 to 0.891 / 0.842.
 Split by recording: 0.7490 / 0.9846, 0.6640 / 0.9686 (average 0.8416).
 Kept. (The first run of this trial was stopped for low system memory; it
 was rerun with six workers.)
+
+### R2-7 and R2-7b, a battery cycler (not kept)
+
+Real battery-cycling current and voltage follow a CC-CV protocol: discharge
+at constant current (sometimes in two steps) to the lower voltage, rest,
+charge at constant current to the upper voltage, hold it while the current
+tapers, rest. `battery_cycler` simulates it (state of charge, open-circuit
+curve with a knee when empty, internal resistance and a slower
+polarisation) and records the current or the voltage; Codex's
+`cycle_counter` already covered the two charge counters. R2-7 moved the
+average by +0.0002 and the channels barely: the real tables are linear
+interpolations of irregular log times (straight share 0.69 against 0.07),
+not on a grid, and rest exactly at zero current or at the upper voltage.
+R2-7b logs 70% of draws at irregular moments joined by straight lines (with
+the demand then ignored, so that it stays causal) and holds exact values at
+rest. Battery current fell from 0.93 / 0.88 to 0.90 / 0.85 and voltage from
+0.91 / 0.91 to 0.90 / 0.87, but the source is 3% of the real tables and the
+average rose by 0.0004, inside the run-to-run noise. Not kept; it may come
+back together with the other targeted families.
+
+### R2-8, a pressure switch (not kept)
+
+MetroPT-3 is a train's air compressor: the receiver's pressure drains in a
+straight line until the lower limit, the compressor fills it steeply up to
+the upper limit and unloads; the loading line (TP2) shows a pulse while it
+loads, H1 the pressure while unloaded, the motor current loading, idling
+and off, the drain valve rare spikes. `pressure_switch` simulates that
+cycle (fill time a share of the drain time, a fill that slows near the top,
+half the draws with an exactly straight drain and no noise, randomness
+drawn up front so the readings stay causal) and records one of the five
+channels. MetroPT-3 fell from 0.900 to 0.889 (LightGBM; TP3 0.921 to 0.902,
+reservoirs 0.911 to 0.893), but the forest mean rose and the average went
+from 0.8579 to 0.8586. Not kept.
+
+A pattern across R2-4, R2-7b and R2-8: a family aimed at one source lowers
+that source a little, but its weight takes generated tables away from all
+other sources, and with a single source at 3-7% of the real tables the net
+effect is inside the run-to-run noise (about 0.002).
+
+### R2-9, the parameter guide's fourth round (kept)
+
+The guide was still round 1's third (trained on #22), and judged neither
+the seasonal meter nor the cycle counter. Retrained on R2-6's 50,000 tables
+(45,368 usable): out-of-fold Spearman 0.468 (round 3: 0.454), R2 0.244; the
+predicted best quarter has a mean P(real) of 0.285 against 0.185 overall.
+Centre at the 90th percentile of its predictions (−1.22), as in round 3. The
+guide's family list gained the round-2 families (appended, so earlier codes
+keep their meaning), and `guide.json` now lists only the families present in
+its training tables (27), so a family added later is not judged by a
+guide that never saw it. Saved in `results/model/blind_spots/guides/round4_r2_06/`.
+
+Average 0.8576 against 0.8579 (inside the noise), with fewer obviously
+generated tables (LightGBM 1.8% to 1.1%, forest 0.4% to 0.0%); sampling
+took as long as before (735 s against 748 s for 50,000 tables). Split by
+recording: 0.7477 / 0.9822, 0.6669 / 0.9671 (average 0.8410). Kept.
