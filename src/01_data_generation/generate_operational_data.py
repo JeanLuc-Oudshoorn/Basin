@@ -315,7 +315,7 @@ MISSINGNESS_PROBABILITY = (
 MISSINGNESS_WEIGHTS = {"mcar": 0.35, "mar": 0.25, "structural": 0.40}
 ROW_GAP_PROBABILITY = 0.03  # Rows absent from the file: the series jumps (was 0.04).
 # Stored resolution, per continuous column: a fixed number of distinct levels over the signal's range (measurement_layer.RESOLUTION_LEVELS).
-RESOLUTION_PROBABILITY = 0.85
+RESOLUTION_PROBABILITY = 0.75  # Was 0.85: a quarter of real tables lie on no grid.
 # Levels of that stored resolution over a column's span, log-uniform. Real
 # records mostly hold 20 to 1,000 levels (median about 160); full float
 # precision gave generated tables away at once.

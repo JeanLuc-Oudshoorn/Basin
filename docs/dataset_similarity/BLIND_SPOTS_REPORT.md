@@ -1142,6 +1142,7 @@ flat run at the end.
 | R3-1 | Parameter guide trained on closeness to real tables (strength 4, centre −1.53) | 0.1945 | 0.2235 | **0.2090** | 0.8024 / 0.9873 | 0.7218 / 0.9811 | no (amended rule: P(real) average 0.8732) |
 | R3-2 | Guide trained on closeness and P(real) together (strength 4, centre −0.99) | 0.1976 | 0.2221 | 0.2099 | 0.7789 / 0.9848 | 0.6972 / 0.9775 | no (CWRU 0.15 to 0.08) |
 | R3-2b | R3-2 with the vibration weight doubled (0.5) | 0.1951 | 0.2165 | **0.2058** | 0.7784 / 0.9854 | 0.6970 / 0.9773 | yes (P(real) average 0.8595) |
+| R3-3 | Stored resolution for 75% of columns (was 85%) | 0.1965 | 0.2231 | **0.2098** | 0.7804 / 0.9856 | 0.6987 / 0.9770 | yes (P(real) average 0.8604) |
 
 ### R3-1, the guide steers towards real tables (kept at first, withdrawn under the amended rule)
 
@@ -1183,3 +1184,13 @@ average 0.8595, inside the limit of 0.8618. CWRU 0.15 to 0.12, MetroPT-3
 tablet compression (0.57 to 0.61), solar (0.88 to 0.93), battery cycling
 (0.44 to 0.47). Kept: it replaces R3-1. The guide is saved in
 `results/model/blind_spots/guides/r3_02_both/`.
+
+### R3-3, fewer columns on a stored grid (kept)
+
+The descriptor with the largest share of the distance is whether the values
+lie on a regular grid. 24% of real tables lie on none (full-precision
+values: Kelmarsh, battery, battery cycling, Pronto, BATADAL, half of 3W)
+and 11% only partly, against 15% and 5% of generated tables; the generator
+stored 85% of its columns on a grid. Now 75%. Score 0.2098 against 0.2058
+(twice the noise): CWRU 0.12 to 0.16, triaxial bearing 0.38 to 0.45,
+Kelmarsh 0.05 to 0.07; solar 0.93 to 0.89. P(real) average 0.8604. Kept.
