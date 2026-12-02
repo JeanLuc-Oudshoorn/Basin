@@ -1145,6 +1145,9 @@ flat run at the end.
 | R3-3 | Stored resolution for 75% of columns (was 85%) | 0.1965 | 0.2231 | **0.2098** | 0.7804 / 0.9856 | 0.6987 / 0.9770 | yes (P(real) average 0.8604) |
 | R3-4 | Stored grids up to 20,000 levels (was 5,000); coarse grids for 22% (was 30%) | 0.1914 | 0.2332 | **0.2123** | 0.7780 / 0.9851 | 0.6944 / 0.9756 | yes, marginal (P(real) average 0.8583) |
 | R3-5 | Combined guide retrained on R3-4 (centre −0.97) | 0.1966 | 0.2292 | **0.2129** | 0.7699 / 0.9827 | 0.6878 / 0.9727 | yes (P(real) average 0.8533) |
+| R3-6 | Pressure switch reads sensor noise at rest; weight 0.4 | 0.1937 | 0.2201 | 0.2069 | 0.7698 / 0.9826 | 0.6870 / 0.9725 | no |
+| R3-7 | Spectral surrogates at weight 3 (was 2) | 0.1911 | 0.2205 | 0.2058 | 0.7704 / 0.9832 | 0.6867 / 0.9723 | no |
+| R3-5, sample seed 12 | The committed state drawn again | 0.1870 | 0.2161 | 0.2016 | 0.7731 / 0.9837 | 0.6891 / 0.9736 | (check) |
 
 ### R3-1, the guide steers towards real tables (kept at first, withdrawn under the amended rule)
 
@@ -1220,3 +1223,82 @@ start of round 3; median distance 1.70, was 1.84). Coverage is level (score
 average 0.8533 (round 2 ended at 0.8568), obviously generated 0.9% / 0.1%
 (was 2.7% / 0.7%), withheld-source p95 0.418. Kept. Guide saved in
 `results/model/blind_spots/guides/r3_05_both2/`.
+
+### R3-6, a line at rest reads noise (not kept)
+
+MetroPT-3's loading line, unloaded line and motor current never rest at one
+exact value (share of points at the lowest or highest value 0.005); the
+pressure switch wrote an exact zero (0.5 to 0.9). With sensor noise at rest,
+pure draws of the family (no causal model or recording layer around them)
+came within the yardstick of 61% of the real H1 tables (was 7%) and 23% of
+TP2 (was 0%). In the full generator MetroPT-3 moved only from 0.073 to
+0.081 and the score fell to 0.2069 (from 0.2129; SKAB, BATADAL and caster
+lost one to three tables each, which moves the mean over sources). Not
+kept. Lesson: what pure draws reach is thinned again by the causal model
+around the family, the recording layer and a guide trained before the
+change.
+
+### R3-7, more surrogates (not kept)
+
+The spectral surrogates are the nearest generated tables for many sources,
+so their weight went from 2 to 3. Score 0.2058 (from 0.2129): battery
+cycling 0.49 to 0.56 and hydraulic 0.08 to 0.10, but electricity 0.25 to
+0.23 and Tennessee Eastman 0.41 to 0.34. Not kept.
+
+## Where round 3 stands (2026-12-02, 15:40, end of the session)
+
+Committed state: R3-5 (R2-12 plus the combined guide, 75% of columns on a
+stored grid, grids up to 20,000 levels).
+
+**The run-to-run noise was underestimated.** The committed state drawn with
+a second sample seed scores 0.2016 against 0.2129: a difference of 0.011,
+six times what the two seeds of round 2's baseline showed (0.0018). Tennessee
+Eastman alone covers 0.41 or 0.26 of its tables. Coverage hangs on single
+generated tables that happen to land within the yardstick, and the mean over
+sources moves by 0.005 for one table of SKAB (10 held-out tables).
+
+What this means for the trials:
+
+- R3-3, R3-4 and R3-5 (steps of 0.004, 0.003 and 0.001) and the rejections
+  of R3-6 and R3-7 (−0.006, −0.007) are all inside the noise. Counting only
+  the 14 sources with 100 or more held-out tables, R3-6 and R3-7 tie with
+  R3-5 (0.259, 0.262 against 0.260) and the kept chain rises steadily
+  (0.238, 0.251, 0.251, 0.255, 0.260), but on seed 12 that number is 0.243.
+- Round 3 as a whole: 0.1958 at its start (one seed) against 0.2129 and
+  0.2016 (mean 0.207). A gain of about 0.01, of the size of the noise.
+- What is solid, because it rests on tens of thousands of tables: the share
+  of generated tables within the yardstick of a real training table rose
+  from 4.9% to 9.4%, and their median distance to real data fell from 1.84
+  to 1.70; the P(real) average did not regress (0.8533 and 0.8549 on the two
+  seeds, against 0.8568 at the end of round 2), with obviously generated
+  tables at 0.9% / 0.1%.
+- The large coverage step happened in round 2, measured after the fact:
+  0.158 (R2-0, two seeds agree) to 0.196 (R2-12), from the cycle counter
+  (battery cycling 0.00 to 0.44), vibration (CWRU 0.00 to 0.15) and the
+  seasonal meter (electricity 0.11 to 0.18).
+
+| State | Covered, tables | Covered, sources | Score | P(real) average |
+|---|---|---|---|---|
+| Round 2 baseline (R2-0), seeds 11 / 12 | 0.147 / 0.146 | 0.169 / 0.167 | 0.158 / 0.156 | 0.8609 / 0.8628 |
+| End of round 2 (R2-12) | 0.179 | 0.213 | 0.196 | 0.8568 |
+| End of round 3 (R3-5), seeds 11 / 12 | 0.197 / 0.187 | 0.229 / 0.216 | 0.213 / 0.202 | 0.8533 / 0.8549 |
+
+Real tables themselves would cover 0.50 by construction.
+
+**Open, for a next session:**
+
+- Judge trials on two or three sample seeds, or on the sources with 100 or
+  more held-out tables; a single seed cannot resolve steps below 0.01.
+- Hydraulic (0.08, real reference 0.81) and MetroPT-3 (0.07, 0.79) are the
+  largest gaps. Hydraulic's values are means of faster readings and lie off
+  any grid; a recording step "store, then average blocks" is missing from
+  the generator. For MetroPT-3 the rest noise of R3-6 (patch kept in the
+  scratchpad, `rest_noise.patch`) works on pure draws; it needs a guide
+  retrained with it.
+- The guide is trained once on tables drawn under the previous guide; a
+  further round on R3-5's tables is the cheapest next step.
+- The spectral surrogates (round 1) are built from per-record statistics
+  (spectrum, cycle profile, value quantiles) and random phases, never from
+  a record's series. They are the closest thing in the generator to the
+  "real table plus jitter" that round 3 rules out; whether they stay is the
+  user's call.
