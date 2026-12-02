@@ -150,7 +150,22 @@ def fit(args):
 
     folder = OUTPUT / "trials" / args.name
     matrix = np.load(folder / "guide_vectors.npy")
-    if args.target == "near":
+    if args.target == "both":
+        # Closeness and P(real) with equal weight, in units of distance.
+        closeness = np.load(folder / "guide_near.npy")
+        chance = np.clip(np.load(folder / "guide_oof.npy"), 1e-4, 1 - 1e-4)
+        odds = np.log(chance / (1 - chance))
+        keep = (
+            np.isfinite(closeness) & np.isfinite(odds) & np.isfinite(matrix).any(axis=1)
+        )
+        spread = closeness[keep].std()
+        x = matrix[keep]
+        y = (
+            closeness[keep]
+            + spread * (odds[keep] - odds[keep].mean()) / odds[keep].std()
+        ) / np.sqrt(2)
+        p = np.exp(y)
+    elif args.target == "near":
         score = np.load(folder / "guide_near.npy")
         keep = np.isfinite(score) & np.isfinite(matrix).any(axis=1)
         x, y = matrix[keep], score[keep]
@@ -223,7 +238,7 @@ def fit(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("step", choices=("vectors", "oof", "near", "fit"))
-    parser.add_argument("--target", choices=("oof", "near"), default="oof")
+    parser.add_argument("--target", choices=("oof", "near", "both"), default="oof")
     parser.add_argument("--name", required=True)
     parser.add_argument("--seed", type=int, default=11)
     parser.add_argument("--tables", type=int, default=50000)

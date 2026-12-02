@@ -1104,6 +1104,12 @@ because denser generated tables have smaller reaches, and it moved by up to
 source with 100 or more held-out tables loses more than 0.05. The four
 P(real) columns are still reported.
 
+**Rule as amended by the user after R3-1 (2026-12-02, 12:55):** round 3
+refines what rounds 1 and 2 reached; it must not undo it. A change is kept
+only if, besides the above, the average of the four P(real) columns stays
+within 0.005 of where round 2 ended (0.8568, so at most 0.8618). The limit
+holds for round 3 as a whole, not per trial.
+
 Run-to-run noise (round 2's baseline generator, sample seeds 11 and 12):
 0.1470 / 0.1688 against 0.1457 / 0.1666, a score difference of 0.0018.
 
@@ -1133,9 +1139,11 @@ flat run at the end.
 | # | Change | Covered, tables | Covered, sources | Score | LGBM mean / p95 | RF mean / p95 | Kept |
 |---|---|---|---|---|---|---|---|
 | R3-0 | Baseline (R2-12) | 0.1789 | 0.2127 | 0.1958 | 0.7748 / 0.9835 | 0.6940 / 0.9748 | - |
-| R3-1 | Parameter guide trained on closeness to real tables (strength 4, centre −1.53) | 0.1945 | 0.2235 | **0.2090** | 0.8024 / 0.9873 | 0.7218 / 0.9811 | yes |
+| R3-1 | Parameter guide trained on closeness to real tables (strength 4, centre −1.53) | 0.1945 | 0.2235 | **0.2090** | 0.8024 / 0.9873 | 0.7218 / 0.9811 | no (amended rule: P(real) average 0.8732) |
+| R3-2 | Guide trained on closeness and P(real) together (strength 4, centre −0.99) | 0.1976 | 0.2221 | 0.2099 | 0.7789 / 0.9848 | 0.6972 / 0.9775 | no (CWRU 0.15 to 0.08) |
+| R3-2b | R3-2 with the vibration weight doubled (0.5) | 0.1951 | 0.2165 | **0.2058** | 0.7784 / 0.9854 | 0.6970 / 0.9773 | yes (P(real) average 0.8595) |
 
-### R3-1, the guide steers towards real tables (kept)
+### R3-1, the guide steers towards real tables (kept at first, withdrawn under the amended rule)
 
 Only 4.9% of generated tables lay within the yardstick of any real training
 table (median distance 1.84); most of the generator's output is far from
@@ -1151,5 +1159,27 @@ Score 0.2090 against 0.1958, about seven times the run-to-run noise.
 Electricity 0.18 to 0.25, Tennessee Eastman 0.33 to 0.41, solar 0.88 to
 0.92, battery cycling 0.44 to 0.47; largest loss CWRU 0.15 to 0.13. The
 P(real) columns rose (LightGBM mean 0.775 to 0.802, obviously generated 1.1%
-to 6.1%): the guide that held them down was replaced. Kept under the rule;
-R3-2 tries a guide trained on both.
+to 6.1%): the guide that held them down was replaced. Kept under the first rule and committed (b85ca3c); under the amended rule
+its P(real) average of 0.8732 (round 2 ended at 0.8568) is far over the
+limit, so it does not stand. R3-2 tries a guide trained on both.
+
+### R3-2, a guide for closeness and P(real) together
+
+Target: closeness plus the log-odds of P(real), each standardised (in units
+of distance; `fit --target both`). Out-of-fold Spearman 0.552. Coverage
+score 0.2099, as high as R3-1's, with a P(real) average of 0.8596 (0.8568
+at the end of round 2; R3-1 0.8732), inside the limit. But CWRU fell from
+0.15 to 0.08, over the guard of 0.05: the vibration family scores low on
+P(real) and this guide thins it. Not kept as it is; R3-2b doubles the
+vibration weight. (The first run of R3-2 was stopped for low system memory
+and run again.)
+
+### R3-2b, the combined guide with more vibration (kept)
+
+Vibration weight 0.25 to 0.5, to make up for the guide's thinning. Coverage
+score 0.2058 against the baseline's 0.1958 (five times the noise); P(real)
+average 0.8595, inside the limit of 0.8618. CWRU 0.15 to 0.12, MetroPT-3
+0.08 to 0.05, both inside the guard; gains for electricity (0.18 to 0.25),
+tablet compression (0.57 to 0.61), solar (0.88 to 0.93), battery cycling
+(0.44 to 0.47). Kept: it replaces R3-1. The guide is saved in
+`results/model/blind_spots/guides/r3_02_both/`.

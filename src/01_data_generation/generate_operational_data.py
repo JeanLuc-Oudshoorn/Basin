@@ -275,7 +275,7 @@ PLANT_WEIGHTS = {
     "pressure_switch": 0.25,
     # A vibration sensor on a rotating machine (bearing rigs): resonances,
     # shaft tones and fault impacts, with no slow part.
-    "vibration": 0.25,
+    "vibration": 0.5,
     "seasonal_meter": 1.2,
     # A setpoint: a level line, one change that never goes back, a straight
     # ramp, or a few changes with long holds; 60% without any noise.
@@ -353,7 +353,7 @@ CYCLE_JITTER_PROBABILITY = 0.5
 # centre)), floor, 1). None draws every model as it comes.
 PARAMETER_GUIDE = Path(__file__).resolve().parent / "parameter_guide" / "guide.txt"
 GUIDE_STRENGTH = 4.0  # Round 3: the guide predicts minus the distance to real tables.
-GUIDE_CENTRE = -1.53  # The 90th percentile of its predictions (trial R3-1).
+GUIDE_CENTRE = -0.99  # The 90th percentile of its predictions (trial R3-2).
 GUIDE_FLOOR = 0.1
 # Resample tables whose outcome never moves (or moves by less than float32 can
 # hold). Flat STRETCHES inside a table (shutdown, stuck sensor, clipping) stay.
