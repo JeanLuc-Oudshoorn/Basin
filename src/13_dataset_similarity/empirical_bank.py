@@ -77,7 +77,8 @@ def describe(values):
     if finite.sum() < 256:
         return None
     position = np.arange(len(x))
-    x = np.interp(position, position[finite], x[finite])
+    recorded = x[finite]
+    x = np.interp(position, position[finite], recorded)
     low, high = np.percentile(x, [1, 99])
     span = high - low
     centre, scale = float(np.median(x)), float(np.std(x))
@@ -85,10 +86,13 @@ def describe(values):
         return None
     # Stored resolution: the smallest gap between distinct values, if the
     # values lie on a grid of it.
-    levels_found = np.unique(x)
+    levels_found = np.unique(recorded)  # Not the values filled in for gaps.
     levels = 0.0
-    if len(levels_found) > 2:
-        gaps = np.diff(levels_found)
+    # Gaps from floating-point noise (1e-15 between two copies of one
+    # reading) are not steps of the grid.
+    gaps = np.diff(levels_found)
+    gaps = gaps[gaps > span * 1e-9]
+    if len(gaps) > 1:
         ratio = gaps / gaps.min()
         if (
             span / gaps.min() <= 50_000

@@ -797,6 +797,9 @@ hydraulic 0.90 / 0.84, metropt3 0.90 / 0.83, **battery cycling 0.95 /
 | R2-1 | Bank also describes battery cycling, milling, triaxial bearing | 0.7797 | 0.9851 | 0.6981 | 0.9791 | 0.8605 | yes (within noise) |
 | R2-2 | Holds: surrogates repeat the previous reading as often as their record did | 0.7794 | 0.9854 | 0.6971 | 0.9800 | 0.8605 | no (tie: 0.86048 vs 0.86050) |
 | R2-3 | R2-2 plus a cycle counter (charge/discharge integrators) and a seasonal meter (solar, electricity) | 0.7765 | 0.9857 | 0.6951 | 0.9769 | **0.8586** | yes |
+| R2-4 | Vibration family (bearing rigs), weight 0.5 | 0.7764 | 0.9861 | 0.6960 | 0.9771 | 0.8589 | no |
+| R2-5 | Seasonal meter: half its readings joined by straight lines between every 3rd/6th/12th value | 0.7800 | 0.9856 | 0.6987 | 0.9775 | 0.8605 | no |
+| R2-6 | Bank: stored resolution found despite floating-point gaps | 0.7756 | 0.9853 | 0.6944 | 0.9762 | **0.8579** | yes |
 
 ### R2-1 attribution and counter pilot (2026-12-02)
 
@@ -855,3 +858,48 @@ but every column but LightGBM's p95 fell). Battery cycling fell from 0.94 /
 0.92 to 0.89 / 0.85, electricity from 0.84 / 0.76 to 0.79 / 0.69, solar from
 0.96 / 0.94 to 0.95 / 0.92. Split by recording: 0.7471 / 0.9838, 0.6650 /
 0.9691 (average 0.8413, was 0.8462). Kept.
+
+### R2-4, vibration (not kept)
+
+The two bearing rigs (CWRU, triaxial bearing) were separable from every
+generated table at AUC 1.0. On the coarse view (block means) a vibration
+record is near-white noise with no slow power and a high crossing rate, and
+on the short view a smooth narrow-band ring: nothing in the generator was
+like it. The new `vibration` family is stationary around zero: one to
+three second-order resonances (centre 0.02-0.35 cycles per sample) rung by
+broadband noise and, in some draws, by the impacts of a bearing defect at
+its passing period; shaft tones with harmonics and a slowly wandering
+speed; white noise; a 16-bit-like stored resolution. Three kinds: a ringing
+structure, a hum (shaft tone over broadband noise), or anything between.
+
+CWRU fell from 0.97 / 0.94 to 0.95 / 0.89, triaxial bearing from 0.86 / 0.81
+to 0.79 / 0.75, but the average went up by 0.0003 (noise level: the other
+sources moved a little the other way). Not kept; the code is kept aside for
+a retry with a larger weight.
+
+### R2-5, straight lines in the seasonal meter (not kept)
+
+Real solar tables are 10-minute values that lie on straight lines between
+hourly ones (straight share 0.055 against 0.015 in the seasonal meter's
+solar tables). Half of the seasonal meter's draws now join every 3rd, 6th or
+12th value by straight lines (demand applied afterwards, row by row). Solar
+moved only from 0.945 / 0.918 to 0.942 / 0.923 while electricity rose from
+0.79 / 0.69 to 0.81 / 0.72: the electricity draws should not have been
+interpolated. Average 0.8605 against 0.8586. Not kept.
+
+### R2-6, the bank finds the stored resolution again (kept)
+
+Surrogates of hydraulic records had 99% distinct values against 58% in the
+real tables. The bank's grid detection took the smallest gap between
+distinct values as the grid step, and two copies of one reading that differ
+by 1e-15 (floating point) made that gap meaningless: 81% of hydraulic
+records, 57% of 3W and 10% of MDS were stored with no grid. Gaps below a
+billionth of the span are now ignored, and the grid is read from the
+recorded values only (not from values filled in over gaps). Hydraulic
+records without a grid: 81% to 20%; 3W stays at 57% (genuinely continuous).
+The guide was not retrained.
+
+Average 0.8579 against 0.8586; hydraulic 0.897 / 0.846 to 0.891 / 0.842.
+Split by recording: 0.7490 / 0.9846, 0.6640 / 0.9686 (average 0.8416).
+Kept. (The first run of this trial was stopped for low system memory; it
+was rerun with six workers.)
