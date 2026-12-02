@@ -1143,6 +1143,7 @@ flat run at the end.
 | R3-2 | Guide trained on closeness and P(real) together (strength 4, centre −0.99) | 0.1976 | 0.2221 | 0.2099 | 0.7789 / 0.9848 | 0.6972 / 0.9775 | no (CWRU 0.15 to 0.08) |
 | R3-2b | R3-2 with the vibration weight doubled (0.5) | 0.1951 | 0.2165 | **0.2058** | 0.7784 / 0.9854 | 0.6970 / 0.9773 | yes (P(real) average 0.8595) |
 | R3-3 | Stored resolution for 75% of columns (was 85%) | 0.1965 | 0.2231 | **0.2098** | 0.7804 / 0.9856 | 0.6987 / 0.9770 | yes (P(real) average 0.8604) |
+| R3-4 | Stored grids up to 20,000 levels (was 5,000); coarse grids for 22% (was 30%) | 0.1914 | 0.2332 | **0.2123** | 0.7780 / 0.9851 | 0.6944 / 0.9756 | yes, marginal (P(real) average 0.8583) |
 
 ### R3-1, the guide steers towards real tables (kept at first, withdrawn under the amended rule)
 
@@ -1194,3 +1195,16 @@ and 11% only partly, against 15% and 5% of generated tables; the generator
 stored 85% of its columns on a grid. Now 75%. Score 0.2098 against 0.2058
 (twice the noise): CWRU 0.12 to 0.16, triaxial bearing 0.38 to 0.45,
 Kelmarsh 0.05 to 0.07; solar 0.93 to 0.89. P(real) average 0.8604. Kept.
+
+### R3-4, finer stored grids (kept, marginal)
+
+With every source counted once, real tables hold far more distinct values
+than generated ones (median share of distinct values in the short window
+0.54 against 0.18) and fewer flat steps (0.07 against 0.19). Stored grids
+now reach 20,000 levels over the span (was 5,000), and 22% of them are
+coarse (2 to 40 levels; was 30%). Score 0.2123 against 0.2098, just over
+the noise, and split: by source up (0.223 to 0.233: CWRU 0.16 to 0.20,
+Tennessee Eastman 0.35 to 0.40, triaxial bearing 0.45 to 0.52), by table
+down (0.197 to 0.191: MDS 0.12 to 0.09, tablet compression 0.59 to 0.56,
+whose values are coarse). P(real) average 0.8583, better than before. Kept
+under the rule.

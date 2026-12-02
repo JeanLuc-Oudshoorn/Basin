@@ -319,7 +319,7 @@ RESOLUTION_PROBABILITY = 0.75  # Was 0.85: a quarter of real tables lie on no gr
 # Levels of that stored resolution over a column's span, log-uniform. Real
 # records mostly hold 20 to 1,000 levels (median about 160); full float
 # precision gave generated tables away at once.
-RESOLUTION_LEVELS = (6, 5000)
+RESOLUTION_LEVELS = (6, 20000)  # Was (6, 5000): finer grids, as in the smaller sources.
 # Among the columns with a stored resolution: the share stored on a decimal
 # step aligned to zero (1, 2, 2.5 or 5 x 10^m in recorded units), as most
 # historians do, instead of an arbitrary step and offset.
@@ -328,7 +328,7 @@ DECIMAL_STEP_PROBABILITY = 0.5
 # span (measurement_layer.COARSE_RESOLUTION_LEVELS), and the share whose
 # instrument adds noise of about one stored step before rounding, so that a
 # reading near a level boundary flickers between neighbouring levels.
-COARSE_RESOLUTION_PROBABILITY = 0.3
+COARSE_RESOLUTION_PROBABILITY = 0.22  # Was 0.3.
 RESOLUTION_DITHER_PROBABILITY = 0.4
 # Per continuous column: the historian kept only some readings (at irregular
 # moments, or when the value had moved enough) and the export joined them
