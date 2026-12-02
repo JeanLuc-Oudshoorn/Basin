@@ -794,3 +794,30 @@ hydraulic 0.90 / 0.84, metropt3 0.90 / 0.83, **battery cycling 0.95 /
 | # | Change | LGBM mean | LGBM p95 | RF mean | RF p95 | Average | Kept |
 |---|---|---|---|---|---|---|---|
 | R2-0 | Baseline (round 1 #24 against real_v4) | 0.7809 | 0.9866 | 0.6968 | 0.9791 | 0.8609 | - |
+| R2-1 | Bank also describes battery cycling, milling, triaxial bearing | 0.7797 | 0.9851 | 0.6981 | 0.9791 | 0.8605 | yes (within noise) |
+
+### R2-1 attribution and counter pilot (2026-12-02)
+
+On the fixed holdouts, permuting short-window grid fit cost 0.0088 AUC,
+second-difference autocorrelation 0.0074, and coarse grid fit 0.0064
+(1,500 rows, three permutations per descriptor). Forest SHAP on its 120
+highest-scoring real rows identified low coarse and short sample entropy
+(+0.036 and +0.035 mean contributions to P(real)). Coarse seasonal strength
+had a median of 0.955 there and contributed +0.025. Among its 120 most
+confident synthetic predictions, 71 had no plant. High coarse trend strength
+contributed -0.017 on average across the 120.
+
+Of the 635 highest-scoring real rows, hydraulic supplied 148, solar 125,
+battery cycling 100, and MDS 98. Charge-in and charge-out counters accounted
+for 64 of the battery cases. On the real training half these counters rise
+on 98–100% of moving steps and reset abruptly. The existing totalizer's
+median was 51%. A pilot integrating a current until cutoff reached 98–100%
+and matched the median crossing rate (0.0039) for both channels.
+
+Testing the new counter through the SCM exposed a second gap. A forest
+separated 193 real training counters from 315 generated ones with AUC 0.998.
+Real discharge counters typically spent 83% of a cycle near zero. Adjusting
+idle time and varying cycle length and capacity reduced pilot AUC to 0.989
+and real mean/p95 from 0.855/0.994 to 0.746/0.922. Coarse sample entropy
+then matched at 0.021. Coarse slow-band power remained too low (0.160
+versus 0.426). These are family-specific pilot scores.
