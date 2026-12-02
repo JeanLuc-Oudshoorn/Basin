@@ -62,6 +62,9 @@ PATTERNS = (
     "rig_cycle",
     "seasonal_meter",
     "cycle_counter",
+    "battery_cycler",
+    "pressure_switch",
+    "vibration",
     "empirical_profile",
 )
 # Patterns that can ride on a trend (a growing load, a drifting setpoint),
@@ -98,6 +101,9 @@ DRIVER_SPREAD = {
     "rig_cycle": 0.6,
     "seasonal_meter": 1.0,
     "cycle_counter": 0.4,
+    "battery_cycler": 1.0,
+    "pressure_switch": 1.0,
+    "vibration": 1.0,
     "empirical_profile": 1.0,
 }
 # Patterns whose direction has a meaning: a count or a generation is not negative.
@@ -474,6 +480,12 @@ def _sample_family(rng, rows, family):
         }
     if family == "rig_cycle":
         return _sample_rig_cycle(rng, rows)
+    if family == "battery_cycler":
+        return _sample_battery_cycler(rng)
+    if family == "pressure_switch":
+        return _sample_pressure_switch(rng)
+    if family == "vibration":
+        return _sample_vibration(rng)
     if family == "empirical_profile":
         return _sample_empirical_profile(rng, rows)
     raise ValueError(f"Unknown operational pattern: {family}")
@@ -609,6 +621,9 @@ OWN_STORAGE = (
     "rig_cycle",
     "seasonal_meter",
     "cycle_counter",
+    "battery_cycler",
+    "pressure_switch",
+    "vibration",
     "empirical_profile",
 )
 # The parameter bank of `empirical_profile`: statistical descriptions of real
@@ -814,6 +829,267 @@ def _sample_solar_power(rng, rows):
     }
 
 
+def _sample_battery_cycler(rng):
+    """A cell on a cycler running a CC-CV protocol, over and over: discharge
+    at constant current (in one or two steps) to the lower voltage, rest,
+    charge at constant current to the upper voltage, hold that voltage while
+    the current tapers, rest. The table records the current or the voltage.
+    Currents in units of the charge current, durations in rows."""
+    two_steps = bool(rng.random() < 0.35)
+    return {
+        "channel": str(rng.choice(["current", "voltage"])),
+        # Capacity: rows of charging at the charge current.
+        "capacity": _log_uniform(rng, 120, 450),
+        "discharge": float(rng.choice([1.0, 1.5, 2.0, 3.0])),
+        "second_step": float(rng.uniform(0.3, 0.6)) if two_steps else 0.0,
+        "step_share": float(rng.uniform(0.3, 0.7)),
+        "rest_after_discharge": _log_uniform(rng, 3, 80),
+        "rest_after_charge": _log_uniform(rng, 10, 200),
+        "taper": _log_uniform(rng, 8, 60),
+        "cutoff": _log_uniform(rng, 0.02, 0.1),
+        "upper": float(rng.uniform(4.1, 4.25)),
+        "lower": float(rng.uniform(2.5, 3.0)),
+        # Internal resistance and the slower polarisation, volts per unit current.
+        "resistance": _log_uniform(rng, 0.02, 0.12),
+        "polarisation": _log_uniform(rng, 0.02, 0.15),
+        "polarisation_tau": _log_uniform(rng, 3, 40),
+        "start": float(rng.random()),
+        "noise": _log_uniform(rng, 1e-4, 3e-3),
+        # A cycler logs at irregular moments; the table joins its readings
+        # by straight lines (mean rows between readings), or every row is a
+        # reading stored at the logger's resolution.
+        "logged": _log_uniform(rng, 1.5, 6) if rng.random() < 0.7 else 0.0,
+        "load_gain": float(rng.uniform(0, 0.3)),
+    }
+
+
+def _open_circuit(soc, lower, upper):
+    """The cell's open-circuit voltage: a steep knee when nearly empty, a
+    gentle plateau, a rise towards full."""
+    soc = np.maximum(soc, 0.0)
+    # Just under the upper voltage when full; beyond full it climbs on.
+    plateau = 3.55 + (upper - 3.6) * (0.75 * soc + 0.25 * soc**4)
+    knee = (3.55 - lower + 0.2) * np.exp(-soc / 0.05)
+    return plateau - knee
+
+
+def _battery_cycler(spec, drive, rng, parts):
+    length = len(drive)
+    lower, upper = spec["lower"], spec["upper"]
+    capacity = spec["capacity"]
+    r0, r1 = spec["resistance"], spec["polarisation"]
+    decay = math.exp(-1 / spec["polarisation_tau"])
+    taper = math.exp(-1 / spec["taper"])
+    current = np.zeros(length)
+    voltage = np.zeros(length)
+    # Start somewhere in the protocol: discharging, charging or at rest.
+    state = ["discharge", "charge", "rest_after_charge"][int(spec["start"] * 3)]
+    soc = {"discharge": 0.9, "charge": 0.1, "rest_after_charge": 1.0}[state]
+    elapsed, amps, lag = 0, 0.0, 0.0
+    load_gain = 0.0 if spec.get("logged") else spec["load_gain"]
+    for i in range(length):
+        load = min(3.0, max(0.3, drive[i])) ** load_gain
+        if state == "discharge":
+            amps = -spec["discharge"] * load
+            if spec["second_step"] and soc < spec["step_share"]:
+                amps *= spec["second_step"]
+        elif state == "charge":
+            amps = 1.0
+        elif state == "hold":
+            amps *= taper
+        else:
+            amps = 0.0
+        soc += amps / capacity
+        lag = decay * lag + (1 - decay) * r1 * amps
+        volts = float(_open_circuit(soc, lower, upper)) + r0 * amps + lag
+        if state == "hold":
+            volts = upper
+        current[i], voltage[i] = amps, volts
+        elapsed += 1
+        # The protocol moves on when its condition is met.
+        if state == "discharge" and (volts <= lower or soc <= 0.0):
+            state, elapsed = "rest_after_discharge", 0
+        elif (
+            state == "rest_after_discharge" and elapsed >= spec["rest_after_discharge"]
+        ):
+            state, elapsed = "charge", 0
+        elif state == "charge" and volts >= upper:
+            state, elapsed = "hold", 0
+        elif state == "hold" and amps <= spec["cutoff"]:
+            state, elapsed = "rest_after_charge", 0
+        elif state == "rest_after_charge" and elapsed >= spec["rest_after_charge"]:
+            state, elapsed = "discharge", 0
+    parts["driver"] = current.copy()
+    if spec["channel"] == "current":
+        value, scale, exact = current, spec["discharge"], current == 0
+    else:
+        value, scale = voltage, 1.0
+        exact = voltage == upper
+    # Slow measurement error, none while the cycler holds a set value
+    # exactly (no current at rest, the upper voltage while it tapers).
+    error = spec["noise"] * scale * _wander(rng, length, 20, 1.0)
+    value = np.where(exact, value, value + error)
+    if spec.get("logged"):
+        # Readings at irregular moments joined by straight lines. The
+        # protocol then ignores the demand (load_gain 0), so later demand
+        # never reaches earlier rows.
+        gaps = 1 + rng.geometric(1 / spec["logged"], length)
+        kept = np.cumsum(gaps) - gaps[0]
+        kept = kept[kept < length]
+        if kept[-1] != length - 1:
+            kept = np.append(kept, length - 1)
+        value = np.interp(np.arange(length), kept, value[kept])
+    return value
+
+
+def _sample_pressure_switch(rng):
+    """A compressed-air receiver on a pressure switch: the air is drawn off
+    at a steady rate until the pressure reaches the lower limit, the
+    compressor then loads and fills it, steeply at first, up to the upper
+    limit, and unloads, running on idle for a while before it stops. The
+    table records the receiver's pressure, the loading line (pressure while
+    loading, zero otherwise), the unloaded line (pressure while unloaded,
+    zero while loading), the motor current, or the drain valve's spikes."""
+    low = float(rng.uniform(5.0, 9.0))
+    return {
+        "channel": str(
+            rng.choice(
+                ["pressure", "loading", "unloaded", "motor", "drain"],
+                p=[0.35, 0.15, 0.15, 0.25, 0.1],
+            )
+        ),
+        "low": low,
+        "high": low + float(rng.uniform(0.8, 2.5)),
+        "drain_rows": _log_uniform(rng, 40, 500),
+        # Filling takes a small share of the drain time.
+        "fill_share": _log_uniform(rng, 0.03, 0.3),
+        # How sharply the fill slows near the top (0: a straight rise).
+        "fill_bend": float(rng.uniform(0, 2)),
+        # A steady draw (an exactly straight drain) or a wandering one.
+        "drain_wander": 0.0 if rng.random() < 0.5 else _log_uniform(rng, 0.01, 0.2),
+        "run_on": _log_uniform(rng, 1, 120),
+        "motor_load": float(rng.uniform(4, 8)),
+        "motor_idle": float(rng.uniform(0.4, 0.75)),
+        "drain_spike": float(rng.uniform(0.5, 4)),
+        "drain_chance": float(rng.uniform(0.2, 1.0)),
+        "start": float(rng.random()),
+        "noise": 0.0 if rng.random() < 0.5 else _log_uniform(rng, 1e-3, 1e-2),
+        "load_gain": 0.0 if rng.random() < 0.4 else float(rng.uniform(0, 0.8)),
+        "levels_stored": _log_uniform(rng, 200, 3000),
+    }
+
+
+def _pressure_switch(spec, drive, rng, parts):
+    length = len(drive)
+    low, high = spec["low"], spec["high"]
+    span = high - low
+    drain = span / spec["drain_rows"]
+    fill = span / (spec["drain_rows"] * spec["fill_share"])
+    bend = spec["fill_bend"]
+    wander = np.exp(spec["drain_wander"] * _wander(rng, length, 200, 1.0))
+    pressure = np.empty(length)
+    loading = np.zeros(length, dtype=bool)
+    motor = np.zeros(length)
+    spikes = np.zeros(length)
+    # Drawn up front, so the random stream does not depend on the path.
+    spike_draw = rng.random(length)
+    spike_size = spec["drain_spike"] * rng.lognormal(0, 0.4, length)
+    noise = spec["noise"] * rng.normal(size=length)
+    level = low + span * spec["start"]
+    filling = False
+    idle_left = 0.0
+    for i in range(length):
+        use = drain * wander[i] * min(3.0, max(0.3, drive[i])) ** spec["load_gain"]
+        if filling:
+            # Steep at first, slower as the receiver fills; it always gains.
+            rise = fill * (1 + bend) * math.exp(-bend * (level - low) / span)
+            level += max(rise, 1.5 * use) - use
+            if level >= high:
+                filling = False
+                idle_left = spec["run_on"]
+                if spike_draw[i] < spec["drain_chance"]:
+                    spikes[i] = spike_size[i]
+        else:
+            level -= use
+            if level <= low:
+                filling = True
+        pressure[i] = level
+        loading[i] = filling
+        if filling:
+            motor[i] = spec["motor_load"]
+        elif idle_left > 0:
+            motor[i] = spec["motor_load"] * spec["motor_idle"]
+            idle_left -= 1
+    parts["driver"] = pressure.copy()
+    channel = spec["channel"]
+    if channel == "pressure":
+        return pressure + span * noise
+    if channel == "loading":
+        return np.where(loading, pressure + span * noise, 0.0)
+    if channel == "unloaded":
+        return np.where(loading, 0.0, pressure + span * noise)
+    if channel == "motor":
+        return np.where(motor > 0, motor * (1 + 2 * noise), 0.0)
+    return spikes
+
+
+def _sample_vibration(rng):
+    """A vibration sensor on a rotating machine (accelerometer at kHz rates):
+    stationary around zero, with no slow part. Structural resonances rung by
+    broadband noise and by the impacts of a bearing fault, plus tones of the
+    shaft speed and its harmonics. Frequencies in cycles per sample.
+
+    Three kinds: a ringing structure (a smooth, narrow-band oscillation), a
+    hum (the shaft tone over broadband noise), and anything between."""
+    kind = str(rng.choice(["ring", "hum", "mixed"], p=[0.45, 0.35, 0.2]))
+    resonances = int(rng.choice([1, 2, 3], p=[0.5, 0.35, 0.15]))
+    if kind == "ring":
+        centre, width = (0.03, 0.15), (0.08, 0.4)
+        tone_share = 0.0 if rng.random() < 0.6 else float(rng.uniform(0, 0.3))
+        white = (0.005, 0.1)
+    elif kind == "hum":
+        centre, width = (0.1, 0.35), (0.3, 0.8)
+        tone_share = float(rng.uniform(0.6, 0.98))
+        white = (0.1, 1.0)
+    else:
+        centre, width = (0.02, 0.3), (0.08, 0.6)
+        tone_share = 0.0 if rng.random() < 0.4 else float(rng.uniform(0.05, 0.95))
+        white = (0.01, 1.5)
+    return {
+        "kind": kind,
+        "resonance": [_log_uniform(rng, *centre) for _ in range(resonances)],
+        # Bandwidth relative to the centre: a sharp ring or a broad hump.
+        "bandwidth": [_log_uniform(rng, *width) for _ in range(resonances)],
+        "resonance_weight": [float(w) for w in rng.dirichlet(np.ones(resonances))],
+        "shaft": _log_uniform(rng, 0.004, 0.12),
+        # Share of the power in the shaft tones.
+        "tone_share": tone_share,
+        "harmonics": [1.0]
+        + [float(rng.uniform(0, 1) ** 2) for _ in range(int(rng.integers(0, 4)))],
+        "speed_wobble": _log_uniform(rng, 1e-5, 3e-3),
+        # Impacts of a defect, once per pass of a roller over it.
+        "impact_share": 0.0
+        if kind == "hum" or rng.random() < 0.6
+        else float(rng.uniform(0.1, 0.6)),
+        "impact_period": _log_uniform(rng, 6, 120),
+        "impact_jitter": _log_uniform(rng, 0.002, 0.05),
+        "white_share": _log_uniform(rng, *white),
+        "load_gain": float(rng.uniform(0, 0.5)),
+        # A 16-bit converter over the sensor's range: hundreds to thousands
+        # of steps across the readings.
+        "levels_stored": _log_uniform(rng, 400, 8000),
+    }
+
+
+def _resonator(signal, centre, bandwidth):
+    """A lightly damped second-order mode rung by `signal`, unit gain at centre."""
+    radius = math.exp(-math.pi * max(1e-4, centre * bandwidth))
+    angle = 2 * math.pi * centre
+    a = [1.0, -2 * radius * math.cos(angle), radius**2]
+    rung = lfilter([1.0], a, signal)
+    return rung / max(1e-9, float(np.std(rung[len(rung) // 4 :]) or 1.0))
+
+
 def _sample_rig_cycle(rng, rows):
     """A test rig or a press running one fixed program: every cycle on the
     same clock, with noise on every phase, spikes when a phase starts, and a
@@ -938,6 +1214,9 @@ def simulate_pattern(spec, drive, rng):
         "rig_cycle": _rig_cycle,
         "seasonal_meter": simulate_meter,
         "cycle_counter": _cycle_counter,
+        "battery_cycler": _battery_cycler,
+        "pressure_switch": _pressure_switch,
+        "vibration": _vibration,
         "empirical_profile": _empirical_profile,
     }
     if family not in simulate:
@@ -1563,6 +1842,44 @@ def _cycle_counter(spec, drive, rng, parts):
     starts = np.r_[0, np.flatnonzero(np.diff(cycle)) + 1]
     offsets = np.r_[0, total[starts[1:] - 1]]
     return total - np.repeat(offsets, np.diff(np.r_[starts, len(total)]))
+
+
+def _vibration(spec, drive, rng, parts):
+    length = len(drive)
+    # Broadband excitation, and impacts at the defect's passing period.
+    excite = rng.normal(size=length)
+    if spec["impact_share"]:
+        period = spec["impact_period"]
+        count = int(length / period) + 2
+        times = np.cumsum(period * (1 + spec["impact_jitter"] * rng.normal(size=count)))
+        times = times[(times >= 0) & (times < length)].astype(int)
+        impacts = np.zeros(length)
+        impacts[times] = rng.lognormal(0, 0.3, len(times))
+        impacts /= max(1e-9, float(np.std(impacts)))
+        share = spec["impact_share"]
+        excite = math.sqrt(1 - share) * excite + math.sqrt(share) * impacts
+    rung = sum(
+        math.sqrt(w) * _resonator(excite, c, b)
+        for c, b, w in zip(
+            spec["resonance"], spec["bandwidth"], spec["resonance_weight"]
+        )
+    )
+    rung = rung / max(1e-9, float(np.std(rung)))
+    # Shaft tones: the speed wanders a little, the harmonics follow it.
+    speed = spec["shaft"] * (1 + spec["speed_wobble"] * _wander(rng, length, 500, 1.0))
+    angle = 2 * np.pi * np.cumsum(speed)
+    tones = sum(
+        a * np.sin((k + 1) * angle + rng.uniform(0, 2 * np.pi))
+        for k, a in enumerate(spec["harmonics"])
+    )
+    tones = tones / max(1e-9, float(np.std(tones)))
+    tone = spec["tone_share"]
+    value = math.sqrt(1 - tone) * rung + math.sqrt(tone) * tones
+    value = value + spec["white_share"] * rng.normal(size=length)
+    # Harder running shakes more; the demand never moves the mean.
+    level = np.clip(drive, 0.3, 3.0) ** spec["load_gain"]
+    parts["driver"] = level.copy()
+    return value * level
 
 
 def _empirical_profile(spec, drive, rng, parts):

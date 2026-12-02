@@ -804,6 +804,9 @@ hydraulic 0.90 / 0.84, metropt3 0.90 / 0.83, **battery cycling 0.95 /
 | R2-7b | R2-7 with irregular logging joined by straight lines, exact rests, no grid | 0.7771 | 0.9848 | 0.6947 | 0.9765 | 0.8583 | no |
 | R2-8 | Pressure switch (compressed-air receiver), weight 0.5 | 0.7769 | 0.9841 | 0.6974 | 0.9760 | 0.8586 | no |
 | R2-9 | Parameter guide round 4, trained on R2-6, centre −1.22 | 0.7750 | 0.9845 | 0.6943 | 0.9764 | **0.8576** | yes |
+| R2-10 | R2-9 plus vibration (0.5), battery cycler (0.3, as R2-7b), pressure switch (0.5) | 0.7777 | 0.9833 | 0.6971 | 0.9746 | 0.8582 | no (p95 better, means worse) |
+| R2-11 | Solar power: clear and cloudy spells over several days | 0.7756 | 0.9844 | 0.6950 | 0.9757 | 0.8577 | no (tie) |
+| R2-12 | Vibration (0.25), battery cycler (0.15), pressure switch (0.25): R2-10 at half weight | 0.7748 | 0.9835 | 0.6940 | 0.9748 | **0.8568** | yes |
 
 ### R2-1 attribution and counter pilot (2026-12-02)
 
@@ -962,3 +965,104 @@ Average 0.8576 against 0.8579 (inside the noise), with fewer obviously
 generated tables (LightGBM 1.8% to 1.1%, forest 0.4% to 0.0%); sampling
 took as long as before (735 s against 748 s for 50,000 tables). Split by
 recording: 0.7477 / 0.9822, 0.6669 / 0.9671 (average 0.8410). Kept.
+
+### R2-10, the three targeted families together (not kept)
+
+Vibration, battery cycler and pressure switch at once, on the round-4 guide
+(which does not judge them). Both p95 values fell (LightGBM 0.9845 to
+0.9833, forest 0.9764 to 0.9746), as did every targeted source (CWRU 0.95 /
+0.88, triaxial bearing 0.78 / 0.74, MetroPT-3 0.88 / 0.81, battery cycling
+0.88 / 0.85), but both means rose by about 0.003 and the average went from
+0.8576 to 0.8582. Not kept under the rule. The means rise because the new
+weight (1.3 of about 16) takes tables from every other family; a version
+that makes room elsewhere is worth a trial.
+
+### R2-11, weather spells for solar power (not kept)
+
+Real solar tables (all 1,993 rows: their coarse view averages blocks of 3)
+form one tight cluster: one region, one year, 137 plants. Their day-to-day
+output varies a lot and persists (clear and cloudy spells: lag-1
+correlation of daily means 0.23, coefficient of variation 0.39), where
+`solar_power` drew each day's clearness independently and mostly clear.
+70% of solar draws now have a persistent day state (AR(1) over days, 0.4-0.9)
+mapped onto a wider law of clearness (0.34 and 0.38 on the same measures).
+Solar did not move (0.95 / 0.93) and the average tied (0.8577 against
+0.8576): only about 70 solar-power tables reach the test set (the guide,
+trained before the change, keeps few of them), too few to add density near
+the real cluster. Not kept. The seasonal meter's solar entries are poor too
+(mean P(real) 0.10 against 0.31 for its electricity entries).
+
+### R2-12, the three targeted families at half weight (kept)
+
+In R2-10 the round-4 guide thinned the families it judges while the three
+new ones passed unjudged, so they were over-represented (1,346 vibration
+tables among 40,000 at a mean P(real) of 0.08). At half the weight all four
+columns fell: average 0.8568 against 0.8576. Split by recording: 0.7486 /
+0.9798, 0.6661 / 0.9638 (average 0.8396, was 0.8410). Kept.
+
+## Why the top stays near 1.0 (diagnosis, 2026-12-02)
+
+Measured on R2-9, the committed state before R2-12. Scripts: scratchpad
+`top5.py`, `top5b.py` (not in the repository).
+
+**1. The certainty is about a table's source, not about real data in
+general.** Every held-out table was scored again by a LightGBM whose real
+training half held no table of that table's source:
+
+| Held-out real tables | Mean | p95 | Share at 0.98 or more |
+|---|---|---|---|
+| Source among the real training tables (the measure) | 0.775 | 0.9845 | 9.0% |
+| Source withheld from the real training tables | 0.098 | 0.434 | 0.0% |
+
+Solar falls from 0.948 to 0.005, CWRU from 0.968 to 0.064, MetroPT-3 from
+0.899 to 0.076, electricity from 0.805 to 0.038. If real data carried a
+general mark the generator lacks (a kind of noise, a recording habit), an
+unseen source would still score high. It does not: 96% of held-out real
+tables lie nearer to a generated table than to any real table of another
+source. (Caveat: where neither class has tables, the broad generated class
+tends to win, so the withheld score flatters the generator somewhat.)
+
+**2. The top 5% is five tight groups of near-identical tables.**
+Electricity (23% of the top 5%), CWRU (16%), hydraulic (13%), MetroPT-3
+(13%) and solar (12%) supply 77% of it. A table in the top 5% has its
+nearest real training table at distance 0.76 (119 rank-scaled descriptors),
+always of its own source, and its nearest generated table at 1.46; solar
+and battery-cycling tables sit 0.5 from a sibling, while generated tables
+sit 1.8 from their own 5th neighbour. These sources are hundreds of cuts
+of one plant, one rig or one year.
+
+**3. The score is a count of neighbours.** With balanced classes, P(real)
+near a table is about the real share there over the real share plus the
+generated share. For 0.75 the generated share must be a third of the real
+share: about as many generated training tables inside a source's group (of
+40,000) as the source has real training tables.
+
+| Source | Real training tables (about the number needed) | Generated tables inside | Implied P | Measured mean P |
+|---|---|---|---|---|
+| CWRU bearing | 302 | 0 | 1.00 | 0.97 |
+| Solar | 506 | 6 | 1.00 | 0.95 |
+| MetroPT-3 | 845 | 209 | 0.93 | 0.90 |
+| Hydraulic | 912 | 184 | 0.94 | 0.89 |
+| Battery cycling | 399 | 129 | 0.90 | 0.89 |
+| Electricity | 2,013 | 1,635 | 0.79 | 0.81 |
+| 3W | 2,006 | 3,666 | 0.63 | 0.77 |
+| MDS | 2,871 | 4,706 | 0.65 | 0.76 |
+
+("Inside": nearest real training table is of that source, and no farther
+than 90% of the source's own tables are from their nearest sibling.)
+
+**4. The targeted families reach the neighbourhood, not the group.** In
+R2-10, of 1,346 vibration tables 712 had CWRU as their nearest real source
+and 28 were inside; pressure switch 81 of 1,346 inside MetroPT-3; battery
+cycler 0 of 804 inside battery cycling (the cycle counter 108 of 238);
+solar power 2 of 351 and the seasonal meter 0 inside solar. Electricity is
+the one source that works (seasonal meter 661, metered load 617,
+surrogates 295 inside).
+
+**5. The p95 target asks for more than the top 5%.** 67% of held-out real
+tables score above 0.75 and 43% above 0.90 (MDS alone 1,130 tables above
+0.90). Capping the five tight sources at 0.75 would move the LightGBM p95
+from 0.9845 to 0.977 only. A p95 of 0.75 means a third of the generated
+density everywhere the real collection is dense: about a third of the
+generator's output statistically interchangeable with these 21 sources, in
+their proportions.

@@ -269,6 +269,13 @@ PLANT_WEIGHTS = {
     # A machine's operating program, repeated cycle after cycle (often exactly).
     "program_cycle": 0.8,
     "cycle_counter": 0.35,
+    # A cell on a cycler (CC-CV protocol): its current or its voltage.
+    "battery_cycler": 0.15,
+    # A compressed-air receiver on a pressure switch (compressor rigs).
+    "pressure_switch": 0.25,
+    # A vibration sensor on a rotating machine (bearing rigs): resonances,
+    # shaft tones and fault impacts, with no slow part.
+    "vibration": 0.25,
     "seasonal_meter": 1.2,
     # A setpoint: a level line, one change that never goes back, a straight
     # ramp, or a few changes with long holds; 60% without any noise.
