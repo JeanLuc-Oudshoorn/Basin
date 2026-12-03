@@ -105,10 +105,17 @@ both kinds alike:
 
 `tables` and `mix` are about the generated tables only. With `"tables": 0`
 the set holds no tables drawn from a generator.
-`configs/annealing/real_data.json` is such a recipe (real tables and basic
-shapes, see below), `configs/annealing/real_data_and_imitation.json` one
-that also draws imitation tables. In the set's `tables.parquet` real tables have the category
-`real_data`.
+Three recipes use the collection:
+
+| Recipe | The set |
+|---|---|
+| `configs/annealing/real_data_only.json` | the real tables and nothing else; four passes |
+| `configs/annealing/real_data.json` | the real tables and 2,000 basic shapes (see below) |
+| `configs/annealing/real_data_and_imitation.json` | the real tables, 3,000 basic shapes and 200,000 imitation tables |
+
+How to run the first, and what its settings mean, is in
+[docs/annealing/ANNEALING.md](../../docs/annealing/ANNEALING.md#annealing-on-real-series-only).
+In the set's `tables.parquet` real tables have the category `real_data`.
 
 The collection `real_v5` (66,462 tables, 125.9 million rows, 37 minutes to
 make; most of that is reading the largest files):
