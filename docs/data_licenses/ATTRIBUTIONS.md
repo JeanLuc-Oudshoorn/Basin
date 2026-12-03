@@ -183,6 +183,74 @@ Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 Machine Learning Repository. <https://doi.org/10.24432/C5WP4C>. Licensed
 under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
+**Partial discharge run-to-failure dataset of oil-impregnated paper
+insulation.** Yan, S., Popov, M. and Ghaffarian Niasar, M., Delft University
+of Technology (2026). Zenodo. <https://doi.org/10.5281/zenodo.23426113>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Dataset of Fatigue Testing on Type III CFRP Composite Pressure Vessels
+Using a Hydraulic Impulse Test Stand.** Deutschmann, T., Laukotka, F.,
+Schmidt, J., Ferreira, C., Eisenbart, B., Otto, K. and Krause, D. (2026).
+Zenodo. <https://doi.org/10.5281/zenodo.20035410>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Vibration dataset: end-mill wear monitoring on a desktop CNC at 64 kHz.**
+Aqifi, B., University of Tetova (2026). Zenodo. <https://doi.org/10.5281/zenodo.21845441>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Metal Arc Welding** (predictive quality arc welding dataset). Hahn, Y.,
+Königsfeld, A., Tercan, H., Buchholz, G., Purrio, M., Angerhausen, M.,
+Meyes, R. and Meisen, T. (2025). Zenodo. <https://doi.org/10.5281/zenodo.15497262>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**MetroPT2: A Benchmark dataset for predictive maintenance.** Veloso, B.,
+Gama, J., Ribeiro, R. and Pereira, P. (2022). Zenodo. <https://doi.org/10.5281/zenodo.7766691>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Aventa AV-7 (6kW) IET-OST Research Wind Turbine SCADA.** Barber, S.,
+Hammer, F., Hilfiker, L. and Marykovskiy, Y. (2025). Zenodo. <https://doi.org/10.5281/zenodo.15700928>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Grid-Scale BESS Operational Datasets for Battery Modeling Research.**
+Crawford, A. and Thompson, J., Pacific Northwest National Laboratory (2026).
+Zenodo. <https://doi.org/10.5281/zenodo.22947521>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Data for: Resolving inter-cell heterogeneity to mitigate degradation
+amplification in battery packs.** He, Y., Deng, Z., Huang, H.-Z., Liu, Y.,
+Busch, P.A., Tang, X., Hu, X. and Li, W. (2026). Zenodo. <https://doi.org/10.5281/zenodo.20132842>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Ball Bearing Vibration, and Temperature Run-to-Failure Dataset.** Jung, W.,
+Yun, S., Kim, J. and Park, Y.-H., KAIST (2023). Mendeley Data, V5.
+<https://doi.org/10.17632/5hcdd3tdvb.5>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The files were taken from an unchanged copy on Kaggle
+(<https://www.kaggle.com/datasets/sujaykapadnis/ball-bearing-run-to-failure-dataset>).
+
+**Vibration Sensor and Process Data from Ferrosilicon Production.** Waszak,
+M., Roman, D., Pultier, A., Moen, T., Hansen, A., Bouquet, G. and Ma, X.
+(2023), data of Elkem. Zenodo. <https://doi.org/10.5281/zenodo.7745622>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Results of experiments on BoP components** (air compressor and humidifier
+of a fuel cell system, Giantleap project). Eckert, P. (2019).
+Zenodo. <https://doi.org/10.5281/zenodo.3554978>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Causal Learning at ESS: A Time Series Benchmark** (accelerator cryogenics
+plant). Rathsman, K., Nilsson, P. and Mogensen, S.W., European Spallation
+Source (2024). Zenodo. <https://doi.org/10.5281/zenodo.10709066>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Five ageing datasets for NMC lithium-ion pouch cells.** Pavlov, R. and
+Busteros, G. (2026). Zenodo. <https://doi.org/10.5281/zenodo.19387650>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Penmanshiel wind farm data.** Plumley, C. and Takeuchi, R. (2025).
+Zenodo. <https://doi.org/10.5281/zenodo.16807304>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 **IND-Eval** (the compilation through which 3W, Electricity, Mesa del Sol,
 MetroPT-3, NEATS, PRONTO, Solar and tablet compression were obtained).
 Cognite. <https://huggingface.co/datasets/cognitedata/IND-Eval>, release
