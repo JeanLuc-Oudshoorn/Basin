@@ -18,11 +18,16 @@ from operational_patterns import (
     walk_steps,
 )
 from plant_mechanisms import PLANT_FAMILIES, sample_plant, simulate_plant
+from seasonal_meter import BANK as SEASONAL_METER_BANK
 
 LENGTH = 2000
-# empirical_profile needs its bank, which is built from the real tables and
-# kept out of git; elsewhere it is left out of these tests.
-AVAILABLE = [f for f in PATTERNS if f != "empirical_profile" or empirical_available()]
+# empirical_profile and seasonal_meter each need a bank, which is built from
+# the real tables and kept out of git; elsewhere they are left out of these tests.
+NEEDS_A_BANK = {
+    "empirical_profile": empirical_available(),
+    "seasonal_meter": SEASONAL_METER_BANK.is_file(),
+}
+AVAILABLE = [f for f in PATTERNS if NEEDS_A_BANK.get(f, True)]
 
 
 def drawn(family, seed, **changes):
