@@ -90,7 +90,7 @@ collection of tables in the form the generators write (`time_index`,
 `outcome`, up to six `covariate_NN` columns, at most 2,056 rows):
 
 ```powershell
-uv run python src/01_data_generation/real_data_tables.py --name real_v3
+uv run python src/01_data_generation/real_data_tables.py --name real_v5
 ```
 
 A recipe then names the collection. All its tables are copied into the set's
@@ -98,39 +98,81 @@ folder of generated tables, so transform, patch indexing and training treat
 both kinds alike:
 
 ```json
-"set": {"name": "real_v3_imitation_20k", "tables": 20000, "seed": 3,
+"set": {"name": "real_v5_imitation_20k", "tables": 20000, "seed": 3,
         "mix": {"standard": 1.0},
-        "generator": "real_data_imitation", "real_data": "real_v3"}
+        "generator": "real_data_imitation", "real_data": "real_v5"}
 ```
 
 `tables` and `mix` are about the generated tables only. With `"tables": 0`
 the set holds no tables drawn from a generator.
-`configs/annealing/real_data.json` is such a recipe (real tables and basic
-shapes, see below), `configs/annealing/real_data_and_imitation.json` one
-that also draws imitation tables. In the set's `tables.parquet` real tables have the category
-`real_data`.
+Three recipes use the collection:
 
-The collection `real_v3` (24,965 tables, 45.9 million rows, 5.5 minutes
-to make):
+| Recipe | The set |
+|---|---|
+| `configs/annealing/real_data_only.json` | the real tables and nothing else; four passes |
+| `configs/annealing/real_data.json` | the real tables and 2,000 basic shapes (see below) |
+| `configs/annealing/real_data_and_imitation.json` | the real tables, 3,000 basic shapes and 200,000 imitation tables |
 
-| Source | Tables | From |
-|---|---|---|
-| Mesa del Sol | 5,745 | IND-Eval windows, 10-second data |
-| Electricity | 4,055 | IND-Eval windows, 15-minute data |
-| 3W | 3,950 | IND-Eval windows |
-| NEATS | 2,261 | IND-Eval windows |
-| MetroPT-3 | 1,761 | `data/00_public`, the whole recording |
-| Hydraulic test rig | 1,693 | `data/00_public`, 17 sensors, the fast ones at ten values a second |
-| Tablet compression | 1,383 | IND-Eval windows |
-| Solar | 959 | IND-Eval windows, 10-minute data |
-| Tennessee Eastman | 1,246 | `data/00_public/TEP_*.RData`, 130 of the 21,000 simulated runs |
-| Kelmarsh | 931 | `data/00_public/Kelmarsh_SCADA_*`, 54 sensors of six turbines |
-| Industrial boiler | 315 | `data/00_public`, 30 sensors over five days |
-| Lithium-ion batteries | 296 | `data/00_public`, 140 cells, one row per charge cycle |
-| Micromill caster | 186 | `benchmarks/micromill-caster` |
-| ETT | 68 | `data/00_public`, ETTm1 and ETTm2 |
-| BATADAL | 68 | `data/00_public`, without the hours marked as attacks |
-| PRONTO | 48 | IND-Eval windows |
+How to run the first, and what its settings mean, is in
+[docs/annealing/ANNEALING.md](../../docs/annealing/ANNEALING.md#annealing-on-real-series-only).
+In the set's `tables.parquet` real tables have the category `real_data`.
+
+The collection `real_v5` (66,462 tables, 125.9 million rows, 37 minutes to
+make; most of that is reading the largest files):
+
+| Source | Tables | Name in `--sources` | What |
+|---|---|---|---|
+| Mesa del Sol | 5,745 | `mds` | IND-Eval windows, 10-second data |
+| Electricity | 4,055 | `electricity` | IND-Eval windows, 15-minute data |
+| 3W | 3,950 | `3w` | IND-Eval windows |
+| Penmanshiel | 3,371 | `penmanshiel` | 14 turbines, 2016 to 2024, two pieces per file (a turbine in a year; 2023 is in up to four files) |
+| Arc welding | 3,264 | `arc_welding` | current and voltage of 136 weld seams |
+| Battery cells and packs | 3,228 | `battery_packs` | 34 cells and 6 packs, laboratory and field |
+| Grid battery storage | 3,023 | `grid_battery` | 12 storage systems in daily use |
+| Fuel cell air system | 2,875 | `fuel_cell_air_system` | 500-hour endurance run, 85 readings a second |
+| Ferrosilicon production | 2,814 | `ferrosilicon` | 18 days of a sieving machine and its process |
+| End-mill wear | 2,438 | `end_mill_wear` | three tools, vibration at 64 kHz, and one row per block |
+| Composite pressure vessels | 2,281 | `composite_vessel` | 10 fatigue tests at 600 Hz, and one row per cycle |
+| NEATS | 2,261 | `neats` | IND-Eval windows |
+| KAIST bearing | 2,233 | `kaist_bearing` | 128 hours until failure, vibration at 25.6 kHz |
+| Cryogenics plant | 1,995 | `cryogenics_plant` | 233 sensors, three periods of 62 hours |
+| NMC pouch cells | 1,988 | `nmc_pouch_cells` | five ageing tests over months |
+| Aventa wind turbine | 1,895 | `aventa_turbine` | 18 months, once a second |
+| MetroPT2 | 1,804 | `metropt2` | seven months, once a second |
+| MetroPT-3 | 1,761 | `metropt3` | the whole recording |
+| Hydraulic test rig | 1,693 | `hydraulic` | 17 sensors, the fast ones at ten values a second |
+| Tablet compression | 1,383 | `tablet_compression` | IND-Eval windows |
+| Tennessee Eastman | 1,246 | `tennessee_eastman` | 130 of the 21,000 simulated runs |
+| Solar | 959 | `solar` | IND-Eval windows, 10-minute data |
+| Kelmarsh | 931 | `kelmarsh` | 54 sensors of six turbines |
+| Marine diesel engine | 931 | `marine_engine` | test bench, a reference run and 16 fault runs |
+| Car engine (OBD-II) | 856 | `obd_driving` | 100 hours of driving |
+| District heating | 776 | `district_heating` | 93 substations, every 10 minutes |
+| Battery cycling (NCM+NCA) | 744 | `battery_cycling` | nine cells on a 30-second grid |
+| Wind turbine SCADA | 644 | `wind_turbine_scada` | two turbines, every 7 to 10 seconds |
+| Iron ore flotation plant | 642 | `mining_flotation` | half a year, every 20 seconds |
+| Paper insulation | 639 | `insulation_discharge` | 32 specimens under high voltage until breakdown |
+| Zinc-ion cells | 540 | `battery_zn_coin` | BatteryLife |
+| PoliTO bearing endurance | 448 | `polito_bearing` | 223 hours of a damaged bearing |
+| Battery drive cycles | 348 | `battery_drive_cycles` | two cell types in driving cycles |
+| Industrial boiler | 315 | `boiler` | 30 sensors over five days |
+| Lithium-ion batteries | 296 | `battery` | 140 cells, one row per charge cycle |
+| CNC turning | 277 | `cnc_turning` | 62 turned parts |
+| Sodium-ion cells | 261 | `battery_na_ion` | BatteryLife |
+| Rolling mill bearing | 236 | `rolling_mill` | a bearing wearing out |
+| Micromill caster | 186 | `caster` | `benchmarks/micromill-caster` |
+| Gas sensor array | 173 | `gas_sensor_array` | 16 sensors, two runs of 12 hours |
+| CNC mill | 160 | `milling` | 18 experiments |
+| Triaxial bearing | 136 | `triaxial_bearing` | vibration along three axes |
+| Refinery compressor | 116 | `refinery_compressor` | 25 sensors every 15 minutes for a year |
+| CALB cells | 110 | `battery_calb` | BatteryLife |
+| Filter clogging | 104 | `filter_clogging` | 100 tests run to failure |
+| XJTU cells | 94 | `battery_xjtu` | BatteryLife |
+| BATADAL | 68 | `batadal` | without the hours marked as attacks |
+| Gas turbine | 54 | `gas_turbine` | hourly readings of five years |
+| Splitting saw | 49 | `splitting_saw` | three sensors over ten months |
+| PRONTO | 48 | `pronto` | IND-Eval windows |
+| Steel works energy | 18 | `steel_energy` | a year, every 15 minutes |
 
 How the tables are made:
 
@@ -152,6 +194,21 @@ the stretch and rows it was cut from, and the real names of its columns.
 `--sources` limits a collection to some sources. A collection is never
 overwritten; a changed selection gets a new name, and a set is tied to the
 content of the collection it was built from.
+
+Left out of a collection unless `--restricted-licences` is given: ETT, the
+CWRU bearings, the electric motor test bench and the production-plant data.
+Their licences (no-derivatives, share-alike) could stand in the way of
+publishing the model under a permissive licence; see
+[docs/data_licenses](../../docs/data_licenses/README.md), which also says
+where every source comes from and what it holds. Of long recordings a fixed
+number of pieces is taken, evenly spread, so that no dataset gives more than
+a few thousand tables.
+
+Two sources are long recordings of one machine doing the same thing
+throughout, and would fill the collection: the CWRU bearing files (2,360
+pieces) and the battery cells (some 2,000 pieces on a 30-second grid). Of
+each recording 60 pieces are taken, spread evenly over it
+(`CWRU_PIECES`, `BATTERY_CYCLING_PIECES`).
 
 Tennessee Eastman is one simulated plant run 21,000 times, which would be
 most of the collection. Taken are 25 runs of normal operation from each of

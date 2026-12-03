@@ -263,12 +263,22 @@ class SystemTests(unittest.TestCase):
         self.assertEqual(knobs["plant"][0], "w")
         only = {family: 0.0 for family in knobs["plant"][1]} | {"daily_load": 1.0}
         nothing = dict.fromkeys(SYSTEM_WEIGHTS, 0.0)
+        # A table of the "exact" noise profile never has a unit: leave it out,
+        # so that every table here must have one.
+        profiles = {"clean": 1.0, "low": 1.0, "moderate": 1.0, "noisy": 1.0}
         broad = AnnealingSCMGenerator(
             "unused",
             seed=9,
             realism_filter=False,
             system_weights=nothing | {BROAD: 1.0},
-            settings={BROAD: {"plant": only, "has_plant": 1.0, "trend_free": 1.0}},
+            settings={
+                BROAD: {
+                    "plant": only,
+                    "has_plant": 1.0,
+                    "trend_free": 1.0,
+                    "noise_profile": profiles,
+                }
+            },
         )
         for _ in range(3):
             draws = []

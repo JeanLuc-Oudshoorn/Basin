@@ -1,0 +1,22 @@
+{
+  "experiment": "real_v5_only_lr9e-5",
+  "description": "Annealing on real recorded series only (collection real_v5): no generated tables and no basic shapes.",
+  "base_config": "configs/config.json",
+  "set": {
+    "name": "real_v5_only",
+    "tables": 0,
+    "seed": 20261129,
+    "mix": {
+      "standard": 1.0
+    },
+    "real_data": "real_v5"
+  },
+  "start": {
+    "checkpoint": "results/221m_model_epoch3/training/latest_checkpoint.pt",
+    "weights": "best"
+  },
+  "training": {
+    "learning_rate": 9e-05,
+    "epochs": 4
+  }
+}

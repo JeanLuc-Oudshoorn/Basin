@@ -93,9 +93,11 @@ try:
         recorded_window,
         sample_observation,
         sample_row_gaps,
+        store_decimal,
     )
-    from .operational_patterns import TREND_SPREAD
+    from .operational_patterns import OWN_STORAGE, TREND_SPREAD
     from .plant_mechanisms import (
+        CONSTANT_ALLOWED,
         DEFAULT_PLANT_WEIGHTS,
         LIFECYCLE_KINDS,
         lifecycle_path,
@@ -112,9 +114,11 @@ except ImportError:
         recorded_window,
         sample_observation,
         sample_row_gaps,
+        store_decimal,
     )
-    from operational_patterns import TREND_SPREAD
+    from operational_patterns import OWN_STORAGE, TREND_SPREAD
     from plant_mechanisms import (
+        CONSTANT_ALLOWED,
         DEFAULT_PLANT_WEIGHTS,
         LIFECYCLE_KINDS,
         lifecycle_path,
@@ -450,6 +454,7 @@ class OperationalSCMGenerator:
         aggregate_copy_probability=0.0,
         sign_inversion_probability=0.03,
         full_length_probability=0.0,
+        row_ranges=None,
         prehistory_probability=0.0,
         max_prehistory_rows=2048,
         row_gap_probability=0.0,
@@ -476,6 +481,17 @@ class OperationalSCMGenerator:
         nonseasonal_wander_probability=0.0,
         seasonal_wander_probability=0.0,
         resolution_probability=0.0,
+        resolution_levels=None,
+        decimal_step_probability=0.0,
+        trend_kind_weights=None,
+        parameter_guide=None,
+        guide_strength=1.0,
+        guide_centre=0.0,
+        guide_floor=0.1,
+        coarse_resolution_probability=0.0,
+        resolution_dither_probability=0.0,
+        block_mean_probability=0.0,
+        interpolated_recording_probability=0.0,
         damping_probability=0.0,
         volatility_burst_share=0.0,
         trending_pattern_probability=0.0,
@@ -581,6 +597,10 @@ class OperationalSCMGenerator:
             "nonseasonal_wander_probability",
             "seasonal_wander_probability",
             "resolution_probability",
+            "coarse_resolution_probability",
+            "resolution_dither_probability",
+            "block_mean_probability",
+            "interpolated_recording_probability",
             "damping_probability",
             "volatility_burst_share",
             "trending_pattern_probability",
@@ -596,6 +616,21 @@ class OperationalSCMGenerator:
         ):
             raise ValueError("visible_covariate_lambda must be finite and nonnegative")
         self.visible_covariate_lambda = float(visible_covariate_lambda)
+        # Lengths of the tables not at full length: (low, high, weight) ranges,
+        # both ends inclusive; None draws them uniformly.
+        if row_ranges is not None:
+            row_ranges = [(int(a), int(b), float(w)) for a, b, w in row_ranges]
+            if (
+                not row_ranges
+                or any(not min_rows <= a <= b <= max_rows for a, b, _ in row_ranges)
+                or any(w < 0 for _, _, w in row_ranges)
+                or sum(w for _, _, w in row_ranges) <= 0
+            ):
+                raise ValueError(
+                    "row_ranges must be (low, high, weight) ranges inside "
+                    "[min_rows, max_rows] with nonnegative weights and a positive sum"
+                )
+        self.row_ranges = row_ranges
         if max_dominant_drivers is not None and (
             isinstance(max_dominant_drivers, bool)
             or not isinstance(max_dominant_drivers, int)
@@ -754,6 +789,47 @@ class OperationalSCMGenerator:
             raise ValueError("max_prehistory_rows must be an integer of at least 64")
         self.max_prehistory_rows = max_prehistory_rows
         self.reject_constant_outcome = bool(reject_constant_outcome)
+        if not 0 <= decimal_step_probability <= 1:
+            raise ValueError("decimal_step_probability must lie in [0, 1]")
+        self.decimal_step_probability = float(decimal_step_probability)
+        # Shares of linear, accelerating, decelerating and broken trends among
+        # trending tables that are not lifecycle or multiplicative ones.
+        kinds = ("linear", "accelerating", "decelerating", "broken")
+        weights = {
+            "linear": 0.3,
+            "accelerating": 0.15,
+            "decelerating": 0.15,
+            "broken": 0.4,
+        }
+        for kind, weight in (trend_kind_weights or {}).items():
+            if kind not in weights or not np.isfinite(weight) or weight < 0:
+                raise ValueError(f"Invalid trend_kind_weights entry: {kind}")
+            weights[kind] = float(weight)
+        total = sum(weights.values())
+        if total <= 0:
+            raise ValueError("At least one trend kind must have positive weight")
+        self.trend_kind_weights = [weights[k] / total for k in kinds]
+        # A guide that redraws unpromising models before they are simulated
+        # (parameter_guide.py); None draws every model as it comes.
+        self.parameter_guide = None if parameter_guide is None else str(parameter_guide)
+        self.guide_strength = float(guide_strength)
+        self.guide_centre = float(guide_centre)
+        if not 0 < guide_floor <= 1:
+            raise ValueError("guide_floor must lie in (0, 1]")
+        self.guide_floor = float(guide_floor)
+        self._guide = None
+        # Levels of stored resolution over a column's span (low, high),
+        # log-uniform; None keeps measurement_layer.RESOLUTION_LEVELS.
+        if resolution_levels is not None and not (
+            len(resolution_levels) == 2
+            and 2 <= resolution_levels[0] <= resolution_levels[1]
+        ):
+            raise ValueError(
+                "resolution_levels must be (low, high) with 2 <= low <= high"
+            )
+        self.resolution_levels = (
+            None if resolution_levels is None else tuple(map(float, resolution_levels))
+        )
         self.calendar_periods = bool(calendar_periods)
         # A clock cycle of the causal model repeats at least this often in a
         # table; 3 is the original limit.
@@ -1746,7 +1822,14 @@ class OperationalSCMGenerator:
         there is no univariate batch quota or per-source Bernoulli hiding draw.
         """
         r = self.rng
-        rows = int(r.integers(self.min_rows, self.max_rows + 1))
+        if self.row_ranges is None:
+            rows = int(r.integers(self.min_rows, self.max_rows + 1))
+        else:
+            weights = np.array([w for _, _, w in self.row_ranges])
+            low, high, _ = self.row_ranges[
+                r.choice(len(weights), p=weights / weights.sum())
+            ]
+            rows = int(r.integers(low, high + 1))
         # Below, `rows` is the SIMULATED span. Only the final `recorded` rows are
         # kept, like a long-running series cut to the model's context length.
         recorded, row_gaps = rows, None
@@ -2045,7 +2128,7 @@ class OperationalSCMGenerator:
             kind = str(
                 r.choice(
                     ["linear", "accelerating", "decelerating", "broken"],
-                    p=[0.3, 0.15, 0.15, 0.4],
+                    p=self.trend_kind_weights,
                 )
             )
             if r.random() < self.multiplicative_trend_probability:
@@ -2337,9 +2420,29 @@ class OperationalSCMGenerator:
                 model["plant"] = plant
                 next_index += len(plant["exports"])
         # A random walk stays one in the record: a response time would make
-        # its next change predictable from its last.
-        walk = model.get("plant", {}).get("family") == "random_walk"
-        columns = [{"name": "outcome", "discrete": False, "exact": walk}]
+        # its next change predictable from its last. A noise-free setpoint is
+        # recorded as it was set: neither damped nor rounded.
+        plant = model.get("plant", {})
+        walk = plant.get("family") == "random_walk" or (
+            plant.get("family") == "setpoint_schedule" and not plant.get("noise")
+        )
+        # So is an exact program without noise: every cycle stays the same.
+        walk = walk or (
+            plant.get("family") == "program_cycle"
+            and plant.get("exact")
+            and not plant.get("noise")
+        )
+        # A pattern that stores its own reading is recorded as it stored it.
+        walk = walk or plant.get("family") in OWN_STORAGE
+        columns = [
+            {
+                "name": "outcome",
+                "discrete": False,
+                "exact": walk,
+                # Stored by the pattern's own instrument: no sensor faults.
+                "own": plant.get("family") in OWN_STORAGE,
+            }
+        ]
         columns += [
             {"name": n["name"], "discrete": n["kind"] not in ("process", "formula")}
             for n in nodes
@@ -2355,6 +2458,7 @@ class OperationalSCMGenerator:
             or self.missingness_probability
             or self.resolution_probability
             or self.damping_probability
+            or self.interpolated_recording_probability
         ):
             observation = sample_observation(
                 r,
@@ -2364,6 +2468,12 @@ class OperationalSCMGenerator:
                     "redundant_sensor_probability": self.redundant_sensor_probability,
                     "measurement_probability": self.measurement_probability,
                     "resolution_probability": self.resolution_probability,
+                    "resolution_levels": self.resolution_levels,
+                    "decimal_step_probability": self.decimal_step_probability,
+                    "coarse_resolution_probability": self.coarse_resolution_probability,
+                    "resolution_dither_probability": self.resolution_dither_probability,
+                    "block_mean_probability": self.block_mean_probability,
+                    "interpolated_recording_probability": self.interpolated_recording_probability,
                     "damping_probability": self.damping_probability,
                     "artifact_weights": self.artifact_weights,
                     "missingness_probability": self.missingness_probability,
@@ -3228,6 +3338,12 @@ class OperationalSCMGenerator:
                     * trend_values
                     / peak
                 )
+        if plant and plant.get("family") in OWN_STORAGE:
+            # The pattern's own instrument stores the reading in recorded units
+            # (a program's "levels" are its phases; its storage is apart).
+            stored = plant.get("levels_stored", plant.get("levels"))
+            if isinstance(stored, (int, float)) and stored > 0:
+                physical = store_decimal(physical, stored)
         data = {"time_index": np.arange(rows), "outcome": physical[warmup:]}
         for node in model["nodes"]:
             if node["visible"]:
@@ -3771,19 +3887,52 @@ class OperationalSCMGenerator:
         figure.savefig(path, dpi=130)
         figure.clear()
 
+    def _guided_model(self, trend_free):
+        """A sampled model, redrawn while the parameter guide turns it down.
+
+        Drawing parameters costs about 2 ms against about 85 ms to simulate,
+        so the guide steers which models are simulated at little cost.
+        """
+        if self.parameter_guide is None:
+            return self.sample_model(trend_free=trend_free)
+        if self._guide is None:
+            try:
+                from .parameter_guide import ParameterGuide
+            except ImportError:
+                from parameter_guide import ParameterGuide
+            self._guide = ParameterGuide(
+                self.parameter_guide,
+                self.guide_strength,
+                self.guide_centre,
+                self.guide_floor,
+            )
+        for _ in range(50):
+            model = self.sample_model(trend_free=trend_free)
+            if self.rng.random() < self._guide.chance(model):
+                return model
+        return model
+
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        state["_guide"] = None  # Loaded again in each worker process.
+        return state
+
     def _sample_accepted_model(self, trend_free, progress=None, completed=0):
         """Accept moderate trends too; linear and shape R-squared are distinct."""
         for attempt in range(100):
             if progress:
                 progress.update(completed)
-            model = self.sample_model(trend_free=trend_free)
+            model = self._guided_model(trend_free)
             clean = self._simulate_process(model)
             # Screen the process itself on the rows that will be recorded;
             # sensor artifacts and missing values are applied after acceptance.
             window = recorded_window(clean, model.get("recorded_rows"))
             score = self.trend_score(window)
             strength = self.trend_strength(window, model)
-            if self.reject_constant_outcome:
+            if (
+                self.reject_constant_outcome
+                and model.get("plant", {}).get("family") not in CONSTANT_ALLOWED
+            ):
                 # Nothing to learn from a flat line, and variation below
                 # float32 resolution turns into rounding noise downstream.
                 y = window["outcome"].to_numpy()

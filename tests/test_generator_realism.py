@@ -279,7 +279,18 @@ class PlantTests(unittest.TestCase):
         clock = np.arange(-200, 1500)
         rng = np.random.default_rng(11)
         demand = np.sin(clock / 40) + 0.2 * rng.normal(size=len(clock))
+        from operational_patterns import empirical_available
+        from seasonal_meter import BANK as seasonal_meter_bank
+
+        # Their banks are built from the real tables, not in git.
+        without_bank = set()
+        if not empirical_available():
+            without_bank.add("empirical_profile")
+        if not seasonal_meter_bank.is_file():
+            without_bank.add("seasonal_meter")
         for family in PLANT_FAMILIES:
+            if family in without_bank:
+                continue
             for seed in range(12):
                 spec = sample_plant(np.random.default_rng(seed), 1500, {family: 1.0}, 5)
                 json.dumps(spec, allow_nan=False)

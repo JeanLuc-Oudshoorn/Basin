@@ -111,6 +111,9 @@ _EXPORTS = {
     **{pattern: {"driver": 0.35, "companion": 0.5} for pattern in DRIVER_SPREAD},
     "duty_cycle": {"status": 0.4, "companion": 0.5},
 }
+# Patterns whose recorded outcome may be one constant value (a setpoint that
+# is never changed in the recorded rows): exempt from the constant rejection.
+CONSTANT_ALLOWED = ("setpoint_schedule",)
 
 
 def _log_uniform(rng, low, high):
@@ -286,7 +289,8 @@ def sample_plant(rng, rows, weights, first_export_index):
         )
     elif family in PATTERNS:
         spec.update(sample_pattern(rng, rows, family), process_noise=0.0)
-        if family in UPRIGHT:
+        # A machine that rests reads its floor at rest, not its ceiling.
+        if family in UPRIGHT or spec.get("rest", -1) >= 0:
             spec["output_gain"] = abs(spec["output_gain"])
         if family == "random_walk":
             spec["load_coupling"] = 0.0  # Nothing drives a random walk.
