@@ -177,5 +177,75 @@ class BuildTests(unittest.TestCase):
                 real.load_collection("other")
 
 
+class LargeFileTests(unittest.TestCase):
+    """Files that are read a part at a time."""
+
+    def test_rows_with_the_same_key_come_together_across_parts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "runs.csv"
+            keys = [1] * 5 + [2] * 7 + [1] * 2
+            pd.DataFrame({"run": keys, "value": range(len(keys))}).to_csv(
+                file, index=False
+            )
+            found = list(real._consecutive(file, ["run"], 3))
+        self.assertEqual([key for key, _ in found], [(1,), (2,), (1,)])
+        self.assertEqual([len(rows) for _, rows in found], [5, 7, 2])
+        self.assertEqual(
+            [value for _, rows in found for value in rows.value], list(range(14))
+        )
+
+    def test_a_clocked_file_is_cut_at_pauses_and_gives_a_limited_number_of_pieces(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "log.csv"
+            clock = pd.date_range("2024-01-01", periods=9000, freq="s").to_series()
+            clock.iloc[4000:] += pd.Timedelta(hours=1)  # the logger paused
+            pd.DataFrame({"when": clock.to_numpy(), "value": np.arange(9000.0)}).to_csv(
+                file, index=False
+            )
+            found = list(real._clocked_pieces(file, "when", 5, 6000, 100))
+            few = list(real._clocked_pieces(file, "when", 5, 6000, 1))
+        for first, when, frame in found:
+            self.assertLessEqual(len(frame), real.MAX_ROWS)
+            self.assertEqual(frame.value.iloc[0], first)
+            # No piece spans the pause.
+            self.assertEqual(when.diff().dt.total_seconds().max(), 1)
+        # Every row is in one piece: nothing is lost at the pause or between parts.
+        self.assertEqual(sum(len(frame) for _, _, frame in found), 9000)
+        self.assertEqual(len(few), 2)  # one per part of the file
+
+    def test_a_turbine_file_that_starts_over_gives_every_moment_once(self):
+        clock = pd.date_range("2024-01-01", periods=300, freq="10min")
+        power = np.arange(300.0)
+        whole = pd.DataFrame(
+            {"# Date and time": clock, "Power (kW)": power, "Energy (kWh)": 1.0}
+        )
+        empty = whole.assign(**{"Power (kW)": np.nan})
+        # The export starts over twice; the readings are in one copy of a moment.
+        again = pd.concat(
+            [whole[:100], empty[:200], whole[100:200], empty, whole[200:]]
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            found = {}
+            for name, frame in (("whole", whole), ("again", again)):
+                file = Path(folder) / f"{name}.csv"
+                file.write_text("# a note\n" + frame.to_csv(index=False))
+                with patch.object(real, "TURBINE_CHUNK_ROWS", 64):
+                    found[name] = real._turbine_file(file)
+        for channels, values in found.values():
+            self.assertEqual(channels, ["Power (kW)"])
+            np.testing.assert_array_equal(values[:, 0], power)
+
+    def test_a_pickle_that_asks_for_anything_but_a_table_is_refused(self):
+        import io
+        import pickle  # nosec B403 - the test pickles its own objects
+
+        plain = [{"cycle": 3, "values": [3.1, 3.2]}]
+        loaded = real._FrameUnpickler(io.BytesIO(pickle.dumps(plain))).load()
+        self.assertEqual(loaded, plain)
+        for harmful in (print, Path("somewhere"), [{"timeseries_data": eval}]):
+            with self.assertRaisesRegex(pickle.UnpicklingError, "Refused"):
+                real._FrameUnpickler(io.BytesIO(pickle.dumps(harmful))).load()
+
+
 if __name__ == "__main__":
     unittest.main()

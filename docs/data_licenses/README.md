@@ -255,18 +255,81 @@ Looked at and not taken:
   (the original states no licence, only a copy claims CC0).
 - **Looks like NASA data:** "Capacitor Aging Analysis Under Electrical
   Stress" on Kaggle.
-- **Over 2 GB:** KAIST bearing run-to-failure (4.3 GB), i-CNC milling
-  vibration (3 GB), the Bosch CNC machining data (3 GB), several battery
-  sets.
+- **Over 2 GB** (the limit at the time; see the next section): KAIST
+  bearing run-to-failure (4.3 GB), i-CNC milling vibration (3 GB), the
+  Bosch CNC machining data (3 GB), several battery sets.
 - **Format:** the LCO battery ageing set on Zenodo (14914172), nested
   per-test structures that were not worth a reader.
 
 Nothing usable was found for capacitors or composite materials outside
-NASA's own data.
+NASA's own data (composites were found later, see the next section).
 
 The BatteryLife files are Python pickles, which can run code when loaded.
 They are read with a loader that accepts lists, dictionaries, numbers and
 two numpy names, and refuses everything else.
+
+### Larger datasets, added on 2026-12-02
+
+The limit on the download was raised from 2 GB to 10 GB. Same checks as
+above; all are from Zenodo and under CC BY 4.0 (the KAIST bearing data is on
+Mendeley Data, and was taken from an unchanged copy on Kaggle). Every one
+was opened and plotted before it was added.
+
+| Dataset | Where from | Download | What it is | Target named by the source |
+|---|---|---|---|---|
+| Paper insulation, partial discharge | Zenodo 23426113 | 0.14 GB of 7.1 | 32 specimens under 6.5 to 8 kV until breakdown; statistics of the discharge pulses about every 3 s | remaining life (`RUL`, `ScaleRUL`), labels; not read |
+| Composite pressure vessels | Zenodo 20035410 | 3.2 GB | 10 fatigue tests of carbon-fibre vessels: two strains, pressure and temperature at 600 Hz | none; the pressure is applied by the test stand |
+| End-mill wear | Zenodo 21845441 | 2.0 GB | three end mills on a desktop CNC router, two accelerometers at 64 kHz in blocks of 8,192 values | none (flank wear was measured once, at the end) |
+| Arc welding | Zenodo 15497262 | 2.7 GB | current and voltage of every pulse of 136 weld seams | weld quality per seam (`label`), not read |
+| MetroPT2 | Zenodo 7766691 | 2.9 GB | air compressor of a metro train, January to July 2022, once a second | none in the files |
+| Aventa wind turbine | Zenodo 15700928 | 3.1 GB | a 6 kW research turbine, 9 readings once a second for 18 months | none |
+| Grid battery storage | Zenodo 22947521 | 3.4 GB | 12 storage systems in daily use on the grid, per meter and battery string | none |
+| Battery cells and packs | Zenodo 20132842 | 3.5 GB | 34 cells and 6 packs aged in the laboratory, and cells of a pack in the field | state of health per cycle, a label; not read |
+| KAIST bearing run to failure | Mendeley 5hcdd3tdvb | 4.4 GB | 128 hours of a ball bearing until it fails: vibration at 25.6 kHz and two temperatures, 78 s every hour | none |
+| Ferrosilicon production | Zenodo 7745622 | 6.0 GB | 18 days of a sieving machine: six vibration channels at 1 kHz, and process readings every 5 s | none |
+| Fuel cell air system | Zenodo 3554978 | 2.6 GB | 500-hour endurance run of an air compressor and humidifier, about 85 readings once a second | none |
+| Cryogenics plant | Zenodo 10709066 | 5.5 GB | 233 sensors of an accelerator's cryogenics plant in three periods of 62 hours | none (made for finding causes) |
+| NMC pouch cells | Zenodo 19387650 | 8.0 GB | five ageing tests of 69 Ah pouch cells over months | none |
+| Penmanshiel wind farm | Zenodo 16807304 | 7.5 GB | 14 turbines, 2016 to 2024, every 10 min; the sister farm of Kelmarsh | none |
+
+Notes:
+
+- **Not taken after a closer look: the NREL wind turbine gearbox data.** The
+  data portal states CC BY 4.0, but the licence note in the dataset adds
+  that the data may not be shared with others and that anything said about
+  the laboratory beyond a credit needs its approval. That is more than an
+  attribution licence asks.
+- **Battery cells and packs:** the archives unpack to 75 GB, of which 73 GB
+  are 16 files of whole packs in the field, of 4.6 GB each. Those cannot be
+  read within the memory that is available and were removed; the cells of
+  the field pack that the authors extracted are used. The files are Python
+  pickles of pandas tables and are read with a loader that lets through
+  only the names a table of numbers is built from.
+- **Fuel cell air system:** two of the 38 workbooks (cycles 9 and 12) are
+  damaged at the publisher: the checksums match Zenodo's and the files
+  cannot be opened. The workbooks were converted once to parquet files
+  (folder `converted`), because the project has no reader for Excel files.
+- **Cryogenics plant:** 28 GB unpacked, a file per sensor with its own
+  clock. Converted once to a table per period with one row per second
+  (folder `converted`).
+- **Penmanshiel:** 62 GB unpacked. The files of turbines 11 to 15 for 2023
+  and 2024 are 3.6 to 3.8 GB each instead of 0.2 GB: the export starts over
+  from 1 January about every four days, and all but one of the rows of a
+  moment are empty. The reader keeps one row per moment, the one with the
+  readings. For turbines 1 to 10, 2023 is in four files and 2024 is missing.
+- **Arc welding:** the publisher cut the recording into its pulses and
+  brought every pulse to 200 values, so the time between two values is not
+  the same for every pulse.
+- **Long recordings are thinned.** Of each of these datasets a fixed number
+  of pieces is taken, evenly spread over the recording, so that one dataset
+  gives a few thousand tables at most (the numbers are at the top of
+  `real_data_tables.py`). Where a slow change over a machine's life matters
+  (vessels, end mills, the KAIST bearing, the sieving machine), a second
+  view with one row per cycle, block or second is added.
+
+Still not found: real data on capacitors. The nearest is the paper
+insulation above (electrical stress until breakdown); a set on DC-DC
+converters with capacitor degradation (Zenodo 23719729) is simulated.
 
 ### IND-Eval (stage 12)
 
