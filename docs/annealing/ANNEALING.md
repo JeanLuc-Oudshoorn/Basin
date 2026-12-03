@@ -199,6 +199,47 @@ over 3% of the updates, then cosine to 0; one pass; validation and checkpoint
 every 30 minutes of training; validation on 2,000 tables of the set and 500
 tables set aside as the set's own test tables; no early stop.
 
+### Annealing on real series only
+
+`configs/annealing/real_data_only.json` is a recipe whose set is the
+collection of real recorded series and nothing else: `"tables": 0` (nothing
+is drawn from a generator), `"real_data": "real_v5"`, and no `basic_shapes`.
+The collection has to exist first; how it is made and what is in it is in
+the README of `src/10_annealing`.
+
+```powershell
+# Once: the real series as tables (CPU, about 40 minutes, about 10 GB of memory).
+uv run python src/01_data_generation/real_data_tables.py --name real_v5
+
+# The set (a copy of the collection's tables) and the experiment folder.
+uv run python src/10_annealing/build_annealing_set.py --recipe configs/annealing/real_data_only.json
+uv run python src/03_transforming_input_data/transform.py --config results/model/annealing/real_v5_only_lr9e-5/config.json
+uv run python src/04_patch_indexing/index_patches.py --config results/model/annealing/real_v5_only_lr9e-5/config.json
+uv run python src/10_annealing/anneal.py --experiment real_v5_only_lr9e-5
+```
+
+Three settings of this recipe differ from the proposal above:
+
+- **Several passes.** `"epochs": 4` in `training` goes through the set four
+  times. The learning rate schedule spans all passes together: warm-up over
+  the first 3% of all updates, then one cosine curve to 0 at the end of the
+  last pass; it does not start again with every pass. `"steps"` instead of
+  `"epochs"` gives a number of updates.
+- **The start checkpoint is named**
+  (`results/221m_model_epoch3/training/latest_checkpoint.pt`), because the
+  base configuration's training folder does not hold the model to anneal.
+  The base configuration must describe the model in that checkpoint (context
+  length, precision and so on); otherwise the weights are refused.
+- **The learning rate is 9e-5**, nine times the default, which is the rate
+  the main run ends at. With real tables only, the model sees none of the
+  generator's tables during these passes; whether it loses what it learned
+  from them shows in the holdout comparison (the holdout tables are
+  generated ones), which is therefore worth running here.
+
+A set is tied to the content of the collection it was built from, and an
+experiment is never changed after it was created: for other settings change
+`experiment` and `training` and build again; the set is reused.
+
 ## How to judge an experiment
 
 `compare_holdout.py` prints the headline holdout numbers before and after, and
