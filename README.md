@@ -249,6 +249,11 @@ check before it can be used. And even a large real dataset measures only a
 single process, while a foundation model needs data on many different
 processes. A generator can build a new system for every table.
 
+**Transparency.** Basin is built to be as transparent as possible. The
+[attribution page](docs/data_licenses/ATTRIBUTIONS.md) points to the exact datasets Basin is trained on, not just to the
+general repositories they come from, and the full code for data generation
+and training is available in this repository.
+
 Over all three rounds Basin sees roughly 12 billion tokens, about 54 tokens
 per parameter (a token is a patch of 16 values of one series). Read more in
 [how Basin is trained](docs/TRAINING_PROCEDURE.md).

@@ -84,6 +84,11 @@ their credit lines are listed on the
 in [`data_licenses/README.md`](data_licenses/README.md). How the annealing
 stage works is described in [annealing](annealing/ANNEALING.md).
 
+**Transparency.** Basin is built to be as transparent as possible. The
+[attribution page](data_licenses/ATTRIBUTIONS.md) points to the exact datasets Basin is trained on, not just to the
+general repositories they come from, and the full code for data generation
+and training is available in this repository.
+
 ## Why not train on real data only?
 
 If real data is so valuable, why is most of Basin's training data synthetic?
