@@ -3,11 +3,19 @@
 Basin is trained in three rounds. Each round uses less data than the one
 before, and that data is closer to real operational data:
 
-| Round | Data | Tables | Epochs | Purpose |
-|---|---|---|---|---|
-| 1. Broad pre-training | Synthetic, from a broad generator | about 11 million | 3 | Learn the general shapes and dynamics of operational data |
-| 2. Realistic pre-training | Synthetic, from a generator tuned against real data | about 3.7 million | 3 | Close the gaps between synthetic and real data |
-| 3. Annealing | Real operational data | about 66,000 | 4 | Final polish on real measurements |
+| Round | Data | Tables | Epochs | Tokens per parameter | Purpose |
+|---|---|---|---|---|---|
+| 1. Broad pre-training | Synthetic, from a broad generator | about 11 million | 3 | about 40 | Learn the general shapes and dynamics of operational data |
+| 2. Realistic pre-training | Synthetic, from a generator tuned against real data | about 3.7 million | 3 | about 13 | Close the gaps between synthetic and real data |
+| 3. Annealing | Real operational data | about 66,000 | 4 | about 0.3 | Final polish on real measurements |
+| **Total** | | | | **about 54** (roughly 12 billion tokens) | |
+
+A token is one patch of 16 consecutive values of one series. With 221.5
+million parameters, one epoch of round 1 is about 13 tokens per parameter,
+so its three epochs come to about 40. The figures for rounds 2 and 3 are
+extrapolated from round 1 by their number of tables and epochs, assuming
+their tables are about as long and have as many series as round 1's; they
+were not counted.
 
 ## Round 1: broad pre-training on synthetic data
 

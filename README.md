@@ -207,9 +207,10 @@ and that data is closer to real operational data.
 
 **Round 1: broad synthetic pre-training.** Foundation models need massive
 amounts of pre-training, so Basin's base is about 11 million synthetic
-tables (3 epochs). Each table comes from a broad generator as a structural
-causal model: a causal graph of drivers, sensors and outcomes, built to
-cover as many kinds of operational behaviour as possible.
+tables (3 epochs, about 40 tokens per parameter). Each table comes from a
+broad generator as a structural causal model: a causal graph of drivers,
+sensors and outcomes, built to cover as many kinds of operational behaviour
+as possible.
 
 **Round 2: a generator tuned against real data.** We collected a variety of
 real operational datasets and trained a classifier to tell real tables from
@@ -230,7 +231,9 @@ check before it can be used. And even a large real dataset measures only a
 single process, while a foundation model needs data on many different
 processes. A generator can build a new system for every table.
 
-Read more in [how Basin is trained](docs/TRAINING_PROCEDURE.md).
+Over all three rounds Basin sees roughly 12 billion tokens, about 54 tokens
+per parameter (a token is a patch of 16 values of one series). Read more in
+[how Basin is trained](docs/TRAINING_PROCEDURE.md).
 
 ## How is Basin benchmarked?
 
