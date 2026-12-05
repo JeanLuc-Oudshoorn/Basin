@@ -200,27 +200,37 @@ The current model is a hybrid that keeps RWKV-7 as its backbone and adds a
 small amount of attention across time and across variables. See the
 [220M hybrid architecture notes](docs/model_training/HYBRID_220M_2026-11-15.md).
 
-## Why only train on synthetic data?
+## How is Basin trained?
 
-**Licensing.** Training only on data we generate ourselves guarantees that
-Basin never accidentally learns from a dataset whose license doesn't allow
-it.
+Basin is trained in three rounds. Each uses less data than the one before,
+and that data is closer to real operational data.
 
-**Variety.** Real operational data does exist online, for example the
-[MetroPT-3 dataset](https://archive.ics.uci.edu/dataset/791/metropt+3+dataset)
-from the Porto metro. But such a dataset is a large amount of data from a
-*single* cyber-physical system. To generalise broadly, a model needs data
-from many *different* kinds of systems, and there are not many open-source
-datasets of cyber-physical systems. Synthetic data solves this: Basin's
-generator builds new structural causal models on the spot, each one a
-different system with its own sensors, causal links, control loops,
-episodes and faults.
+**Round 1: broad synthetic pre-training.** Foundation models need massive
+amounts of pre-training, so Basin's base is about 11 million synthetic
+tables (3 epochs). Each table comes from a broad generator as a structural
+causal model: a causal graph of drivers, sensors and outcomes, built to
+cover as many kinds of operational behaviour as possible.
 
-**Availability.** The large bundled collections that do exist, such as
-[GIFT-Eval Pretrain](https://huggingface.co/datasets/Salesforce/GiftEvalPretrain),
-mix data from many domains. Filtering them down to only the operational
-domain is challenging, because the origin and domain of a dataset are not
-always clear.
+**Round 2: a generator tuned against real data.** We collected a variety of
+real operational datasets and trained a classifier to tell real tables from
+synthetic ones. Wherever it could confidently spot a synthetic table, the
+generator was missing something; we worked out what, and added it. The
+improved generator supplied another 3.7 million tables (3 epochs).
+
+**Round 3: annealing on real data.** The final stage runs 4 epochs on about
+66,000 real tables from roughly 35 real-world processes, while the learning
+rate decays to zero. Especially for smaller models, such a final stage on
+high-quality data can improve model quality considerably. Every dataset was
+licence-checked; see the [attributions](docs/data_licenses/ATTRIBUTIONS.md).
+
+**Why not use only real data?** Plenty of economic and financial time series
+are available online, but real operational data is scarce, and even much of
+what you find is itself simulated. Every real dataset also needs a licence
+check before it can be used. And even a large real dataset measures only a
+single process, while a foundation model needs data on many different
+processes. A generator can build a new system for every table.
+
+Read more in [how Basin is trained](docs/TRAINING_PROCEDURE.md).
 
 ## Why is the project named Basin?
 
@@ -236,6 +246,8 @@ that depth stands for the depth of the training data within one domain.
 
 - [Technical overview](docs/TECHNICAL_OVERVIEW.md): repository layout,
   runtime environment, synthetic data generation, training and evaluation
+- [How Basin is trained](docs/TRAINING_PROCEDURE.md): the three training
+  rounds and the data behind each
 - [Forecasting guide](docs/forecasting/FORECASTING.md): architecture and
   forecasting examples
 - [Portable models report](docs/audits/2026-11-13/portable_models/REPORT.md):
