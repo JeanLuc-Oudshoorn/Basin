@@ -200,27 +200,106 @@ The current model is a hybrid that keeps RWKV-7 as its backbone and adds a
 small amount of attention across time and across variables. See the
 [220M hybrid architecture notes](docs/model_training/HYBRID_220M_2026-11-15.md).
 
-## Why only train on synthetic data?
+## Why 221M parameters?
 
-**Licensing.** Training only on data we generate ourselves guarantees that
-Basin never accidentally learns from a dataset whose license doesn't allow
-it.
+Basin has 221 million parameters. That is large enough to forecast with
+high accuracy, yet small enough to run on a CPU. A GPU brings a clear
+benefit, with much lower latency (about 6 ms per forecast on an RTX 5070),
+but you can run Basin without one, for example with the pure PyTorch
+version.
 
-**Variety.** Real operational data does exist online, for example the
-[MetroPT-3 dataset](https://archive.ics.uci.edu/dataset/791/metropt+3+dataset)
-from the Porto metro. But such a dataset is a large amount of data from a
-*single* cyber-physical system. To generalise broadly, a model needs data
-from many *different* kinds of systems, and there are not many open-source
-datasets of cyber-physical systems. Synthetic data solves this: Basin's
-generator builds new structural causal models on the spot, each one a
-different system with its own sensors, causal links, control loops,
-episodes and faults.
+Going much bigger buys little. Forecast error falls only as a power law of
+model size: research on time-series models finds the same
+[power-law scaling with parameter count](https://arxiv.org/abs/2405.13867)
+as is known from [language models](https://arxiv.org/abs/2001.08361). Each
+further step in accuracy therefore needs a many times larger model, while
+latency and memory use grow with every step. These are diminishing returns.
 
-**Availability.** The large bundled collections that do exist, such as
-[GIFT-Eval Pretrain](https://huggingface.co/datasets/Salesforce/GiftEvalPretrain),
-mix data from many domains. Filtering them down to only the operational
-domain is challenging, because the origin and domain of a dataset are not
-always clear.
+For a fair comparison, our benchmarks compare Basin with TSFMs of similar
+size: Timestral (209M), Chronos-2 (119M) and TimeH2O (109M).
+
+## How is Basin trained?
+
+Basin is trained in three rounds. Each uses less data than the one before,
+and that data is closer to real operational data.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/model_training/figures/training_rounds_dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/model_training/figures/training_rounds_light.png">
+  <img src="docs/model_training/figures/training_rounds_light.png" alt="Basin's three training rounds and the cumulative tokens per parameter after each epoch">
+</picture>
+
+**Round 1: broad synthetic pre-training.** Foundation models need massive
+amounts of pre-training, so Basin's base is about 11 million synthetic
+tables (3 epochs, about 40 tokens per parameter). Each table comes from a
+broad generator as a structural causal model: a causal graph of drivers,
+sensors and outcomes, built to cover as many kinds of operational behaviour
+as possible.
+
+**Round 2: a generator tuned against real data.** We collected a variety of
+real operational datasets and trained a classifier to tell real tables from
+synthetic ones. Wherever it could confidently spot a synthetic table, the
+generator was missing something; we worked out what, and added it. The
+improved generator supplied another 3.7 million tables (3 epochs).
+
+**Round 3: annealing on real data.** The final stage runs 4 epochs on about
+66,000 real tables from roughly 35 real-world processes, while the learning
+rate decays to zero. Especially for smaller models, such a final stage on
+high-quality data can improve model quality considerably. Every dataset was
+licence-checked; see the [attributions](docs/data_licenses/ATTRIBUTIONS.md).
+
+**Why not use only real data?** Plenty of economic and financial time series
+are available online, but real operational data is scarce, and even much of
+what you find is itself simulated. Every real dataset also needs a licence
+check before it can be used. And even a large real dataset measures only a
+single process, while a foundation model needs data on many different
+processes. A generator can build a new system for every table.
+
+**Transparency.** Basin is built to be as transparent as possible. The
+[attribution page](docs/data_licenses/ATTRIBUTIONS.md) points to the exact datasets Basin is trained on, not just to the
+general repositories they come from, and the full code for data generation
+and training is available in this repository.
+
+Over all three rounds Basin sees roughly 12 billion tokens, about 54 tokens
+per parameter (a token is a patch of 16 values of one series). Read more in
+[how Basin is trained](docs/TRAINING_PROCEDURE.md).
+
+## How is Basin benchmarked?
+
+Basin's main benchmark is the collection of datasets from NASA's
+[Prognostics Center of Excellence](https://www.nasa.gov/intelligent-systems-division/discovery-and-systems-health/pcoe/pcoe-data-set-repository/)
+(PCoE). We use every dataset available for download there except Algae
+Raceway, which is a biological rather than an operational dataset: 12
+datasets in total, covering batteries, bearings, a milling machine, turbofan
+engines, power transistors, capacitors and composite materials. The results
+are on the [NASA benchmark page](docs/benchmark_results/NASA_PROGNOSTICS.md).
+
+We chose these datasets for three reasons:
+
+1. **Quality and real-world relevance.** The datasets are curated by NASA,
+   so they are of high quality, unlike data from a relatively unknown
+   source. And because they belong to a prognostics centre, accurate
+   forecasts on this kind of data have real-world applications.
+2. **Variety.** Twelve different datasets mean that we measure performance
+   across a diverse set of data within the operational domain.
+3. **Reproducibility.** The data is publicly available, so anyone can
+   reproduce the results.
+
+**One major downside: other models may have seen the data.** The NASA
+datasets are popular and have popped up in many places online. Because we
+use them as a benchmark, Basin was explicitly *not* trained on them, and
+they played no part in designing its synthetic data. But the other TSFMs we
+compare against often do not publish their full training data, so we cannot
+rule out that they were trained on these datasets. If they were, their
+scores are artificially inflated. Keep this in mind when comparing results.
+
+**Why not fev-bench or GIFT-Eval?** The two best-known TSFM benchmarks,
+[fev-bench](https://github.com/autogluon/fev) and
+[GIFT-Eval](https://github.com/SalesforceAIResearch/gift-eval), have no
+domain for operational data, meaning measurements of cyber-physical systems.
+Some of their domains overlap a little, such as Energy or CloudOps, but
+because real-world operational data is so scarce, it is not properly
+represented in these benchmarks.
 
 ## Why is the project named Basin?
 
@@ -236,6 +315,10 @@ that depth stands for the depth of the training data within one domain.
 
 - [Technical overview](docs/TECHNICAL_OVERVIEW.md): repository layout,
   runtime environment, synthetic data generation, training and evaluation
+- [How Basin is trained](docs/TRAINING_PROCEDURE.md): the three training
+  rounds and the data behind each
+- [NASA benchmark results](docs/benchmark_results/NASA_PROGNOSTICS.md): how
+  Basin compares with other TSFMs and classical methods on NASA's datasets
 - [Forecasting guide](docs/forecasting/FORECASTING.md): architecture and
   forecasting examples
 - [Portable models report](docs/audits/2026-11-13/portable_models/REPORT.md):
