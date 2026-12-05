@@ -232,6 +232,43 @@ processes. A generator can build a new system for every table.
 
 Read more in [how Basin is trained](docs/TRAINING_PROCEDURE.md).
 
+## How is Basin benchmarked?
+
+Basin's main benchmark is the collection of datasets from NASA's
+[Prognostics Center of Excellence](https://www.nasa.gov/intelligent-systems-division/discovery-and-systems-health/pcoe/pcoe-data-set-repository/)
+(PCoE). We use every dataset available for download there except Algae
+Raceway, which is a biological rather than an operational dataset: 12
+datasets in total, covering batteries, bearings, a milling machine, turbofan
+engines, power transistors, capacitors and composite materials. The results
+are on the [NASA benchmark page](docs/benchmark_results/NASA_PROGNOSTICS.md).
+
+We chose these datasets for three reasons:
+
+1. **Quality and real-world relevance.** The datasets are curated by NASA,
+   so they are of high quality, unlike data from a relatively unknown
+   source. And because they belong to a prognostics centre, accurate
+   forecasts on this kind of data have real-world applications.
+2. **Variety.** Twelve different datasets mean that we measure performance
+   across a diverse set of data within the operational domain.
+3. **Reproducibility.** The data is publicly available, so anyone can
+   reproduce the results.
+
+**One major downside: other models may have seen the data.** The NASA
+datasets are popular and have popped up in many places online. Because we
+use them as a benchmark, Basin was explicitly *not* trained on them, and
+they played no part in designing its synthetic data. But the other TSFMs we
+compare against often do not publish their full training data, so we cannot
+rule out that they were trained on these datasets. If they were, their
+scores are artificially inflated. Keep this in mind when comparing results.
+
+**Why not fev-bench or GIFT-Eval?** The two best-known TSFM benchmarks,
+[fev-bench](https://github.com/autogluon/fev) and
+[GIFT-Eval](https://github.com/SalesforceAIResearch/gift-eval), have no
+domain for operational data, meaning measurements of cyber-physical systems.
+Some of their domains overlap a little, such as Energy or CloudOps, but
+because real-world operational data is so scarce, it is not properly
+represented in these benchmarks.
+
 ## Why is the project named Basin?
 
 It is a loose analogy to a *data lake*. A TSFM's real competitive advantage
@@ -248,6 +285,8 @@ that depth stands for the depth of the training data within one domain.
   runtime environment, synthetic data generation, training and evaluation
 - [How Basin is trained](docs/TRAINING_PROCEDURE.md): the three training
   rounds and the data behind each
+- [NASA benchmark results](docs/benchmark_results/NASA_PROGNOSTICS.md): how
+  Basin compares with other TSFMs and classical methods on NASA's datasets
 - [Forecasting guide](docs/forecasting/FORECASTING.md): architecture and
   forecasting examples
 - [Portable models report](docs/audits/2026-11-13/portable_models/REPORT.md):
