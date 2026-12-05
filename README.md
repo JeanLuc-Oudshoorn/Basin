@@ -223,6 +223,12 @@ size: Timestral (209M), Chronos-2 (119M) and TimeH2O (109M).
 Basin is trained in three rounds. Each uses less data than the one before,
 and that data is closer to real operational data.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/model_training/figures/training_rounds_dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/model_training/figures/training_rounds_light.png">
+  <img src="docs/model_training/figures/training_rounds_light.png" alt="Basin's three training rounds and the cumulative tokens per parameter after each epoch">
+</picture>
+
 **Round 1: broad synthetic pre-training.** Foundation models need massive
 amounts of pre-training, so Basin's base is about 11 million synthetic
 tables (3 epochs, about 40 tokens per parameter). Each table comes from a

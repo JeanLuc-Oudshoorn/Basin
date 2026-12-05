@@ -10,6 +10,12 @@ before, and that data is closer to real operational data:
 | 3. Annealing | Real operational data | about 66,000 | 4 | about 0.3 | Final polish on real measurements |
 | **Total** | | | | **about 54** (roughly 12 billion tokens) | |
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="model_training/figures/training_rounds_dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="model_training/figures/training_rounds_light.png">
+  <img src="model_training/figures/training_rounds_light.png" alt="Basin's three training rounds and the cumulative tokens per parameter after each epoch">
+</picture>
+
 A token is one patch of 16 consecutive values of one series. With 221.5
 million parameters, one epoch of round 1 is about 13 tokens per parameter,
 so its three epochs come to about 40. The figures for rounds 2 and 3 are
