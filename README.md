@@ -200,6 +200,24 @@ The current model is a hybrid that keeps RWKV-7 as its backbone and adds a
 small amount of attention across time and across variables. See the
 [220M hybrid architecture notes](docs/model_training/HYBRID_220M_2026-11-15.md).
 
+## Why 221M parameters?
+
+Basin has 221 million parameters. That is large enough to forecast with
+high accuracy, yet small enough to run on a CPU. A GPU brings a clear
+benefit, with much lower latency (about 6 ms per forecast on an RTX 5070),
+but you can run Basin without one, for example with the pure PyTorch
+version.
+
+Going much bigger buys little. Forecast error falls only as a power law of
+model size: research on time-series models finds the same
+[power-law scaling with parameter count](https://arxiv.org/abs/2405.13867)
+as is known from [language models](https://arxiv.org/abs/2001.08361). Each
+further step in accuracy therefore needs a many times larger model, while
+latency and memory use grow with every step. These are diminishing returns.
+
+For a fair comparison, our benchmarks compare Basin with TSFMs of similar
+size: Timestral (209M), Chronos-2 (119M) and TimeH2O (109M).
+
 ## How is Basin trained?
 
 Basin is trained in three rounds. Each uses less data than the one before,
