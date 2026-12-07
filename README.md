@@ -94,11 +94,24 @@ the [technical overview](docs/TECHNICAL_OVERVIEW.md).
 
 ## What do you consider operational data?
 
-Sensor data and other measurements from cyber-physical systems: machines,
-plants and infrastructure where physical processes are monitored and
-controlled by software. Think of temperatures, pressures, flows and vibration
-in a factory, the compressor of a train, the pumps in a water network, or
-the load on a power grid.
+Sensor data and other measurements from **cyber-physical systems**. The term
+sounds more abstract than it is: a cyber-physical system is a physical
+machine or process that software monitors and controls through sensors and
+actuators.
+
+Shopfloor machines are a good example. A CNC milling machine, an
+injection-moulding press or a packaging line measures its own temperatures,
+pressures, spindle speeds and vibration, and its controller adjusts the
+machine based on those readings. Other examples:
+
+- the air compressor and doors of a metro train;
+- the pumps and valves in a water distribution network;
+- wind turbines, or the load on a power grid;
+- the heating, ventilation and cooling of an office building or data centre;
+- a reactor or distillation column in a chemical plant;
+- jet engines and batteries that are monitored for wear.
+
+Operational data is what these systems record while they run.
 
 ## Why a TSFM only for the operational domain?
 
