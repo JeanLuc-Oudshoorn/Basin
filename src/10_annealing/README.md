@@ -117,8 +117,8 @@ How to run the first, and what its settings mean, is in
 [docs/annealing/ANNEALING.md](../../docs/annealing/ANNEALING.md#annealing-on-real-series-only).
 In the set's `tables.parquet` real tables have the category `real_data`.
 
-The collection `real_v5` (66,462 tables, 125.9 million rows, 37 minutes to
-make; most of that is reading the largest files):
+The collection `real_v5` of 2026-12-07 (71,999 tables, 136.7 million rows,
+57 sources, 52 minutes to make; most of that is reading the largest files):
 
 | Source | Tables | Name in `--sources` | What |
 |---|---|---|---|
@@ -128,6 +128,7 @@ make; most of that is reading the largest files):
 | Penmanshiel | 3,371 | `penmanshiel` | 14 turbines, 2016 to 2024, two pieces per file (a turbine in a year; 2023 is in up to four files) |
 | Arc welding | 3,264 | `arc_welding` | current and voltage of 136 weld seams |
 | Battery cells and packs | 3,228 | `battery_packs` | 34 cells and 6 packs, laboratory and field |
+| Building meters | 3,218 | `building_meters` | Building Data Genome 2: hourly meters of 1,636 buildings and the weather of their site, two pieces per building |
 | Grid battery storage | 3,023 | `grid_battery` | 12 storage systems in daily use |
 | Fuel cell air system | 2,875 | `fuel_cell_air_system` | 500-hour endurance run, 85 readings a second |
 | Ferrosilicon production | 2,814 | `ferrosilicon` | 18 days of a sieving machine and its process |
@@ -146,6 +147,8 @@ make; most of that is reading the largest files):
 | Solar | 959 | `solar` | IND-Eval windows, 10-minute data |
 | Kelmarsh | 931 | `kelmarsh` | 54 sensors of six turbines |
 | Marine diesel engine | 931 | `marine_engine` | test bench, a reference run and 16 fault runs |
+| Mars Express | 929 | `mars_express` | current of 33 heater power lines of the ESA spacecraft every five minutes, with the sunlight on its sides and where it points; 120 pieces over seven and a half years |
+| ESA satellites | 922 | `esa_missions` | ESA Anomaly Dataset: three missions on grids of half a minute, ten minutes and three hours |
 | Car engine (OBD-II) | 856 | `obd_driving` | 100 hours of driving |
 | District heating | 776 | `district_heating` | 93 substations, every 10 minutes |
 | Battery cycling (NCM+NCA) | 744 | `battery_cycling` | nine cells on a 30-second grid |
@@ -158,17 +161,20 @@ make; most of that is reading the largest files):
 | Industrial boiler | 315 | `boiler` | 30 sensors over five days |
 | Lithium-ion batteries | 296 | `battery` | 140 cells, one row per charge cycle |
 | CNC turning | 277 | `cnc_turning` | 62 turned parts |
+| Spacecraft telemetry | 276 | `spacecraft_telemetry` | SMAP satellite and Curiosity rover: 82 channels with the commands sent |
 | Sodium-ion cells | 261 | `battery_na_ion` | BatteryLife |
 | Rolling mill bearing | 236 | `rolling_mill` | a bearing wearing out |
 | Micromill caster | 186 | `caster` | `benchmarks/micromill-caster` |
 | Gas sensor array | 173 | `gas_sensor_array` | 16 sensors, two runs of 12 hours |
 | CNC mill | 160 | `milling` | 18 experiments |
 | Triaxial bearing | 136 | `triaxial_bearing` | vibration along three axes |
+| OPS-SAT | 130 | `ops_sat` | magnetometer and photodiodes of a small ESA satellite |
 | Refinery compressor | 116 | `refinery_compressor` | 25 sensors every 15 minutes for a year |
 | CALB cells | 110 | `battery_calb` | BatteryLife |
 | Filter clogging | 104 | `filter_clogging` | 100 tests run to failure |
 | XJTU cells | 94 | `battery_xjtu` | BatteryLife |
 | BATADAL | 68 | `batadal` | without the hours marked as attacks |
+| Milling robot | 62 | `robot_milling` | vibration of the tool tip, with and without a damping controller |
 | Gas turbine | 54 | `gas_turbine` | hourly readings of five years |
 | Splitting saw | 49 | `splitting_saw` | three sensors over ten months |
 | PRONTO | 48 | `pronto` | IND-Eval windows |

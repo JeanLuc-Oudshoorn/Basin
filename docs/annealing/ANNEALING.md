@@ -208,7 +208,7 @@ The collection has to exist first; how it is made and what is in it is in
 the README of `src/10_annealing`.
 
 ```powershell
-# Once: the real series as tables (CPU, about 40 minutes, about 10 GB of memory).
+# Once: the real series as tables (CPU, about 50 minutes, about 10 GB of memory).
 uv run python src/01_data_generation/real_data_tables.py --name real_v5
 
 # The set (a copy of the collection's tables) and the experiment folder.
@@ -226,9 +226,13 @@ Three settings of this recipe differ from the proposal above:
   last pass; it does not start again with every pass. `"steps"` instead of
   `"epochs"` gives a number of updates.
 - **The start checkpoint is named**
-  (`results/221m_model_epoch3/training/latest_checkpoint.pt`), because the
-  base configuration's training folder does not hold the model to anneal.
-  The base configuration must describe the model in that checkpoint (context
+  (`results/221m_model_epoch3/training/latest_checkpoint.pt`, the end of
+  the first round of pre-training: three passes, 4,526,436 updates), so that
+  the experiment records which weights it started from. To start from the
+  second round instead, name `results/model/training/latest_checkpoint.pt`
+  in `start.checkpoint` and give the experiment another name. If a later
+  run writes to a named folder, copy the checkpoint elsewhere first and
+  name the copy. The base configuration must describe the model in that checkpoint (context
   length, precision and so on); otherwise the weights are refused.
 - **The learning rate is 9e-5**, nine times the default, which is the rate
   the main run ends at. With real tables only, the model sees none of the

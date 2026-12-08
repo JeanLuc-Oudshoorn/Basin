@@ -251,6 +251,53 @@ Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 Zenodo. <https://doi.org/10.5281/zenodo.16807304>.
 Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
+**The Building Data Genome Project 2.** Miller, C., Kathirgamanathan, A.,
+Picchetti, B., Arjunan, P., Park, J.Y., Nagy, Z., Raftery, P., Hobson, B.W.,
+Shi, Z. and Meggers, F. (2020). Scientific Data 7, 368. Release v1.0 on
+Zenodo, <https://doi.org/10.5281/zenodo.3887306>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**ESA Anomaly Dataset.** European Space Agency, with Airbus Defence and
+Space and KP Labs (2025). Zenodo. <https://doi.org/10.5281/zenodo.15237121>.
+Described in Kotowski, K., Haskamp, C., Andrzejewski, J. et al., European
+Space Agency Benchmark for Anomaly Detection in Satellite Telemetry.
+Licensed under
+[CC BY 3.0 IGO](https://creativecommons.org/licenses/by/3.0/igo/). The data
+was changed: pieces were cut from it and channels were put side by side.
+
+**OPSSAT-AD, anomaly detection dataset for satellite telemetry.** Ruszczak,
+B., Kotowski, K., Evans, D. and Nalepa, J. (2024). Zenodo.
+<https://doi.org/10.5281/zenodo.15108715>. Copyright (c) 2024 KP Labs.
+Licensed under the MIT licence in the record (the record itself states
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+
+**Thermal Power Consumption of the Mars Express Spacecraft (5 minute
+resolution).** Petković, M., Lucas, L., Levatić, J., Breskvar, M., Stepišnik,
+T., Kostovska, A., Panov, P., Osojnik, A., Boumghar, R., Martínez-Heras,
+J. A., Godfrey, J., Donati, A., Džeroski, S., Simidjievski, N., Ženko, B. and
+Kocev, D. (2022). figshare.
+<https://doi.org/10.6084/m9.figshare.14350445.v1>. Released under
+[CC0](https://creativecommons.org/publicdomain/zero/1.0/); named here by
+choice, not by obligation.
+
+**Data for: Active Vibration Suppression in Robotic Milling using Optimal
+Control R2.** Nguyen, V., Johnson, J. and Melkote, S. (2020). Mendeley Data,
+version 2. <https://doi.org/10.17632/n7yrzhctrt.2>. Released under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/); named here by
+choice, not by obligation.
+
+**SMAP and MSL spacecraft telemetry.** Hundman, K., Constantinou, V.,
+Laporte, C., Colwell, I. and Soderstrom, T. (2018). Detecting Spacecraft
+Anomalies Using LSTMs and Nonparametric Dynamic Thresholding. KDD 2018.
+<https://github.com/khundman/telemanom>. Copyright (c) 2018, California
+Institute of Technology ("Caltech"). U.S. Government sponsorship
+acknowledged. Used under the licence of that repository (see README.md for
+how far it covers the data). The files were taken from the copy the
+repository points to
+(<https://www.kaggle.com/datasets/patrickfleith/nasa-anomaly-detection-dataset-smap-msl>).
+The names of Caltech and the Jet Propulsion Laboratory may not be used to
+endorse this project.
+
 **IND-Eval** (the compilation through which 3W, Electricity, Mesa del Sol,
 MetroPT-3, NEATS, PRONTO, Solar and tablet compression were obtained).
 Cognite. <https://huggingface.co/datasets/cognitedata/IND-Eval>, release

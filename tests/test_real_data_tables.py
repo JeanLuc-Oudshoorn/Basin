@@ -247,5 +247,237 @@ class LargeFileTests(unittest.TestCase):
                 real._FrameUnpickler(io.BytesIO(pickle.dumps(harmful))).load()
 
 
+class SpacecraftAndBuildingTests(unittest.TestCase):
+    """The sources added on 2026-12-07, on small files of the same layout."""
+
+    def test_spacecraft_channels_give_readings_once_and_no_states(self):
+        rng = np.random.default_rng(0)
+
+        def channel(telemetry, columns):
+            commands = rng.integers(0, 2, (len(telemetry), columns - 1))
+            return np.column_stack([telemetry, commands]).astype(np.float64)
+
+        reading = np.sin(np.arange(300) / 9)
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder) / "smap_msl_telemetry"
+            (data / "train").mkdir(parents=True)
+            (data / "test").mkdir()
+            np.save(data / "train" / "A-1.npy", channel(reading, 25))
+            np.save(data / "train" / "A-2.npy", channel(np.arange(300) % 2, 25))
+            np.save(data / "test" / "A-3.npy", channel(reading, 25))  # A-1 again
+            np.save(data / "test" / "M-1.npy", channel(reading[::-1] * 2, 55))
+            found = list(real.spacecraft_telemetry(Path(folder)))
+        self.assertEqual(
+            [stretch.name for stretch in found], ["smap-A-1-train@0", "msl-M-1-test@0"]
+        )
+        for stretch, columns in zip(found, (25, 55)):
+            self.assertEqual(stretch.outcomes, ("telemetry",))
+            self.assertEqual(stretch.values.shape, (300, columns))
+            self.assertEqual(len(stretch.channels), columns)
+
+    def test_a_building_is_its_meters_and_the_weather_of_its_site(self):
+        clock = pd.date_range("2016-01-01", periods=9000, freq="h")
+        hours = np.arange(9000.0)
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder) / "building_data_genome_2"
+            data.mkdir()
+            pd.DataFrame(
+                {"timestamp": clock, "Fox_office_A": hours, "Fox_lodging_B": -hours}
+            ).to_csv(data / "electricity_cleaned.csv", index=False)
+            pd.DataFrame({"timestamp": clock, "Fox_office_A": hours * 2}).to_csv(
+                data / "steam_cleaned.csv", index=False
+            )
+            weather = pd.DataFrame({"timestamp": clock, "site_id": "Fox"})
+            for name in ("airTemperature", "dewTemperature", "windSpeed", "other"):
+                weather[name] = hours
+            weather.drop(index=range(0, 9000, 500)).to_csv(  # hours without weather
+                data / "weather.csv", index=False
+            )
+            found = list(real.building_meters(Path(folder)))
+        self.assertEqual(len(found), 2 * real.BUILDING_PIECES)
+        office = [s for s in found if s.name.startswith("Fox_office_A@")]
+        self.assertEqual(
+            office[0].channels, ["electricity", "steam", *real.BUILDING_WEATHER]
+        )
+        self.assertEqual(office[0].covariate_only, frozenset(real.BUILDING_WEATHER))
+        # The pieces are half the recording apart.
+        starts = sorted(int(s.name.split("@")[1]) for s in office)
+        self.assertGreater(starts[1] - starts[0], real.MAX_ROWS)
+        for stretch in office:
+            electricity, steam, air = (
+                stretch.values[:, 0],
+                stretch.values[:, 1],
+                stretch.values[:, 2],
+            )
+            np.testing.assert_array_equal(steam, electricity * 2)
+            # The weather is that of the same hours; a missing hour stays empty.
+            np.testing.assert_array_equal(np.isnan(air), electricity % 500 == 0)
+            present = np.isfinite(air)
+            np.testing.assert_array_equal(air[present], electricity[present])
+
+    def test_satellite_readings_of_a_moment_are_side_by_side_and_cut_at_pauses(self):
+        clock = pd.date_range("2022-01-01", periods=600, freq="s", tz="UTC").to_series()
+        clock.iloc[300:] += pd.Timedelta(minutes=20)  # between two passes
+        slow = pd.date_range("2022-02-01", periods=200, freq="5s", tz="UTC")
+        rows = [
+            pd.DataFrame(
+                {"channel": name, "timestamp": when, "value": value, "sampling": step}
+            )
+            for name, when, value, step in (
+                ("X", clock.to_numpy(), np.arange(600.0), 1),
+                ("Y", clock.to_numpy()[:450], -np.arange(450.0), 1),
+                ("X", slow, np.arange(200.0) * 3, 5),
+            )
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "opssat_ad").mkdir()
+            file = Path(folder) / "opssat_ad" / "segments.csv"
+            pd.concat(rows).assign(label="x", segment=1).to_csv(file, index=False)
+            found = list(real.ops_sat(Path(folder)))
+        self.assertEqual(
+            [(s.name, s.channels, len(s.values)) for s in found],
+            [
+                ("every-1s@0", ["X", "Y"], 300),
+                ("every-1s@300", ["X", "Y"], 300),
+                ("every-5s@0", ["X"], 200),
+            ],
+        )
+        second = found[1].values
+        np.testing.assert_array_equal(second[:, 0], np.arange(300.0, 600.0))
+        np.testing.assert_array_equal(second[:150, 1], -np.arange(300.0, 450.0))
+        self.assertTrue(np.isnan(second[150:, 1]).all())
+
+    def test_mars_express_reads_power_lines_with_sunlight_and_pointing(self):
+        rows = 500
+        clock = 1_219_363_260_000 + np.arange(rows) * real.MEX_STEP_MS
+        clock[300:] += 3_600_000  # an hour without rows
+        table = pd.DataFrame(
+            {
+                "ut_ms": clock,
+                "panels [J/m2]@influx": np.arange(rows) * 2.0,
+                "panels-sum1 [J/m2]@influx_sum": "?",
+                "EARTH []@ftl": np.arange(rows) % 2,
+                "AAAAF01A3 [min]@dmop": 1440,
+                "distance_sun_mars [au]@lt": 1.5,
+                "NPWD2372": np.arange(rows) * 1.0,
+                "NPWD2401": ["?" if i % 50 == 0 else i * 3.0 for i in range(rows)],
+            }
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "mars_express_power").mkdir()
+            table.to_csv(Path(folder) / "mars_express_power" / "data5.csv", index=False)
+            found = list(real.mars_express(Path(folder)))
+        self.assertEqual(
+            [(s.name, len(s.values)) for s in found], [("mex@0", 300), ("mex@300", 200)]
+        )
+        for stretch in found:
+            self.assertEqual(
+                stretch.channels, ["panels", "EARTH", "NPWD2372", "NPWD2401"]
+            )
+            self.assertEqual(stretch.covariate_only, frozenset({"panels", "EARTH"}))
+        second = found[1].values
+        np.testing.assert_array_equal(second[:, 2], np.arange(300.0, 500.0))
+        np.testing.assert_array_equal(second[:, 0], second[:, 2] * 2)
+        np.testing.assert_array_equal(np.isnan(second[:, 3]), second[:, 2] % 50 == 0)
+
+    def test_each_run_of_the_milling_robot_is_a_stretch_of_its_own(self):
+        time = np.arange(300) / 1000
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder) / "robotic_milling_vibration"
+            data.mkdir()
+            milling = pd.DataFrame(
+                {
+                    "Time (sec)": time,
+                    "X No Feedback": np.arange(300.0),
+                    "Z No Feedback": -np.arange(300.0),
+                    "X Feedback": np.arange(300.0) / 2,
+                    "Z Feedback": np.arange(300.0) / 4,
+                }
+            )
+            # The publisher's files end in rows without values.
+            milling = pd.concat([milling, milling.iloc[:50] * np.nan])
+            milling.to_csv(data / "Figure 11a Milling Position 1.csv", index=False)
+            (data / "Figure 7a Offset Mass 480 RPM.csv").write_text(
+                "Time (sec),No Feedback,Time (sec),Feedback\n"
+                + "\n".join(f"{t},{i},{t},{i * 2}" for i, t in enumerate(time)),
+                encoding="utf-8",
+            )
+            milling.to_csv(data / "Figure 13a CMM Position 1.csv", index=False)
+            milling.to_csv(data / "Figure 4 FRF Data.csv", index=False)
+            found = list(real.robot_milling(Path(folder)))
+        self.assertEqual(
+            [(s.name, s.channels, s.values.shape) for s in found],
+            [
+                ("figure-11a-position-1-no-feedback@0", ["X", "Z"], (300, 2)),
+                ("figure-11a-position-1-feedback@0", ["X", "Z"], (300, 2)),
+                ("figure-7a-no-feedback@0", ["vibration"], (300, 1)),
+                ("figure-7a-feedback@0", ["vibration"], (300, 1)),
+            ],
+        )
+        np.testing.assert_array_equal(found[1].values[:, 1], np.arange(300.0) / 4)
+        np.testing.assert_array_equal(found[3].values[:, 0], np.arange(300.0) * 2)
+
+    def test_the_channels_of_a_mission_are_put_on_even_grids(self):
+        import io
+        import pickle  # nosec B403 - the test pickles its own tables
+        import zipfile
+
+        fast = pd.date_range("2000-01-01", periods=60_000, freq="10s").to_series()
+        fast.iloc[30_000:] += pd.Timedelta(seconds=4)  # the readings do not come evenly
+        slow = pd.date_range("2000-01-01", periods=2_000, freq="5min")
+        channels = {
+            "channel_1": (fast.to_numpy(), np.arange(60_000.0)),
+            "channel_2": (fast.to_numpy(), np.arange(60_000) // 7 % 2),  # a state
+            "channel_3": (slow, np.arange(2_000.0)),
+            "channel_4": (slow, np.array(["on", "off"] * 1_000)),  # words
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "esa_anomaly_dataset").mkdir()
+            archive = Path(folder) / "esa_anomaly_dataset" / "ESA-Mission1.zip"
+            with zipfile.ZipFile(archive, "w") as outer:
+                for name, (when, values) in channels.items():
+                    if values.dtype.kind == "f":
+                        values = values.astype(np.float32)
+                    frame = pd.DataFrame(
+                        {name: values}, index=pd.DatetimeIndex(when, name="datetime")
+                    )
+                    packed, pickled = io.BytesIO(), io.BytesIO()
+                    frame.to_pickle(pickled)
+                    with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as inner:
+                        inner.writestr(name, pickled.getvalue())
+                    outer.writestr(
+                        f"ESA-Mission1/channels/{name}.zip", packed.getvalue()
+                    )
+                outer.writestr("ESA-Mission1/labels.csv", "not read")
+            # The publisher's files are of an older pandas, whose names the
+            # reader lets through; this pandas writes other names, so the
+            # test's own tables are read with the plain loader.
+            with patch.object(real, "_FrameUnpickler", pickle.Unpickler):
+                found = list(real.esa_missions(Path(folder)))
+        fine = [s for s in found if s.name.startswith("mission1-every-30s@")]
+        coarse = [s for s in found if s.name.startswith("mission1-every-600s@")]
+        # Seven days: ten pieces of half minutes, one of ten minutes, and too
+        # few rows of three hours.
+        self.assertEqual((len(fine), len(coarse), len(found)), (10, 1, 11))
+        for stretch in found:
+            self.assertEqual(stretch.covariate_only, frozenset({"channel_2"}))
+        # A channel is on a grid if it is read at least that often.
+        self.assertEqual(fine[0].channels, ["channel_1", "channel_2"])
+        self.assertEqual(coarse[0].channels, ["channel_1", "channel_2", "channel_3"])
+        # Half a minute holds three readings: their mean, and the state's last.
+        first = fine[0].values
+        np.testing.assert_array_equal(first[:5, 0], [2.0, 5.0, 8.0, 11.0, 14.0])
+        np.testing.assert_array_equal(
+            first[:5, 1], np.array([3, 6, 9, 12, 15]) // 7 % 2
+        )
+        # Ten minutes hold two readings of the slow channel.
+        np.testing.assert_array_equal(coarse[0].values[:3, 2], [1.5, 3.5, 5.5])
+        # After the clock slipped by four seconds, still three readings a row.
+        self.assertFalse(any(np.isnan(s.values).any() for s in found))
+        self.assertTrue(
+            (np.diff(np.concatenate([s.values[:, 0] for s in fine])) > 0).all()
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -43,6 +43,7 @@ import pickle  # nosec B403
 import re
 import subprocess  # nosec B404
 import sys
+import zipfile
 import zlib
 from collections import Counter
 from dataclasses import dataclass, field
@@ -141,6 +142,16 @@ NMC_SECONDS = 10  # one row of a pouch cell's recording
 NMC_PIECES = 40  # per two million rows of a pouch cell's recording
 PENMANSHIEL_PIECES = 2  # per file (a turbine in a year) of the wind farm
 TURBINE_CHUNK_ROWS = 20_000  # rows of a wind farm file read at a time
+# Datasets added on 2026-12-07.
+TELEMETRY_VALUES = 10  # fewer different values in a piece: a state, not a reading
+BUILDING_PIECES = 2  # per building, of its two years of hourly meter readings
+BUILDING_WEATHER = ("airTemperature", "dewTemperature", "windSpeed")
+ESA_STEPS = (30, 600, 10800)  # seconds: the grids an ESA satellite is put on
+ESA_PIECES = 12  # per grid, spread over the years of the mission
+MEX_PIECES = 120  # of the seven and a half years of Mars Express
+MEX_STEP_MS = 300_000  # a row every five minutes
+ROBOT_MILLING_FIGURES = ("7", "9", "11")  # the files that are recordings over time
+MEX_READ = ("@influx", "@ftl")  # sunlight on the sides, pointing flags
 # Partial discharge of paper insulation: the features read per window. Left
 # out: the life labels, and features that are another one in different units
 # (energy and rms next to the variance, statistics of a Fourier transform).
@@ -1359,6 +1370,14 @@ class _FrameUnpickler(pickle_compat.Unpickler):
         ("numpy._core.multiarray", "_reconstruct"),
         ("numpy", "ndarray"),
         ("numpy", "dtype"),
+        # Tables of newer pandas versions, and tables with a clock as index.
+        ("pandas._libs.internals", "_unpickle_block"),
+        ("pandas._libs.arrays", "__pyx_unpickle_NDArrayBacked"),
+        ("pandas.core.arrays.datetimes", "DatetimeArray"),
+        ("pandas.core.indexes.datetimes", "_new_DatetimeIndex"),
+        ("pandas.core.indexes.datetimes", "DatetimeIndex"),
+        ("numpy.core.numeric", "_frombuffer"),
+        ("numpy._core.numeric", "_frombuffer"),
         ("functools", "partial"),
         ("builtins", "slice"),
     }
@@ -1653,6 +1672,301 @@ def arc_welding(public):
         )
 
 
+def spacecraft_telemetry(public):
+    """SMAP satellite and Curiosity rover (MSL): 82 telemetry channels.
+
+    A file is one channel: its telemetry value in the first column, scaled by
+    the publisher, and in the others whether a command was sent to or
+    received by a module in that row (0 or 1; 24 columns for the satellite,
+    54 for the rover). The publisher split every channel into two periods
+    (`train` and `test`), which are stretches of their own. The commands are
+    covariates only. A piece whose telemetry takes fewer than
+    TELEMETRY_VALUES different values is a state, not a reading, and is left
+    out; so is a file whose telemetry repeats that of an earlier file.
+    """
+    folder = public / "smap_msl_telemetry"
+    seen = set()
+    for split in ("train", "test"):
+        for file in sorted(folder.glob(f"**/{split}/*.npy")):
+            values = np.load(file, allow_pickle=False).astype(np.float64)
+            if values.ndim != 2 or values.shape[1] < 2:
+                continue
+            mark = hashlib.sha256(np.ascontiguousarray(values[:, 0])).hexdigest()
+            if mark in seen:
+                continue
+            seen.add(mark)
+            craft = "smap" if values.shape[1] == 25 else "msl"
+            channels = ["telemetry"] + [
+                f"command_{number:02d}" for number in range(1, values.shape[1])
+            ]
+            for start, stop in pieces(len(values)):
+                piece = values[start:stop]
+                if len(np.unique(piece[:, 0])) < TELEMETRY_VALUES:
+                    continue
+                yield Stretch(
+                    "spacecraft_telemetry",
+                    f"{craft}-{file.stem}-{split}@{start}",
+                    channels,
+                    piece,
+                    outcomes=("telemetry",),
+                )
+
+
+def ops_sat(public):
+    """OPS-SAT, a small ESA satellite: magnetometer and six photodiodes.
+
+    Nine channels over five months, a reading every second or every five
+    seconds, in passes with pauses between them. The publisher's file has a
+    row per reading; readings of the same moment are put side by side, and a
+    stretch ends where the next reading is not one step later. The
+    publisher's anomaly labels and its own cut into segments are not read.
+    """
+    file = public / "opssat_ad" / "segments.csv"
+    if not file.is_file():
+        return
+    frame = pd.read_csv(
+        file, usecols=["channel", "timestamp", "value", "sampling"]
+    ).drop_duplicates(["channel", "timestamp"])
+    frame["timestamp"] = pd.to_datetime(frame["timestamp"], errors="coerce")
+    for step, readings in frame.dropna(subset=["timestamp"]).groupby("sampling"):
+        wide = readings.pivot(index="timestamp", columns="channel", values="value")
+        wide = _numeric(wide.sort_index())
+        pause = wide.index.to_series().diff().dt.total_seconds().to_numpy() != step
+        values = wide.to_numpy(dtype=np.float64)
+        for start, stop in _stretch_pieces(values, pause):
+            yield Stretch(
+                "ops_sat",
+                f"every-{int(step)}s@{start}",
+                list(wide.columns),
+                values[start:stop],
+            )
+
+
+def mars_express(public):
+    """Mars Express, an ESA spacecraft: the current of 33 heater power lines.
+
+    Seven and a half years, a row every five minutes. The power lines are the
+    measurements. Read with them: the sunlight that falls on the solar panels
+    and on each of the six sides of the spacecraft, and the flags of where it
+    points (to Earth, to the planet, slewing ...); these only describe. The
+    publisher's several hundred derived columns (running sums of the
+    sunlight, minutes since each command) are not read.
+    """
+    file = public / "mars_express_power" / "data5.csv"
+    if not file.is_file():
+        return
+    frame = pd.read_csv(
+        file,
+        usecols=lambda column: (
+            column == "ut_ms" or column.startswith("NPWD") or column.endswith(MEX_READ)
+        ),
+        na_values="?",
+    ).sort_values("ut_ms")
+    pause = np.diff(frame["ut_ms"].to_numpy(dtype=np.float64), prepend=np.nan)
+    pause = pause != MEX_STEP_MS
+    frame = _numeric(frame.drop(columns="ut_ms"))
+    channels = [column.split(" [")[0] for column in frame.columns]
+    describing = frozenset(c for c in channels if not c.startswith("NPWD"))
+    values = frame.to_numpy(dtype=np.float64)
+    for start, stop in _spread(_stretch_pieces(values, pause), MEX_PIECES):
+        yield Stretch(
+            "mars_express",
+            f"mex@{start}",
+            channels,
+            values[start:stop],
+            covariate_only=describing,
+        )
+
+
+def robot_milling(public):
+    """A milling robot: vibration of the tool tip, a thousand values a second.
+
+    Short runs with and without a controller that damps the vibration:
+    with a spinning offset mass (one direction) and while milling (X and Z
+    side by side). The files put the runs next to each other in columns;
+    they were not recorded at the same time, so each run is a stretch of its
+    own. The files of the publisher's other figures are not recordings over
+    time (surface profile, stiffness per position, controller gains) and
+    are not read.
+    """
+    folder = public / "robotic_milling_vibration"
+    for file in sorted(folder.glob("Figure *.csv")):
+        words = file.stem.split()
+        figure = words[1]
+        if figure.rstrip("abc") not in ROBOT_MILLING_FIGURES:
+            continue
+        if words[-1].isdigit():  # the position of the robot: a file each
+            figure += "-position-" + words[-1]
+        frame = pd.read_csv(file)
+        runs = {}
+        for column in frame.columns:
+            if column.startswith(("Time", "Point")):
+                continue
+            axis, run = "vibration", column
+            if column[:2] in ("X ", "Z "):
+                axis, _, run = column.partition(" ")
+            runs.setdefault(run, []).append((axis, column))
+        for run, columns in runs.items():
+            values = _numeric(frame[[column for _, column in columns]]).dropna()
+            values = values.to_numpy(dtype=np.float64)
+            for start, stop in pieces(len(values)):
+                yield Stretch(
+                    "robot_milling",
+                    f"figure-{figure}-{run.lower().replace(' ', '-')}@{start}",
+                    [axis for axis, _ in columns],
+                    values[start:stop],
+                )
+
+
+def _on_a_grid(clock, values, times, step, hold):
+    """The readings on an even grid: one value per `step` ending at each of `times`.
+
+    The mean of the readings of the step; where it has none, the last
+    reading if that is at most two steps old, else empty. `hold` takes the
+    last reading throughout (for a state, whose mean means nothing).
+    """
+    last = np.searchsorted(clock, times, side="right")
+    first = np.searchsorted(clock, times - step, side="right")
+    held = np.where(last > 0, values[np.maximum(last, 1) - 1], np.nan)
+    held[(last == 0) | (times - clock[np.maximum(last, 1) - 1] > 2 * step)] = np.nan
+    if hold:
+        return held
+    total = np.concatenate([[0.0], np.cumsum(values, dtype=np.float64)])
+    count = last - first
+    mean = (total[last] - total[first]) / np.maximum(count, 1)
+    return np.where(count > 0, mean, held)
+
+
+def esa_missions(public):
+    """ESA Anomaly Dataset: years of telemetry of three ESA satellites.
+
+    A file per channel, each a pickle of a pandas table with the channel's
+    own clock, on which the readings do not come evenly. The channels of a
+    mission are therefore put side by side on even grids of ESA_STEPS
+    (half a minute, ten minutes, three hours), so that a piece shows hours,
+    two weeks or most of a year; of every grid ESA_PIECES pieces are taken,
+    spread over the mission. A channel is on a grid if it is read at least
+    that often. A channel that takes fewer than TELEMETRY_VALUES different
+    values is a state: its last reading is taken instead of the mean, and it
+    is a covariate only. A channel of words is not read; neither are the
+    telecommands and anomaly labels. The archives are read as downloaded (a
+    channel is an archive inside the mission's archive). The values are
+    scaled and the dates shifted by the publisher.
+    """
+    for archive in sorted((public / "esa_anomaly_dataset").glob("ESA-Mission*.zip")):
+        mission = archive.stem.removeprefix("ESA-").lower()
+        windows, channels, states = {}, {}, set()
+        with zipfile.ZipFile(archive) as outer:
+            names = [
+                name
+                for name in outer.namelist()
+                if re.fullmatch(r"[^/]+/channels/channel_\d+\.zip", name)
+            ]
+            names.sort(key=lambda name: int(re.findall(r"\d+", name)[-1]))
+            for name in names:
+                with outer.open(name) as stream, zipfile.ZipFile(stream) as inner:
+                    with inner.open(inner.namelist()[0]) as pickled:
+                        frame = _FrameUnpickler(pickled).load()  # nosec B301
+                values = frame.iloc[:, 0].to_numpy()
+                # A channel of words is a state (a mode, a status).
+                if len(values) < MIN_ROWS or values.dtype.kind not in "fiu":
+                    continue
+                clock = frame.index.to_numpy().astype("datetime64[ms]").astype(np.int64)
+                channel = str(frame.columns[0])
+                del frame
+                if not windows:
+                    # The pieces of every grid, from the first channel's years.
+                    for step in ESA_STEPS:
+                        rows = int((clock[-1] - clock[0]) // (step * 1000))
+                        windows[step] = _spread(pieces(rows), ESA_PIECES)
+                gaps = np.diff(clock[:: max(1, len(clock) // 1_000_000)])
+                usual = np.median(gaps) / max(1, len(clock) // 1_000_000) / 1000
+                state = len(np.unique(values)) < TELEMETRY_VALUES
+                if state:
+                    states.add(channel)
+                for step in ESA_STEPS:
+                    if usual > step:
+                        continue
+                    columns = [
+                        _on_a_grid(
+                            clock,
+                            values,
+                            clock[0] + step * 1000 * np.arange(start + 1, stop + 1),
+                            step * 1000,
+                            state,
+                        )
+                        for start, stop in windows[step]
+                    ]
+                    channels.setdefault(step, []).append((channel, columns))
+                del clock, values
+        for step, found in channels.items():
+            for number, (start, _) in enumerate(windows[step]):
+                yield Stretch(
+                    "esa_missions",
+                    f"{mission}-every-{step}s@{start}",
+                    [channel for channel, _ in found],
+                    np.column_stack([columns[number] for _, columns in found]),
+                    covariate_only=frozenset(states),
+                )
+
+
+def building_meters(public):
+    """Building Data Genome Project 2: hourly meters of 1,636 buildings.
+
+    Two years (2016 and 2017) of up to eight meters per building:
+    electricity, chilled water, steam, hot water, gas, water, irrigation and
+    solar. The publisher's cleaned files are read, in which implausible
+    readings are empty. The meters of a building are one recording, together
+    with the air temperature, dew point and wind speed of its site, which are
+    covariates only (and so are in the tables of several buildings). Of a
+    building BUILDING_PIECES pieces are taken, half a recording apart and
+    starting at another place for every building, so that all seasons occur.
+    """
+    folder = public / "building_data_genome_2"
+    meters = {}
+    for file in sorted(folder.glob("*_cleaned.csv")):
+        frame = pd.read_csv(file, index_col="timestamp", parse_dates=["timestamp"])
+        meters[file.stem.removesuffix("_cleaned")] = _numeric(frame)
+    weather_file = folder / "weather.csv"
+    if not meters or not weather_file.is_file():
+        return
+    clock = next(iter(meters.values())).index
+    weather = pd.read_csv(weather_file, parse_dates=["timestamp"])
+    weather = {
+        site: _numeric(
+            rows.drop_duplicates("timestamp")
+            .set_index("timestamp")
+            .reindex(clock)[list(BUILDING_WEATHER)]
+        ).to_numpy(dtype=np.float64)
+        for site, rows in weather.groupby("site_id")
+    }
+    buildings = sorted({name for frame in meters.values() for name in frame.columns})
+    nothing = np.full((len(clock), len(BUILDING_WEATHER)), np.nan)
+    for building in buildings:
+        own = [meter for meter, frame in meters.items() if building in frame.columns]
+        values = np.column_stack(
+            [
+                meters[meter][building].reindex(clock).to_numpy(dtype=np.float64)
+                for meter in own
+            ]
+            + [weather.get(building.split("_")[0], nothing)]
+        )
+        cut = pieces(len(values))
+        if not cut:
+            continue
+        first = zlib.crc32(building.encode()) % len(cut)
+        step = max(1, len(cut) // BUILDING_PIECES)
+        chosen = sorted({(first + i * step) % len(cut) for i in range(BUILDING_PIECES)})
+        for start, stop in (cut[i] for i in chosen):
+            yield Stretch(
+                "building_meters",
+                f"{building}@{start}",
+                own + list(BUILDING_WEATHER),
+                values[start:stop],
+                covariate_only=frozenset(BUILDING_WEATHER),
+            )
+
+
 def milling(public):
     """CNC mill cutting wax blocks (University of Michigan): 18 short experiments.
 
@@ -1926,6 +2240,12 @@ def sources(public=None, ind_eval_folder=None, caster_folder=None):
         "cryogenics_plant": lambda: cryogenics_plant(public),
         "nmc_pouch_cells": lambda: nmc_pouch_cells(public),
         "penmanshiel": lambda: penmanshiel(public),
+        "spacecraft_telemetry": lambda: spacecraft_telemetry(public),
+        "building_meters": lambda: building_meters(public),
+        "ops_sat": lambda: ops_sat(public),
+        "esa_missions": lambda: esa_missions(public),
+        "mars_express": lambda: mars_express(public),
+        "robot_milling": lambda: robot_milling(public),
         "metropt2": lambda: metropt2(public),
         "aventa_turbine": lambda: aventa_turbine(public),
         "refinery_compressor": lambda: refinery_compressor(public),

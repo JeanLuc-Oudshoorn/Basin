@@ -331,6 +331,127 @@ Still not found: real data on capacitors. The nearest is the paper
 insulation above (electrical stress until breakdown); a set on DC-DC
 converters with capacitor degradation (Zenodo 23719729) is simulated.
 
+### Spacecraft telemetry and building meters, added on 2026-12-07
+
+All four are measurements over time of machines in operation; none is data
+about planets or other bodies.
+
+Both were looked for in Salesforce's `lotsa_data` on Hugging Face. The
+spacecraft telemetry is not in it (none of its 170 folders is NASA data); the
+building meters are (`bdg-2_*`), but were taken from the publisher instead.
+
+| Dataset | Where from | Licence | What it is | Target named by the source |
+|---|---|---|---|---|
+| SMAP and MSL telemetry | Kaggle, P. Fleith (the copy the publisher's repository points to) | permissive, with a doubt; see below | 82 telemetry channels of a NASA satellite and the Curiosity rover, with the commands sent | the telemetry value (first column) |
+| ESA Anomaly Dataset | Zenodo 15237121 (11.6 GB) | CC BY 3.0 IGO | years of telemetry of three ESA satellites: 76 and about 100 channels per mission, each on its own clock | none; anomalies are labelled in separate files |
+| OPSSAT-AD | Zenodo 15108715 | MIT (licence file in the record, which names the data); the record states CC BY 4.0 | magnetometer (three axes) and six photodiodes of ESA's OPS-SAT satellite, every 1 or 5 seconds, five months | none; anomaly labels per segment |
+| Building Data Genome Project 2 | Zenodo 3887306, release v1.0 | CC BY 4.0 | hourly meters of 1,636 buildings in 2016 and 2017, and the weather of their 19 sites | none (the Kaggle competition predicted the meter readings) |
+
+- **SMAP and MSL are not part of the NASA benchmark.** The benchmark of
+  stage 14 is NASA's prognostics data (run-to-failure experiments). This is
+  telemetry of two spacecraft in operation, published by NASA's Jet
+  Propulsion Laboratory for anomaly detection (Hundman et al., 2018), and
+  shares no data with it. The rule "no NASA data" of the earlier searches
+  was there to protect the benchmark.
+- **SMAP and MSL, licence.** The data itself carries no licence text. The
+  publisher's repository (`khundman/telemanom`) is under a permissive
+  licence of Caltech (the three BSD conditions: keep the copyright notice,
+  no endorsement; its README shows an Apache 2.0 badge), and its README
+  presents "this repo along with the linked data" as one release. The data
+  was first on the publisher's own storage, which no longer answers; the
+  README now sends readers to the Kaggle copy, which Kaggle lists as "Data
+  files © Original Authors". This report reads the repository's licence as
+  covering the data, as later papers do. It is the least explicit licence
+  in the collection, next to BATADAL: before a commercial release, have it
+  looked at or ask the authors. To build a collection without it, name the
+  other sources with `--sources`.
+- **SMAP and MSL, what is in it.** Time and channel names are anonymised and
+  every telemetry value is scaled to between -1 and 1 by the publisher. Many
+  channels are states that take a few values only: a piece with fewer than
+  ten different values is left out (165 of 444), and so is one channel that
+  repeats another (P-14 is P-10). The anomaly labels are not read; the
+  labelled anomalies are in the data.
+- **Building Data Genome 2, licence.** The Zenodo record of release v1.0
+  states CC BY 4.0 and the licence file inside that archive is MIT. In
+  October 2023 the licence file of the GitHub repository was replaced by
+  CC BY-SA 4.0 (share-alike). A licence that was given is not taken back for
+  the copy it was given with, so the v1.0 archive from Zenodo is what is
+  used (checksum as Zenodo states it), and not the current repository, the
+  Kaggle competition files or the copy in `lotsa_data`.
+- **Building Data Genome 2, what is read.** The publisher's cleaned meter
+  files (implausible readings are empty) and, of the weather, air
+  temperature, dew point and wind speed; the other weather columns are
+  mostly empty. The weather of a site is a covariate in the tables of
+  several of its buildings, which is the one place where a value is in more
+  than one table. Two pieces of about 81 days per building.
+
+- **ESA Anomaly Dataset.** CC BY 3.0 IGO is an attribution licence for
+  intergovernmental organisations: any use, commercial or not, with credit;
+  it does not let ESA's name suggest endorsement. The readings of a channel
+  do not come evenly (a satellite sends its channels in packets at changing
+  rates), so the channels of a mission are put on even grids of half a
+  minute, ten minutes and three hours: the mean of the readings in a step,
+  and for a state its last reading. This is the one source whose rows are
+  computed from the recording and not the recording itself. Twelve pieces
+  per grid and mission. Channels of words are not read; channels with fewer
+  than ten different values are covariates only. The values are scaled and
+  the dates shifted by the publisher, and the channel names are numbers.
+  The files are pickles of pandas tables and are read with the loader that
+  lets through only the names a table is built from. One small file of each
+  archive (`channels.csv`, the description of the channels) is packed in a
+  way Python cannot unpack and was not read.
+- **OPSSAT-AD.** Small: 109,000 rows in passes of minutes to hours. The
+  publisher's file has a row per reading; readings of the same moment are
+  put side by side and a stretch ends where the satellite's pass ends.
+- **Mars Express power, added later on 2026-12-07.** Figshare
+  [14350445](https://doi.org/10.6084/m9.figshare.14350445.v1) (one file,
+  3.8 GB), licence **CC0**. Telemetry of ESA's Mars Express spacecraft from
+  August 2008 to March 2016, a row every five minutes: the electrical current
+  of 33 power lines of the heaters and coolers that keep the spacecraft at
+  temperature. These are the measurements. Read with them, and only used to
+  describe: the sunlight on the solar panels and on the six sides (computed
+  by the publisher from the spacecraft's position and attitude) and 23 flags
+  of where the spacecraft points. Not read: about 560 columns the publisher
+  derived for its own models (running sums of the sunlight, minutes since
+  each command, distances of the orbit). It is a recording of a machine, not
+  of the planet. The publisher offers the same data at other resolutions;
+  only this one was taken, so no stretch of time is in the collection twice.
+- **Milling robot vibration, added later on 2026-12-07.** Mendeley Data
+  [n7yrzhctrt, version 2](https://doi.org/10.17632/n7yrzhctrt.2) (15 small
+  files, 2 MB), licence **CC0 1.0**. Vibration of the tool tip of an
+  industrial robot that mills, a thousand values a second, with and without
+  a controller that damps it. Small: 62 tables. Read are the nine files that
+  are recordings over time (figures 7, 9 and 11 of the paper). The files of
+  figure 9 give the place along the tool path instead of the time; their
+  rows are taken as readings in the order they were recorded. Not read,
+  because they are not recordings over time: the surface profile of the
+  milled part (figure 13), stiffness per robot position (figure 4) and the
+  controller gains (figure 8). The columns of a file are separate runs and
+  are not put side by side, except X and Z of the same run. This is not the
+  NASA milling data of the benchmark.
+- **Not taken: acoustic emission of composite panels** (Mendeley Data
+  ys8r8m7bx2, TU Delft). The record states CC BY 4.0, but names as its
+  source a dataset on DataverseNL (doi:10.34894/QNURER) that is under
+  CC BY-SA 4.0 and has more authors than the Mendeley record. What is made
+  from share-alike data must stay share-alike unless all rights holders
+  agree, so the CC BY statement cannot be relied on without asking them.
+  It is also a weak fit: the files hold statistics of acoustic emission
+  events per window of load cycles (201 computed features), not sensor
+  readings.
+- **Not taken: battery formation and ageing data of the Toyota Research
+  Institute** (data.matr.io/8, Cui et al., Joule 2024). The page states
+  CC BY-NC 4.0. Non-commercial data is not taken.
+- **Not taken: NASA's flight recorder data** ("Sample Flight Data" on
+  DASHlink, 186 parameters of regional jets in service; real measurements
+  and not part of the benchmark). It has no licence: the resource pages
+  state "License: N/A" and the data.gov entries only "accessLevel: public".
+  The description says the "appropriate parties" allowed NASA to offer it
+  to the public for evaluating data mining for aviation safety, so the
+  rights are an airline's and not the US government's, and public-domain
+  status cannot be assumed. NASA's server did not answer on 2026-12-07, so
+  the project page itself was not read. To use it, ask the contact on the
+  data.gov entry for written permission.
+
 ### IND-Eval (stage 12)
 
 IND-Eval as a whole is Apache 2.0 (Cognite). Each source keeps its own
