@@ -16,7 +16,7 @@ uv run python src/09_fakebench/fakebench.py
 ```
 
 This forecasts the 50,000 random walks of the `v4` dataset with Basin,
-Chronos-2, Timestral, TimeH2O and three classical models (Holt-Winters,
+Chronos-2, Chronos-3 small, Timestral, TimeH2O and three classical models (Holt-Winters,
 AutoTheta, AutoARIMA) and scores them. Like the other GPU stages it routes
 itself to WSL.
 
@@ -60,9 +60,11 @@ covariates, point forecasts only.
   weights in `latest_checkpoint.pt` under `paths.training`), with the same
   inference set-up. Its point forecast is the median. On `v3` and `v4` it also gives
   its quantiles and is given the covariates.
-- **Chronos-2, Timestral and TimeH2O** use the model IDs, pinned revisions,
-  device and cache folder under `holdout` in the configuration. TimeH2O's
-  weights are gated: see the [holdout README](../06_holdout_test/README.md).
+- **Chronos-2, Chronos-3 small, Timestral and TimeH2O** use the model IDs,
+  pinned revisions, device and cache folder under `holdout` in the
+  configuration. TimeH2O's weights are gated, and Chronos-3 (`chronos3`)
+  needs version 3.0.0 of its package and runs with that package's own
+  settings: see the [holdout README](../06_holdout_test/README.md).
 - **Holt-Winters, AutoTheta and AutoARIMA** are the classical models of
   FakeBench-TS (`fakebench_ts/classical.py`), fitted anew to every series:
   Holt-Winters is the holdout test's model, AutoTheta and AutoARIMA come
@@ -125,7 +127,7 @@ uv run python src/09_fakebench/fakebench.py --upload <run folder>
 
 | Option | Effect |
 |---|---|
-| `--models basin chronos2 timestral timeh2o holtwinters autotheta autoarima` | which models to include; FakeBench-TS baselines such as `seasonal_naive` also work |
+| `--models basin chronos2 chronos3 timestral timeh2o holtwinters autotheta autoarima` | which models to include; FakeBench-TS baselines such as `seasonal_naive` also work |
 | `--dataset v3` | the 10,000 walks of `v3` (default `v4`, 50,000); `v1` the earliest 2,100 |
 | `--limit 100` | forecast an even subset of the series for a quick trial; written under `trials/`, never uploaded |
 | `--rerun` | forecast the published models again instead of copying their forecasts |

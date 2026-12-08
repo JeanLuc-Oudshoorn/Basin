@@ -39,6 +39,7 @@ NAMES = {
     "autotheta": "AutoTheta",
     "autoarima": "AutoARIMA",
     "chronos2": "Chronos-2",
+    "chronos3": "Chronos-3 small",
     "timestral": "Timestral",
     "timeh2o": "TimeH2O",
 }

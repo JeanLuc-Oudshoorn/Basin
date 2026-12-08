@@ -15,7 +15,7 @@ dependencies = [
     "scipy",
     "statsmodels>=0.14,<1",
     "psutil>=7.2.2",
-    "chronos-forecasting==2.3.2",
+    "chronos-forecasting==3.0.0",
     "ijson>=3.4,<4",
     "lightgbm>=4,<5",
     "scikit-learn>=1.5",

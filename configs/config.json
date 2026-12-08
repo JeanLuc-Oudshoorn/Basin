@@ -160,6 +160,7 @@
     "benchmark_models": [
       "naive",
       "chronos",
+      "chronos3",
       "timestral",
       "timeh2o"
     ],
@@ -170,6 +171,11 @@
     "chronos": {
       "model_id": "amazon/chronos-2",
       "revision": "29ec3766d36d6f73f0696f85560a422f50e8498c",
+      "batch_size": 32
+    },
+    "chronos3": {
+      "model_id": "amazon/chronos-3-small",
+      "revision": "807c03969daac1d7048aa2af2b7dadcee11d4747",
       "batch_size": 32
     },
     "timestral": {
@@ -340,7 +346,7 @@
     "raw": "data/05_benchmarks/NASA",
     "processed": "data/05_benchmarks/NASA_processed",
     "results": "results/model/nasa_benchmark",
-    "models": ["basin", "naive", "holtwinters", "autotheta", "autoarima", "chronos2", "timestral", "timeh2o"],
+    "models": ["basin", "naive", "holtwinters", "autotheta", "autoarima", "chronos2", "chronos3", "timestral", "timeh2o"],
     "horizon": 112,
     "context_lengths": [128, 256, 512, 1024, 2048],
     "short_context_length": 64,
