@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 # User settings (one fresh structural causal model per table).
-NUM_TABLES = 6_500_000
+NUM_TABLES = 3_500_000
 SEED = 7  # Use None for a fresh random seed each execution.
 OUTPUT_DIR = Path(__file__).resolve().parents[2] / "data" / "01_generated"
 MIN_ROWS = 112

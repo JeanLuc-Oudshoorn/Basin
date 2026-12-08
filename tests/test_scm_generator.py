@@ -99,6 +99,25 @@ class GeneratorTests(unittest.TestCase):
         self.assertFalse(any(node.get("noise_free") for node in model["nodes"]))
         self.assertGreater(model["outcome"]["noise"]["scale"], 0)
 
+    def test_a_model_that_runs_past_float32_is_drawn_again(self):
+        generator = OperationalSCMGenerator("unused", seed=321)
+        real = generator._simulate_process
+        calls = []
+
+        def runaway_first(model):
+            clean = real(model)
+            calls.append(len(calls))
+            if len(calls) == 1:
+                clean["outcome"] = clean["outcome"].astype(float)
+                clean.loc[len(clean) // 2, "outcome"] = 9.5e42
+            return clean
+
+        generator._simulate_process = runaway_first
+        _, frame = generator._sample_accepted_model(trend_free=False)
+        self.assertGreaterEqual(len(calls), 2)
+        limit = float(np.finfo(np.float32).max)
+        self.assertLess(np.nanmax(np.abs(frame.to_numpy(dtype=float))), limit)
+
     def test_noise_free_covariate_prior(self):
         generator = OperationalSCMGenerator("unused", seed=321)
         count, total = 0, 0

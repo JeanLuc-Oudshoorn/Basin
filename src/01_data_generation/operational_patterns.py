@@ -146,6 +146,8 @@ CALENDAR_CYCLES = {
     1008: 0.5,
 }
 DAY_CYCLES = {24: 4.0, 48: 2.0, 96: 3.0, 144: 2.0, 288: 1.0}
+# resource_use: largest log deviation of a reading from the usual level.
+RESOURCE_SWING = 8.0
 
 
 def _log_uniform(rng, low, high):
@@ -1999,7 +2001,11 @@ def _resource_use(spec, drive, rng, parts):
 
         level = level * _dwell_path(rng, length, 500 / spec["shifts"], 0.8, levels)[0]
     parts["driver"] = level
-    value = level * np.exp(spec["noise"] * noise - spec["noise"] ** 2 / 2)
+    # The busy envelope gives the noise a heavy tail, so the exponent is
+    # bounded: a reading at most e^8 (about 3,000) times the usual level. Without
+    # it about one table in 700 ran past 1e10 and some past 1e38.
+    deviation = np.clip(spec["noise"] * noise, -RESOURCE_SWING, RESOURCE_SWING)
+    value = level * np.exp(deviation - spec["noise"] ** 2 / 2)
     hits = rng.random(length) < spec["bursts"]
     sizes = spec["burst_size"] * (rng.pareto(spec["burst_tail"], length) + 0.3)
     burst = hits * sizes

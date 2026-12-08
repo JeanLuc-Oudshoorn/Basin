@@ -11,6 +11,7 @@ sys.path.insert(
 from measurement_layer import _apply_artifacts, sample_observation
 from operational_patterns import (
     PATTERNS,
+    RESOURCE_SWING,
     WALK_LAWS,
     empirical_available,
     sample_pattern,
@@ -129,6 +130,18 @@ class PatternTests(unittest.TestCase):
         # Successive changes of plain noise share a point, which alone relates
         # their sizes a little; busy stretches add clearly to that.
         self.assertGreater(clustering(1.2), clustering(0.0) + 0.15)
+
+    def test_resource_use_stays_within_its_swing_in_busy_stretches(self):
+        # The busiest, noisiest draw, without bursts or level changes: each
+        # reading lies within e^RESOURCE_SWING of the usual level (here 1).
+        # Unbounded, such draws once reached 1e42 and broke the float32 corpus.
+        for seed in range(40):
+            spec = drawn("resource_use", seed, busy=1.3, busy_tau=300.0, noise=0.7)
+            spec.update(noise_memory=0.0, bursts=0.0, profile=None, shifts=0.0)
+            spec.update(idle_below=0.0, limit=0.0)
+            values = signal(spec, seed=seed)
+            self.assertLessEqual(values.max(), np.exp(RESOURCE_SWING) * (1 + 1e-12))
+            self.assertGreater(values.min(), 0.0)
 
 
 class CompanionTests(unittest.TestCase):

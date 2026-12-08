@@ -128,6 +128,9 @@ except ImportError:
         simulate_plant,
     )
 
+# The largest magnitude a value may have: training stores tables as float32.
+FLOAT32_MAX = float(np.finfo(np.float32).max)
+
 
 def _render_plot_job(generator, model, frame, directory):
     """Independent rendering job; workers never sample SCMs or observations."""
@@ -3927,6 +3930,10 @@ class OperationalSCMGenerator:
             # Screen the process itself on the rows that will be recorded;
             # sensor artifacts and missing values are applied after acceptance.
             window = recorded_window(clean, model.get("recorded_rows"))
+            # Training stores values as float32; a model that runs away past
+            # that range is drawn again instead of writing an unusable table.
+            if np.abs(window.to_numpy(dtype=float)).max() > FLOAT32_MAX:
+                continue
             score = self.trend_score(window)
             strength = self.trend_strength(window, model)
             if (
