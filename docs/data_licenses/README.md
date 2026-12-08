@@ -41,6 +41,10 @@ this report advises leaving out.
 | Industrial boiler (added later) | `data/00_public` | CC BY 4.0 | Yes | Yes |
 | Lithium-ion battery cycle life (added later) | `data/00_public` | CC BY 4.0 | Yes | Yes |
 | Hydraulic test rig, UCI (added later) | `data/00_public` | CC BY 4.0 | Yes | Yes |
+| Triaxial bearing vibration (added later) | `data/00_public` | CC BY 4.0 at the original publisher | Yes | Yes |
+| NCM+NCA battery cycling (added later) | `data/00_public` | CC BY 4.0 | Yes | Yes |
+| CWRU bearing data (added later) | `data/00_public` | CC BY-SA 4.0 (Kaggle copy) | Yes, with care | Yes |
+| CNC mill tool wear (added later) | `data/00_public` | CC0 | Yes | No |
 | IND-Eval as a compilation | stage 12 | Apache 2.0 | Yes | Yes (keep the notice) |
 
 "Electricity" and "Solar" count once each; MetroPT-3 is the same recording in
@@ -149,6 +153,304 @@ longer a test of unseen data. Seventeen sensors of a test rig over 2,205
 load cycles of 60 seconds. What the source marks to predict are condition
 labels per cycle (`profile.txt`: cooler, valve, pump leakage, accumulator),
 which are not series; no sensor is marked as a target.
+
+**Triaxial bearing vibration** (`triaxal_bearing_healthy_*.csv`, added on
+2026-12-01). The Kaggle copy is listed as CC BY-SA 4.0, but it names its
+source: Kumar et al. on Mendeley Data, where the authors publish the data
+as CC BY 4.0. The authors' licence is the one that counts, so there is no
+share-alike duty; credit the authors. Vibration of an induction motor along
+three axes, about 440 values a second. The two files on disk are the healthy
+motor, with and without pulley. No column is a target.
+
+**NCM+NCA battery cycling** (`Dataset_3_NCM_NCA_battery`, added on
+2026-12-01). Zenodo record 6405084 by Zhu et al., CC BY 4.0. Nine cells
+charged and discharged for about 200 days each, recorded every 5 to 30
+seconds. The paper's target is the cell's capacity per cycle, which is not a
+column. `control/V` and `control/mA` are what the cycler was told to do.
+
+**CWRU bearing data** (`CWRU Bearing Dataset`, added on 2026-12-01). Ten
+recordings of two accelerometers at 48,000 values a second, made by the
+Bearing Data Center of Case Western Reserve University. The university
+offers the files for download without stating a licence. The Kaggle copy by
+"brjapon" is listed as CC BY-SA 4.0. Share-alike means: anything made from
+the data that is published must carry the same licence. Training on it is
+allowed. As with ETT, do not publish tables cut from it under another
+licence, and whether a trained model counts as "made from the data" is the
+same unsettled question as elsewhere in this report. It differs from SKAB in
+two ways: CC BY-SA is a licence for data, not for software, and it is the
+uploader's, not the rights holder's. The source's labels (fault location and
+size) are in the file names only.
+
+**CNC mill tool wear** (`university_of_michigan_milling`, added on
+2026-12-01). Kaggle, uploaded by Sharon Sun, listed as CC0. Eighteen short
+experiments of a CNC mill at the University of Michigan, ten readings a
+second from the drives of three axes and the spindle. The source's targets
+are per experiment (tool worn or not, inspection passed), not series;
+`Machining_Process` labels the step of the program. The `Command` columns
+are what the controller asks of the drives.
+
+### Publishing the model under a permissive licence (decided 2026-12-02)
+
+The model is to be published under a permissive licence. Two kinds of
+licence could stand in the way, if a trained model counts as "made from" its
+training data, which is not settled:
+
+- **Share-alike (CC BY-SA):** what is made from the data must carry the same
+  licence. A permissive licence is not the same licence.
+- **No-derivatives (CC BY-ND):** what is made from the data may not be
+  published at all.
+
+Sources under these licences are therefore left out of a collection unless
+`--restricted-licences` is given: ETT (CC BY-ND), the CWRU bearing data, the
+electric motor test bench and the production-plant data (all CC BY-SA).
+Collections `real_v2` to `real_v4`, and the sets built from them, still
+contain ETT, and `real_v4` the CWRU data. A non-commercial licence
+(CC BY-NC) would restrict everyone who uses the model, so such data is not
+taken at all, and neither is data without a stated licence.
+
+Attribution licences (CC BY, Apache) and public-domain data do not stand in
+the way: they ask for the credits in [ATTRIBUTIONS.md](ATTRIBUTIONS.md).
+
+### Datasets found on 2026-12-02
+
+Searched on Kaggle, Zenodo, Mendeley Data and UCI for the topics of the
+NASA benchmark and for whole industrial processes, and checked before use for: a licence that allows a
+permissive release, real measurements (the description must not say
+synthetic, simulated or generated), no NASA data (the benchmark), at most
+2 GB, and series that really are series (the files were opened).
+
+| Dataset | Where from | Licence | What it is | Target named by the source |
+|---|---|---|---|---|
+| Marine diesel engine faults | Zenodo 19857425 | CC BY 4.0 | test-bench engine, about 70 readings every 2 s, a reference run and 16 fault runs | none; `Anomaly State` is a label |
+| Refinery compressor | Zenodo 14866092 | CC BY 4.0 | 25 sensors of a centrifugal compressor, every 15 min for a year | none |
+| Gas turbine emissions | UCI 551 | CC BY 4.0 | 11 hourly readings of a power-plant gas turbine, 2011-2015 | `CO` and `NOX` (emissions); `TEY` (energy yield) in a sister dataset |
+| Filter clogging | Kaggle, Prognostics @ HSE | CC BY 4.0 | 100 run-to-failure tests of filters, 10 readings a second | remaining life (`RUL`), a label; of the series, `Differential_pressure` |
+| Rolling mill bearing | Kaggle, L. Duss | CC0 | vibration and temperature of a roll stand while a bearing wears out, every 2 s | none |
+| CNC turning | Kaggle, CETIM | CC BY 4.0 | forces and vibration of 62 turned parts, two cuts each | normal/abnormal per part, a label |
+| Car engine (OBD-II) | Kaggle, "Pedro" | CC BY 4.0 | 100 hours of driving of a 2012 Opel Corsa, every 1.2 s | none |
+| PoliTO bearing endurance | Zenodo 3559553 | CC BY 4.0 | 223 hours of a damaged bearing, six acceleration channels at 51.2 kHz | none |
+| Battery drive cycles | Mendeley, P. Kollmeyer | CC BY 4.0 | a Panasonic and an LG cell driven through car driving cycles | state of charge in the papers; not a column |
+| Sodium-ion, zinc-ion, CALB and XJTU cells | Zenodo 19688272 (BatteryLife) | CC BY 4.0 | cells cycled to the end of life | cycle life per cell, a label |
+| Iron ore flotation plant | Kaggle, E. Magalhães Oliveira | CC0 | half a year of a real flotation plant, 23 readings every 20 s | `% Silica Concentrate` (and `% Iron Concentrate`), hourly laboratory values |
+| District heating substations | Zenodo 19496480 (PreDist) | CC BY 4.0 | 93 substations of a German utility, every 10 min, for years | none; faults are listed in separate files |
+| Wind turbine SCADA | Zenodo 13284787 (CAICT) | CC BY 4.0 | two turbines, 26 readings every 7-10 s, scaled by the publisher | icing periods, in separate files |
+| Splitting saw | Zenodo 6337356 | CC BY 4.0 | blade temperature, motor current and vibration of an industrial saw over ten months | none |
+| Steel works energy | UCI 851 | CC BY 4.0 | electricity use of a steel works every 15 min for a year | `Usage_kWh` |
+| Gas sensor array | UCI 322 | CC BY 4.0 | 16 chemical sensors in changing gas mixtures, two 12-hour runs | the gas concentrations, which are set by the experiment |
+| Electric motor test bench | Kaggle, Paderborn University | CC BY-SA 4.0 | left out by default | rotor and stator temperatures, torque |
+| Production plant | Kaggle, inIT-OWL | CC BY-SA 3.0 | left out by default | none |
+
+Looked at and not taken:
+
+- **Synthetic by their own description:** the marine engine set by "ziya07"
+  and the spacecraft thruster firing tests on Kaggle; the automotive diesel
+  engine set on Zenodo (18467559, a simulation model).
+- **Synthetic by the look of the data:** "Wastewater Treatment" on Kaggle
+  (drsayed). The description says real, but a tank temperature that moves
+  0.7 °C every five minutes, a ratio that never changes and values cut off
+  at round limits say otherwise.
+- **Could not be told:** power transformer gas concentrations on Kaggle
+  (3,000 files of exactly 420 smooth points each).
+- **Licence:** SUBF bearing data (CC BY-NC-SA); the water pump sensor data
+  (the original states no licence, only a copy claims CC0).
+- **Looks like NASA data:** "Capacitor Aging Analysis Under Electrical
+  Stress" on Kaggle.
+- **Over 2 GB** (the limit at the time; see the next section): KAIST
+  bearing run-to-failure (4.3 GB), i-CNC milling vibration (3 GB), the
+  Bosch CNC machining data (3 GB), several battery sets.
+- **Format:** the LCO battery ageing set on Zenodo (14914172), nested
+  per-test structures that were not worth a reader.
+
+Nothing usable was found for capacitors or composite materials outside
+NASA's own data (composites were found later, see the next section).
+
+The BatteryLife files are Python pickles, which can run code when loaded.
+They are read with a loader that accepts lists, dictionaries, numbers and
+two numpy names, and refuses everything else.
+
+### Larger datasets, added on 2026-12-02
+
+The limit on the download was raised from 2 GB to 10 GB. Same checks as
+above; all are from Zenodo and under CC BY 4.0 (the KAIST bearing data is on
+Mendeley Data, and was taken from an unchanged copy on Kaggle). Every one
+was opened and plotted before it was added.
+
+| Dataset | Where from | Download | What it is | Target named by the source |
+|---|---|---|---|---|
+| Paper insulation, partial discharge | Zenodo 23426113 | 0.14 GB of 7.1 | 32 specimens under 6.5 to 8 kV until breakdown; statistics of the discharge pulses about every 3 s | remaining life (`RUL`, `ScaleRUL`), labels; not read |
+| Composite pressure vessels | Zenodo 20035410 | 3.2 GB | 10 fatigue tests of carbon-fibre vessels: two strains, pressure and temperature at 600 Hz | none; the pressure is applied by the test stand |
+| End-mill wear | Zenodo 21845441 | 2.0 GB | three end mills on a desktop CNC router, two accelerometers at 64 kHz in blocks of 8,192 values | none (flank wear was measured once, at the end) |
+| Arc welding | Zenodo 15497262 | 2.7 GB | current and voltage of every pulse of 136 weld seams | weld quality per seam (`label`), not read |
+| MetroPT2 | Zenodo 7766691 | 2.9 GB | air compressor of a metro train, January to July 2022, once a second | none in the files |
+| Aventa wind turbine | Zenodo 15700928 | 3.1 GB | a 6 kW research turbine, 9 readings once a second for 18 months | none |
+| Grid battery storage | Zenodo 22947521 | 3.4 GB | 12 storage systems in daily use on the grid, per meter and battery string | none |
+| Battery cells and packs | Zenodo 20132842 | 3.5 GB | 34 cells and 6 packs aged in the laboratory, and cells of a pack in the field | state of health per cycle, a label; not read |
+| KAIST bearing run to failure | Mendeley 5hcdd3tdvb | 4.4 GB | 128 hours of a ball bearing until it fails: vibration at 25.6 kHz and two temperatures, 78 s every hour | none |
+| Ferrosilicon production | Zenodo 7745622 | 6.0 GB | 18 days of a sieving machine: six vibration channels at 1 kHz, and process readings every 5 s | none |
+| Fuel cell air system | Zenodo 3554978 | 2.6 GB | 500-hour endurance run of an air compressor and humidifier, about 85 readings once a second | none |
+| Cryogenics plant | Zenodo 10709066 | 5.5 GB | 233 sensors of an accelerator's cryogenics plant in three periods of 62 hours | none (made for finding causes) |
+| NMC pouch cells | Zenodo 19387650 | 8.0 GB | five ageing tests of 69 Ah pouch cells over months | none |
+| Penmanshiel wind farm | Zenodo 16807304 | 7.5 GB | 14 turbines, 2016 to 2024, every 10 min; the sister farm of Kelmarsh | none |
+
+Notes:
+
+- **Not taken after a closer look: the NREL wind turbine gearbox data.** The
+  data portal states CC BY 4.0, but the licence note in the dataset adds
+  that the data may not be shared with others and that anything said about
+  the laboratory beyond a credit needs its approval. That is more than an
+  attribution licence asks.
+- **Battery cells and packs:** the archives unpack to 75 GB, of which 73 GB
+  are 16 files of whole packs in the field, of 4.6 GB each. Those cannot be
+  read within the memory that is available and were removed; the cells of
+  the field pack that the authors extracted are used. The files are Python
+  pickles of pandas tables and are read with a loader that lets through
+  only the names a table of numbers is built from.
+- **Fuel cell air system:** two of the 38 workbooks (cycles 9 and 12) are
+  damaged at the publisher: the checksums match Zenodo's and the files
+  cannot be opened. The workbooks were converted once to parquet files
+  (folder `converted`), because the project has no reader for Excel files.
+- **Cryogenics plant:** 28 GB unpacked, a file per sensor with its own
+  clock. Converted once to a table per period with one row per second
+  (folder `converted`).
+- **Penmanshiel:** 62 GB unpacked. The files of turbines 11 to 15 for 2023
+  and 2024 are 3.6 to 3.8 GB each instead of 0.2 GB: the export starts over
+  from 1 January about every four days, and all but one of the rows of a
+  moment are empty. The reader keeps one row per moment, the one with the
+  readings. For turbines 1 to 10, 2023 is in four files and 2024 is missing.
+- **Arc welding:** the publisher cut the recording into its pulses and
+  brought every pulse to 200 values, so the time between two values is not
+  the same for every pulse.
+- **Long recordings are thinned.** Of each of these datasets a fixed number
+  of pieces is taken, evenly spread over the recording, so that one dataset
+  gives a few thousand tables at most (the numbers are at the top of
+  `real_data_tables.py`). Where a slow change over a machine's life matters
+  (vessels, end mills, the KAIST bearing, the sieving machine), a second
+  view with one row per cycle, block or second is added.
+
+Still not found: real data on capacitors. The nearest is the paper
+insulation above (electrical stress until breakdown); a set on DC-DC
+converters with capacitor degradation (Zenodo 23719729) is simulated.
+
+### Spacecraft telemetry and building meters, added on 2026-12-07
+
+All four are measurements over time of machines in operation; none is data
+about planets or other bodies.
+
+Both were looked for in Salesforce's `lotsa_data` on Hugging Face. The
+spacecraft telemetry is not in it (none of its 170 folders is NASA data); the
+building meters are (`bdg-2_*`), but were taken from the publisher instead.
+
+| Dataset | Where from | Licence | What it is | Target named by the source |
+|---|---|---|---|---|
+| SMAP and MSL telemetry | Kaggle, P. Fleith (the copy the publisher's repository points to) | permissive, with a doubt; see below | 82 telemetry channels of a NASA satellite and the Curiosity rover, with the commands sent | the telemetry value (first column) |
+| ESA Anomaly Dataset | Zenodo 15237121 (11.6 GB) | CC BY 3.0 IGO | years of telemetry of three ESA satellites: 76 and about 100 channels per mission, each on its own clock | none; anomalies are labelled in separate files |
+| OPSSAT-AD | Zenodo 15108715 | MIT (licence file in the record, which names the data); the record states CC BY 4.0 | magnetometer (three axes) and six photodiodes of ESA's OPS-SAT satellite, every 1 or 5 seconds, five months | none; anomaly labels per segment |
+| Building Data Genome Project 2 | Zenodo 3887306, release v1.0 | CC BY 4.0 | hourly meters of 1,636 buildings in 2016 and 2017, and the weather of their 19 sites | none (the Kaggle competition predicted the meter readings) |
+
+- **SMAP and MSL are not part of the NASA benchmark.** The benchmark of
+  stage 14 is NASA's prognostics data (run-to-failure experiments). This is
+  telemetry of two spacecraft in operation, published by NASA's Jet
+  Propulsion Laboratory for anomaly detection (Hundman et al., 2018), and
+  shares no data with it. The rule "no NASA data" of the earlier searches
+  was there to protect the benchmark.
+- **SMAP and MSL, licence.** The data itself carries no licence text. The
+  publisher's repository (`khundman/telemanom`) is under a permissive
+  licence of Caltech (the three BSD conditions: keep the copyright notice,
+  no endorsement; its README shows an Apache 2.0 badge), and its README
+  presents "this repo along with the linked data" as one release. The data
+  was first on the publisher's own storage, which no longer answers; the
+  README now sends readers to the Kaggle copy, which Kaggle lists as "Data
+  files © Original Authors". This report reads the repository's licence as
+  covering the data, as later papers do. It is the least explicit licence
+  in the collection, next to BATADAL: before a commercial release, have it
+  looked at or ask the authors. To build a collection without it, name the
+  other sources with `--sources`.
+- **SMAP and MSL, what is in it.** Time and channel names are anonymised and
+  every telemetry value is scaled to between -1 and 1 by the publisher. Many
+  channels are states that take a few values only: a piece with fewer than
+  ten different values is left out (165 of 444), and so is one channel that
+  repeats another (P-14 is P-10). The anomaly labels are not read; the
+  labelled anomalies are in the data.
+- **Building Data Genome 2, licence.** The Zenodo record of release v1.0
+  states CC BY 4.0 and the licence file inside that archive is MIT. In
+  October 2023 the licence file of the GitHub repository was replaced by
+  CC BY-SA 4.0 (share-alike). A licence that was given is not taken back for
+  the copy it was given with, so the v1.0 archive from Zenodo is what is
+  used (checksum as Zenodo states it), and not the current repository, the
+  Kaggle competition files or the copy in `lotsa_data`.
+- **Building Data Genome 2, what is read.** The publisher's cleaned meter
+  files (implausible readings are empty) and, of the weather, air
+  temperature, dew point and wind speed; the other weather columns are
+  mostly empty. The weather of a site is a covariate in the tables of
+  several of its buildings, which is the one place where a value is in more
+  than one table. Two pieces of about 81 days per building.
+
+- **ESA Anomaly Dataset.** CC BY 3.0 IGO is an attribution licence for
+  intergovernmental organisations: any use, commercial or not, with credit;
+  it does not let ESA's name suggest endorsement. The readings of a channel
+  do not come evenly (a satellite sends its channels in packets at changing
+  rates), so the channels of a mission are put on even grids of half a
+  minute, ten minutes and three hours: the mean of the readings in a step,
+  and for a state its last reading. This is the one source whose rows are
+  computed from the recording and not the recording itself. Twelve pieces
+  per grid and mission. Channels of words are not read; channels with fewer
+  than ten different values are covariates only. The values are scaled and
+  the dates shifted by the publisher, and the channel names are numbers.
+  The files are pickles of pandas tables and are read with the loader that
+  lets through only the names a table is built from. One small file of each
+  archive (`channels.csv`, the description of the channels) is packed in a
+  way Python cannot unpack and was not read.
+- **OPSSAT-AD.** Small: 109,000 rows in passes of minutes to hours. The
+  publisher's file has a row per reading; readings of the same moment are
+  put side by side and a stretch ends where the satellite's pass ends.
+- **Mars Express power, added later on 2026-12-07.** Figshare
+  [14350445](https://doi.org/10.6084/m9.figshare.14350445.v1) (one file,
+  3.8 GB), licence **CC0**. Telemetry of ESA's Mars Express spacecraft from
+  August 2008 to March 2016, a row every five minutes: the electrical current
+  of 33 power lines of the heaters and coolers that keep the spacecraft at
+  temperature. These are the measurements. Read with them, and only used to
+  describe: the sunlight on the solar panels and on the six sides (computed
+  by the publisher from the spacecraft's position and attitude) and 23 flags
+  of where the spacecraft points. Not read: about 560 columns the publisher
+  derived for its own models (running sums of the sunlight, minutes since
+  each command, distances of the orbit). It is a recording of a machine, not
+  of the planet. The publisher offers the same data at other resolutions;
+  only this one was taken, so no stretch of time is in the collection twice.
+- **Milling robot vibration, added later on 2026-12-07.** Mendeley Data
+  [n7yrzhctrt, version 2](https://doi.org/10.17632/n7yrzhctrt.2) (15 small
+  files, 2 MB), licence **CC0 1.0**. Vibration of the tool tip of an
+  industrial robot that mills, a thousand values a second, with and without
+  a controller that damps it. Small: 62 tables. Read are the nine files that
+  are recordings over time (figures 7, 9 and 11 of the paper). The files of
+  figure 9 give the place along the tool path instead of the time; their
+  rows are taken as readings in the order they were recorded. Not read,
+  because they are not recordings over time: the surface profile of the
+  milled part (figure 13), stiffness per robot position (figure 4) and the
+  controller gains (figure 8). The columns of a file are separate runs and
+  are not put side by side, except X and Z of the same run. This is not the
+  NASA milling data of the benchmark.
+- **Not taken: acoustic emission of composite panels** (Mendeley Data
+  ys8r8m7bx2, TU Delft). The record states CC BY 4.0, but names as its
+  source a dataset on DataverseNL (doi:10.34894/QNURER) that is under
+  CC BY-SA 4.0 and has more authors than the Mendeley record. What is made
+  from share-alike data must stay share-alike unless all rights holders
+  agree, so the CC BY statement cannot be relied on without asking them.
+  It is also a weak fit: the files hold statistics of acoustic emission
+  events per window of load cycles (201 computed features), not sensor
+  readings.
+- **Not taken: battery formation and ageing data of the Toyota Research
+  Institute** (data.matr.io/8, Cui et al., Joule 2024). The page states
+  CC BY-NC 4.0. Non-commercial data is not taken.
+- **Not taken: NASA's flight recorder data** ("Sample Flight Data" on
+  DASHlink, 186 parameters of regional jets in service; real measurements
+  and not part of the benchmark). It has no licence: the resource pages
+  state "License: N/A" and the data.gov entries only "accessLevel: public".
+  The description says the "appropriate parties" allowed NASA to offer it
+  to the public for evaluating data mining for aviation safety, so the
+  rights are an airline's and not the US government's, and public-domain
+  status cannot be assumed. NASA's server did not answer on 2026-12-07, so
+  the project page itself was not read. To use it, ask the contact on the
+  data.gov entry for written permission.
 
 ### IND-Eval (stage 12)
 

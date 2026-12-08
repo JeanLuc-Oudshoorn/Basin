@@ -148,6 +148,10 @@ def checkpoint_identity(model, records, validation_records, config, optimizer):
     early = training.get("early_stopping", {})
     if config["data"].get("validation_policy") == "sampled_training_origins":
         policy["validation_split_policy"] = "dataset_disjoint_v1"
+    if training.get("train_on_all_tables", False):
+        # A run that trains on its validation tables is not continued as one
+        # that keeps them apart, or the other way round.
+        policy["train_on_all_tables"] = True
     # Preserve compatibility with old checkpoints using the original order.
     if training.get("shape_run_batches", 1) != 1:
         policy["shape_run_batches"] = training["shape_run_batches"]

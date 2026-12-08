@@ -199,6 +199,64 @@ over 3% of the updates, then cosine to 0; one pass; validation and checkpoint
 every 30 minutes of training; validation on 2,000 tables of the set and 500
 tables set aside as the set's own test tables; no early stop.
 
+### Annealing on real series only
+
+`configs/annealing/real_data_only.json` is a recipe whose set is the
+collection of real recorded series and nothing else: `"tables": 0` (nothing
+is drawn from a generator), `"real_data": "real_v5"`, and no `basic_shapes`.
+The collection has to exist first; how it is made and what is in it is in
+the README of `src/10_annealing`.
+
+```powershell
+# Once: the real series as tables (CPU, about 50 minutes, about 10 GB of memory).
+uv run python src/01_data_generation/real_data_tables.py --name real_v5
+
+# The set (a copy of the collection's tables) and the experiment folder.
+uv run python src/10_annealing/build_annealing_set.py --recipe configs/annealing/real_data_only.json
+uv run python src/03_transforming_input_data/transform.py --config results/model/annealing/real_v5_all_lr9e-5/config.json
+uv run python src/04_patch_indexing/index_patches.py --config results/model/annealing/real_v5_all_lr9e-5/config.json
+uv run python src/10_annealing/anneal.py --experiment real_v5_all_lr9e-5
+```
+
+Four settings of this recipe differ from the proposal above:
+
+- **Every table is trained on.** `"train_on_all_tables": true` in `training`
+  keeps nothing apart: the 2,000 validation tables and the 500 test tables
+  are picked as always, but they are trained on like every other table. The
+  set is small, and what the annealed model is judged on is the main run's
+  holdout and the NASA benchmark, not tables of this set. The consequences:
+  the checks during the run are in-sample (they show that training runs and
+  the error falls, not how well unseen tables are forecast; their records
+  say `"in_sample": true`), and they do not choose the exported weights: a
+  run that reaches its end exports its final averaged weights
+  (`early_stopping.json`: `"final_weights_in_sample_checks"`). A run that
+  is stopped early still exports its best check. An experiment made with
+  this setting cannot be continued without it, or the other way round.
+
+- **Several passes.** `"epochs": 4` in `training` goes through the set four
+  times. The learning rate schedule spans all passes together: warm-up over
+  the first 3% of all updates, then one cosine curve to 0 at the end of the
+  last pass; it does not start again with every pass. `"steps"` instead of
+  `"epochs"` gives a number of updates.
+- **The start checkpoint is named**
+  (`results/221m_model_epoch3/training/latest_checkpoint.pt`, the end of
+  the first round of pre-training: three passes, 4,526,436 updates), so that
+  the experiment records which weights it started from. To start from the
+  second round instead, name `results/model/training/latest_checkpoint.pt`
+  in `start.checkpoint` and give the experiment another name. If a later
+  run writes to a named folder, copy the checkpoint elsewhere first and
+  name the copy. The base configuration must describe the model in that checkpoint (context
+  length, precision and so on); otherwise the weights are refused.
+- **The learning rate is 9e-5**, nine times the default, which is the rate
+  the main run ends at. With real tables only, the model sees none of the
+  generator's tables during these passes; whether it loses what it learned
+  from them shows in the holdout comparison (the holdout tables are
+  generated ones), which is therefore worth running here.
+
+A set is tied to the content of the collection it was built from, and an
+experiment is never changed after it was created: for other settings change
+`experiment` and `training` and build again; the set is reused.
+
 ## How to judge an experiment
 
 `compare_holdout.py` prints the headline holdout numbers before and after, and
