@@ -201,8 +201,9 @@ for boundary handling, per-horizon metrics and interpretation. This replaces
 the previous sampled-horizon protocol. Legacy `horizon_probabilities` and
 `horizon_seed` settings are ignored by evaluation.
 `holdout.benchmark_models` selects comparisons (RWKV is always included):
-`["prophet", "naive", "chronos"]` by default; add `"timestral"`, `"timeh2o"`
-or `"holtwinters"` to include them.
+`["prophet", "naive", "chronos"]` by default; add `"chronos3"`, `"timestral"`,
+`"timeh2o"` or `"holtwinters"` to include them (`"chronos"` is Chronos-2,
+`"chronos3"` Chronos-3 small).
 `holdout.sample_percent` defaults to 100; set it to e.g. 1 for a seeded 1% sample
 of the saved holdout tables. `sample_selection.json` records the selected sources.
 All models use those same sources, origins and historical context.
@@ -310,8 +311,9 @@ device before and after timing. Prophet timing includes all covariate and
 target fits needed for the request. Downloads, model loading, parquet reads,
 shared dataframe/tensor payload construction, scoring, plotting and file writes
 are excluded. Model loading is reported separately. These are the existing
-model configurations: RWKV emits its configured quantiles, Chronos requests a
-median and Timestral and TimeH2O return their default forecast distribution. Parameter count,
+model configurations: RWKV emits its configured quantiles, Chronos-2 and
+Chronos-3 are asked for a median and Timestral and TimeH2O return their default
+forecast distribution. Parameter count,
 parameter dtype and device are reported rather than assuming equal model sizes
 or precision. No architecture or model precision was changed for this benchmark.
 
@@ -409,10 +411,36 @@ too (versions as in the `benchmarks` extra of `pyproject.toml`):
 
 ```bash
 source scripts/activate_rwkv7.sh
-python -m pip install timestral h2ofm==0.43.1
+python -m pip install timestral h2ofm==0.43.1 chronos-forecasting==3.0.0
 ```
 
 Both weights are downloaded anonymously into `.cache/huggingface` on first use.
+
+Chronos-3 small (`"chronos3"`, `amazon/chronos-3-small`, 155.6M parameters,
+Apache-2.0, released on 2026-12-04) needs version 3.0.0 of the
+`chronos-forecasting` package, which also still runs Chronos-2: on the
+processor, Chronos-2's forecasts are the same to the last digit with package
+2.3.2 and 3.0.0. Chronos-3 comes in five sizes (25M to 1.5B parameters);
+`holdout.chronos3.model_id` and `revision` choose another. How it is run:
+
+- **Like Chronos-2:** it gets the historical targets of a table together with
+  the past covariates, reads at most the context Basin reads, and every table
+  is forecast on its own (`cross_learning=False`; by default Chronos-3 lets
+  the series of one call learn from each other, which would make a forecast
+  depend on which tables share its call).
+- **Otherwise the package's own settings**, which are part of what a user of
+  the model gets, and of its latency: the forecast is averaged with the
+  forecast of the negated series (a second pass), a history of at most 1,024
+  points is forecast from a copy stretched to four times its length, a
+  forecast never goes below zero for a history that never did, and it is
+  rounded to whole numbers for a history of whole numbers.
+- **Precision:** the published weights are half precision. On a GPU the
+  package runs them as published, on a processor in single precision;
+  `holdout.chronos3.dtype` (`"float32"` or `"float16"`) overrides that. The
+  metrics report records the precision used.
+- Forecasts of a shared call and of single calls agree to rounding (3e-6 of
+  the history's standard deviation on the processor), so it is batched like
+  the other models.
 
 TimeH2O-v1 (`"timeh2o"`, 108.8M parameters, `h2ofm` package in the same
 `benchmarks` extra) is different in three ways:

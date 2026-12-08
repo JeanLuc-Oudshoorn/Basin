@@ -25,8 +25,8 @@ class FoundationBenchmarkTests(unittest.TestCase):
         # Test the fallback default, independent of the user's active model list.
         config["holdout"].pop("benchmark_models", None)
         self.assertEqual(benchmark_names(config), ["prophet", "naive", "chronos"])
-        config["holdout"]["benchmark_models"] = ["timestral", "timeh2o"]
-        self.assertEqual(benchmark_names(config), ["timestral", "timeh2o"])
+        config["holdout"]["benchmark_models"] = ["timestral", "timeh2o", "chronos3"]
+        self.assertEqual(benchmark_names(config), ["timestral", "timeh2o", "chronos3"])
         # TimesFM 3.0 was taken out of the comparison (see the stage README).
         for value in (["rwkv"], ["timesfm"], ["chronos", "chronos"], "chronos", [1]):
             with self.subTest(value=value):
@@ -98,9 +98,32 @@ class FoundationBenchmarkTests(unittest.TestCase):
         timeh2o.forecast_many.return_value = [
             SimpleNamespace(point=p.numpy()) for p in points
         ]
-        suite.models = {"chronos": chronos, "timestral": timestral, "timeh2o": timeh2o}
-        suite.options = {"chronos": {"batch_size": 32}}
+        # Chronos-3 is asked in the same way as Chronos-2.
+        chronos3 = Mock()
+        chronos3.predict_quantiles.return_value = ([], [p + 1 for p in points])
+        suite.models = {
+            "chronos": chronos,
+            "chronos3": chronos3,
+            "timestral": timestral,
+            "timeh2o": timeh2o,
+        }
+        suite.options = {"chronos": {"batch_size": 32}, "chronos3": {"batch_size": 8}}
         result = suite.predict(contexts, 16)
+        asked = chronos3.predict_quantiles.call_args
+        self.assertEqual(
+            asked.kwargs,
+            {
+                "prediction_length": 16,
+                "quantile_levels": [0.5],
+                "batch_size": 8,
+                "context_length": 2048,
+                "cross_learning": False,
+            },
+        )
+        self.assertTrue(
+            all(set(item) == {"target", "past_covariates"} for item in asked.args[0])
+        )
+        np.testing.assert_array_equal(result[1]["chronos3"], points[1].numpy() + 1)
         kwargs = chronos.predict_quantiles.call_args.kwargs
         self.assertFalse(kwargs["cross_learning"])
         self.assertEqual(kwargs["context_length"], 2048)
@@ -112,7 +135,9 @@ class FoundationBenchmarkTests(unittest.TestCase):
         for context, saved in zip(contexts, original):
             for key in context:
                 torch.testing.assert_close(context[key], saved[key])
-        self.assertEqual(set(result[0]), {"chronos", "timestral", "timeh2o"})
+        self.assertEqual(
+            set(result[0]), {"chronos", "chronos3", "timestral", "timeh2o"}
+        )
         # Timestral gets both tables in one call; the shorter history is
         # padded on the left with missing values, covariates included.
         call = timestral.forecast.call_args
