@@ -1,16 +1,29 @@
 """Bounded batching of independent forecast contexts; no recurrent state reuse."""
 
 import torch
+from guardrails import guard
 from torch.nn import functional as F
 
 
+def bounded(model, quantiles, context, guarded):
+    """The quantiles kept within reach of the history the model read (guardrails)."""
+    if not guarded:
+        return quantiles
+    history = context["context"][0, :, -model.config.context_length :].cpu()
+    return guard(quantiles, history)
+
+
 @torch.inference_mode()
-def forecast_contexts(model, contexts, batch_size=5, *, prediction_patches=1):
+def forecast_contexts(
+    model, contexts, batch_size=5, *, prediction_patches=1, guarded=True
+):
     """Yield CPU quantiles in input order for contexts with matching variable roles.
 
     Context tensors are prepared on CPU. Padding is on the right after each
     independently normalized sequence. Gather each real final token before the
     forecast head, so another context's padding never changes its forecast.
+    With `guarded` each forecast is bounded by its own target history
+    (`guardrails.guard`): within one range of it, and of its sign.
     """
     if (
         isinstance(batch_size, bool)
@@ -33,7 +46,7 @@ def forecast_contexts(model, contexts, batch_size=5, *, prediction_patches=1):
             # horizon; never silently change the benchmark request for them.
             for context in contexts:
                 inputs = {k: v.to(device) for k, v in context.items() if v is not None}
-                yield (
+                quantiles = (
                     model.forecast(
                         horizon=prediction_patches * model.config.patch_size, **inputs
                     )
@@ -41,6 +54,7 @@ def forecast_contexts(model, contexts, batch_size=5, *, prediction_patches=1):
                     .float()
                     .cpu()
                 )
+                yield bounded(model, quantiles, context, guarded)
             return
         for start in range(0, len(contexts), batch_size):
             chunk = contexts[start : start + batch_size]
@@ -80,7 +94,7 @@ def forecast_contexts(model, contexts, batch_size=5, *, prediction_patches=1):
                 quantiles = output.quantiles.float().cpu()
             if not torch.isfinite(quantiles).all():
                 raise FloatingPointError("Nonfinite forecast quantiles")
-            for value in quantiles:
-                yield value
+            for value, context in zip(quantiles, chunk):
+                yield bounded(model, value, context, guarded)
     finally:
         model.train(was_training)
