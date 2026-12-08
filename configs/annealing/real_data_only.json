@@ -1,6 +1,6 @@
 {
-  "experiment": "real_v5_only_lr9e-5",
-  "description": "Annealing on real recorded series only (collection real_v5): no generated tables and no basic shapes.",
+  "experiment": "real_v5_all_lr9e-5",
+  "description": "Annealing on real recorded series only (collection real_v5): no generated tables and no basic shapes. Every table is trained on, also the ones the checks use.",
   "base_config": "configs/config.json",
   "set": {
     "name": "real_v5_only",
@@ -17,6 +17,7 @@
   },
   "training": {
     "learning_rate": 9e-05,
-    "epochs": 4
+    "epochs": 4,
+    "train_on_all_tables": true
   }
 }

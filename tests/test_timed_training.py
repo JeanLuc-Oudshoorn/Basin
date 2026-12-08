@@ -157,6 +157,33 @@ class TimedTrainingTests(unittest.TestCase):
                 run_training(parts, Clock())
             self.assertFalse((Path(temporary) / "latest_checkpoint.pt").exists())
 
+    def test_training_on_all_tables_checks_in_sample_and_exports_the_final_weights(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            parts = setup(root)
+            parts[2][0]["source"] = parts[1][0]["source"]
+            parts[3]["training"]["train_on_all_tables"] = True
+            _, summary, _ = run_training(parts, Clock())
+            history = json.loads((root / "validation_history.json").read_text())
+            self.assertTrue(history)
+            self.assertTrue(all(row["in_sample"] for row in history))
+            self.assertFalse(any(row["dataset_disjoint"] for row in history))
+            # Whichever check scored best, the run exports where it ended.
+            self.assertEqual(summary["completed_updates"], 6)
+            self.assertEqual(summary["exported_step"], 6)
+            self.assertEqual(
+                summary["exported_validation_status"], "final_weights_in_sample_checks"
+            )
+            saved = torch.load(root / "latest_checkpoint.pt", weights_only=True)
+            self.assertEqual(saved["best_step"], 6)
+            # The same folder is not continued as a run that keeps them apart.
+            again = setup(root)
+            again[3]["training"]["steps"] = 8
+            with self.assertRaises(ValueError):
+                run_training(again, Clock())
+
     def test_old_in_sample_checkpoint_cannot_silently_resume(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

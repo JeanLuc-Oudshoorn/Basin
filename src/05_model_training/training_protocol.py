@@ -89,6 +89,19 @@ def holdout_request(config):
     return None, fraction
 
 
+def train_on_all_tables(config):
+    """Whether the validation and test tables are trained on as well.
+
+    For a short phase on a small set (annealing on real series), where every
+    table counts. The checks then measure tables the model has seen: they show
+    that training runs, not how well it forecasts unseen tables.
+    """
+    chosen = config["training"].get("train_on_all_tables", False)
+    if not isinstance(chosen, bool):
+        raise ValueError("training.train_on_all_tables must be boolean")
+    return chosen
+
+
 def split_datasets(records, config):
     """Split whole admitted sources, never windows from the same source."""
     from augmentation_families import POLICY, excluded_evaluation_sources
@@ -158,9 +171,11 @@ def split_datasets(records, config):
             s,
         ),
     )
+    everything = train_on_all_tables(config)
     test_sources = set(ranked)
     train_sources = set(sources)
-    train_sources.difference_update(test_sources)
+    if not everything:
+        train_sources.difference_update(test_sources)
     independent_sources.difference_update(test_sources)
     independent_train_sources = independent_sources
     sampled = config["data"].get("validation_policy") == "sampled_training_origins"
@@ -180,7 +195,8 @@ def split_datasets(records, config):
             max_tables=len(train_sources) - 1,
         )
         validation_sources = {r["source"] for r in selected}
-        train_sources -= validation_sources
+        if not everything:
+            train_sources -= validation_sources
     del source_rows, independent_train_sources, ranked, independent_sources
     logger.info(
         "Split startup: selecting training/evaluation windows from metadata (no embeddings computed)"
@@ -251,6 +267,7 @@ def split_datasets(records, config):
         "excluded_short_sources": sorted(short_sources),
         "validation": f"last {config['data']['horizon'] // patch} full tokens of each training table; never used as gradient labels",
         "test": "after final optimizer update only; expanding actual context from two tokens",
+        "train_on_all_tables": everything,
     }
     if sampled:
         from rolling_validation import select_validation_origins
@@ -261,7 +278,7 @@ def split_datasets(records, config):
         validation_sources = {r["source"] for r in validation}
         if (
             not train
-            or train_sources & validation_sources
+            or (not everything and train_sources & validation_sources)
             or test_sources & validation_sources
         ):
             raise ValueError(
@@ -276,6 +293,11 @@ def split_datasets(records, config):
             f"dataset-disjoint: fixed reserved tables at five complete {sampling['forecast_tokens']}-token forecast origins; no windows or labels from these tables enter gradient training"
         )
         audit["validation_sampling"] = sampling
+    if everything:
+        audit["validation"] = (
+            "in-sample (training.train_on_all_tables): the validation and "
+            "test tables are trained on like every other table"
+        )
     logger.info(
         "Dataset split: seed={} eligible={} train_tables={} test_tables={} train_windows={} excluded_short={}",
         config["seed"],
