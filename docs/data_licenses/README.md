@@ -468,6 +468,7 @@ Read by `real_data_tables.py` since that day:
 | Si IGBT under power cycling | CORA Dataverse, doi:10.34810/DATA3204 (0.3 GB) | CC BY 4.0 (record and Readme) | three power transistors switched on and off until failure: temperatures twice a second, voltage and current 50 times a second | `igbt_power_cycling` |
 | Five-axis CNC milling with changeovers | Zenodo 15735480, version 1.0.1 (79 MB) | CC BY 4.0 | a milling machine's drive readings once a second on three days | `cnc_changeovers` |
 | Ball bearings run to failure | Zenodo 10868257 (152 GB; a few MB read) | CC BY 4.0 | 17 bearings: temperatures, load and speed at each vibration snapshot | `paderborn_bearing` |
+| Milling with varying tool wear | Mendeley Data zpxs87bjt8, version 3 (10.6 GB, 6,418 files) | CC BY 4.0 | nine end mills worn to the end of their life on three milling centres: drive signals 500 times a second, cutting forces 25,000 times a second, flank wear per run | `hannover_milling` |
 
 - **The IGBT set is not NASA's.** The benchmark's `igbt_aging` is NASA's
   thermal overstress of other devices; this is a rig of the Universitat
@@ -479,11 +480,16 @@ Read by `real_data_tables.py` since that day:
   snapshots (1.4 to 3.6 MB each, 95,660 of them) were left where they are.
   Zenodo record 10805043 is an earlier, partial upload of the same set.
 
+- **The Hannover milling set is not NASA's.** The benchmark's `milling` is
+  the NASA and UC Berkeley experiment on a Matsuura machine; this is an
+  experiment of Leibniz University Hannover of 2023 on other machines,
+  tools and material. Every file was checked against the size and SHA-256
+  the repository states.
+
 Checked and still to fetch (all CC BY 4.0, all new to the collection):
 
 | Dataset | Where | Size | Note |
 |---|---|---|---|
-| Milling with varying tool wear, Hannover | Mendeley Data zpxs87bjt8, version 3 | 10.6 GB, 6,418 files | nine tools worn to the end of their life; not the NASA milling data |
 | Cyclic ageing of 48 NMC cells, RWTH Aachen | doi:10.18154/RWTH-2021-04545 | 5.4 GB | the publisher's pages refuse scripted downloads |
 | Drive-cycle ageing of 28 NCA cells, RWTH Aachen | doi:10.18154/RWTH-2021-02814 | 8.8 GB | as above |
 | Battery ageing of 228 cells, KIT | doi:10.35097/kww7jv8ajuvchcah | 81.9 GB in one archive | the compact logs (about 5 GB) would be enough; download asks for a browser |

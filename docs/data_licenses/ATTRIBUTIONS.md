@@ -364,6 +364,11 @@ speed conditions.** Aimiyekagbon, O.K., Chair of Dynamics and Mechatronics
 <https://doi.org/10.5281/zenodo.10868257>. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 Only the temperatures and operating conditions per snapshot are used.
 
+**Multivariate time series data of milling processes with varying tool wear
+and machine tools.** Stiehl, T., Leibniz University Hannover (2023). Mendeley
+Data, version 3. <https://doi.org/10.17632/zpxs87bjt8.3>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Not used unless asked for
 
 These sources are on disk and can be read, but are left out of a collection

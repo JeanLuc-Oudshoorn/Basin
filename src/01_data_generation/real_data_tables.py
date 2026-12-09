@@ -162,6 +162,10 @@ CNC_READINGS = re.compile(
 )
 CNC_SETTINGS = re.compile(r"-axis_position_MCS$")
 PADERBORN_PAUSE = 60.0  # seconds; the rig takes a snapshot every 12 to 23
+HANNOVER_FILE = re.compile(r"M(\d+)T(\d+)R(\d+)C(\d+)VB(\d+)\.h5")
+HANNOVER_RUNS = 40  # per tool, of its runs as the machine control recorded them
+HANNOVER_FORCE_RUNS = 20  # per tool, of its runs as the dynamometer recorded them
+HANNOVER_FORCE_PIECES = 3  # per such run, from the part in which the tool cuts
 MEX_READ = ("@influx", "@ftl")  # sunlight on the sides, pointing flags
 # Partial discharge of paper insulation: the features read per window. Left
 # out: the life labels, and features that are another one in different units
@@ -1967,6 +1971,97 @@ def paderborn_bearing(public):
                 )
 
 
+def hannover_milling(public):
+    """Nine end mills worn to the end of their life on three milling centres (Hannover).
+
+    A file is one run: a cut of four and a half seconds along a block of cast
+    iron, named after the machine, the tool, the run, the tool's contact time
+    so far and the flank wear measured under a microscope. A tool makes 560
+    to 928 runs. A tool is read three ways: some runs, evenly spread over its
+    life, as the machine control recorded them, 500 values a second (torque
+    or force of the spindle and the feed drives, position error of two axes;
+    the tool's position goes with them as a covariate only); from fewer runs,
+    pieces of the cutting forces as a dynamometer recorded them, 25,000
+    values a second (the spindle turns once in 188 rows, a cutting edge
+    passes every 47); and one row per run, in which the wear shows over the
+    life: the flank wear, the mean of each drive's torque or force, the
+    spread of each position error, and the mean and spread of each cutting
+    force, all over the middle half of the run, where the tool is in the cut.
+    The contact time goes with them as a covariate only. A run whose file is
+    missing is a row without values.
+    """
+    import h5py
+
+    def signals(group, clock):
+        found = {
+            key.replace("_", " "): item[()].ravel().astype(np.float64)
+            for key, item in group.items()
+            if key != clock
+        }
+        rows = min(len(v) for v in found.values())
+        return {key: v[:rows] for key, v in found.items()}
+
+    def middle(signal):
+        return signal[len(signal) // 4 : 3 * len(signal) // 4]
+
+    tools = {}
+    for file in sorted((public / "hannover_milling_tool_wear").glob("M*T*R*.h5")):
+        match = HANNOVER_FILE.fullmatch(file.name)
+        if match:
+            machine, tool, run, minutes, wear = map(int, match.groups())
+            tools.setdefault((machine, tool), {})[run] = (file, minutes, wear)
+    for (machine, tool), runs in sorted(tools.items()):
+        name = f"M{machine}T{tool}"
+        as_recorded = set(_spread(sorted(runs), HANNOVER_RUNS))
+        with_forces = set(_spread(sorted(runs), HANNOVER_FORCE_RUNS))
+        life = {}
+        for run in sorted(runs):
+            file, minutes, wear = runs[run]
+            with h5py.File(file, "r") as content:
+                drives = signals(content["signals_machine"], "time_machine")
+                forces = signals(content["signals_sensor"], "time_sensor")
+            positions = [key for key in drives if key.startswith("tool position")]
+            row = {"flank wear": float(wear)}
+            for key, signal in drives.items():
+                if key.startswith("position control deviation"):
+                    row[f"{key} spread"] = middle(signal).std()
+                elif key not in positions:
+                    row[f"{key} mean"] = middle(signal).mean()
+            for key, signal in forces.items():
+                row[f"{key} mean"] = middle(signal).mean()
+                row[f"{key} spread"] = middle(signal).std()
+            row["tool contact time"] = float(minutes)
+            life[run] = row
+            if run in as_recorded:
+                yield Stretch(
+                    "hannover_milling",
+                    f"{name}/R{run}/drives",
+                    list(drives),
+                    np.column_stack(list(drives.values())),
+                    covariate_only=frozenset(positions),
+                )
+            if run in with_forces:
+                whole = np.column_stack(list(forces.values()))
+                # The tool enters the block in the first fifth of a run and
+                # leaves it in the last.
+                yield from spread_pieces(
+                    "hannover_milling",
+                    f"{name}/R{run}/forces",
+                    list(forces),
+                    whole[len(whole) // 5 : 4 * len(whole) // 5],
+                    HANNOVER_FORCE_PIECES,
+                )
+        life = pd.DataFrame.from_dict(life, orient="index")
+        life = life.reindex(range(1, int(life.index.max()) + 1))
+        yield Stretch(
+            "hannover_milling",
+            f"{name}/runs",
+            list(life.columns),
+            life.to_numpy(dtype=np.float64),
+            covariate_only=frozenset({"tool contact time"}),
+        )
+
+
 def cnc_changeovers(public):
     """A five-axis milling machine through production and changeovers (THWS).
 
@@ -2429,6 +2524,7 @@ def sources(public=None, ind_eval_folder=None, caster_folder=None):
         "igbt_power_cycling": lambda: igbt_power_cycling(public),
         "cnc_changeovers": lambda: cnc_changeovers(public),
         "paderborn_bearing": lambda: paderborn_bearing(public),
+        "hannover_milling": lambda: hannover_milling(public),
         "metropt2": lambda: metropt2(public),
         "aventa_turbine": lambda: aventa_turbine(public),
         "refinery_compressor": lambda: refinery_compressor(public),

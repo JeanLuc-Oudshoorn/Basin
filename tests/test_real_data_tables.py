@@ -575,6 +575,89 @@ class SpacecraftAndBuildingTests(unittest.TestCase):
         self.assertEqual(found[0].covariate_only, frozenset({"X-axis_position_MCS"}))
         np.testing.assert_array_equal(found[1].values[:, 2], np.arange(300, 450) * 6.0)
 
+    def test_a_worn_tool_is_read_run_by_run_and_over_its_life(self):
+        import h5py
+
+        def run_file(folder, run, minutes, wear):
+            name = f"M2T4R{run}C{minutes}VB{wear}.h5"
+            with h5py.File(folder / name, "w") as content:
+                drives = content.create_group("signals_machine")
+                rows = np.arange(400, dtype=np.float32)[None]
+                drives["time_machine"] = rows * 0.002
+                drives["torque_spindle"] = rows * 0 + run + np.sin(rows)
+                drives["force_axis_x"] = rows * 2.0
+                drives["position_control_deviation_axis_x"] = np.sin(rows) * run
+                drives["tool_position_y"] = rows * 0.25
+                forces = content.create_group("signals_sensor")
+                fast = np.arange(2000, dtype=np.float32)[None]
+                forces["time_sensor"] = fast * 0.00004
+                forces["force_sensor_x"] = fast * 1.0
+                forces["force_sensor_y"] = fast * 0 + 10.0 * run
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(real, "HANNOVER_RUNS", 2),
+            patch.object(real, "HANNOVER_FORCE_RUNS", 1),
+        ):
+            data = Path(folder) / "hannover_milling_tool_wear"
+            data.mkdir()
+            for run, minutes, wear in ((1, 11, 3), (2, 15, 3), (4, 23, 5), (5, 27, 6)):
+                run_file(data, run, minutes, wear)
+            (data / "filelist.csv").write_text("filename", encoding="utf-8")
+            (data / "M2T4R3 copy.h5").write_text("not a run", encoding="utf-8")
+            found = list(real.hannover_milling(Path(folder)))
+        self.assertEqual(
+            [(s.name, s.values.shape) for s in found],
+            [
+                ("M2T4/R1/drives", (400, 4)),
+                ("M2T4/R1/forces@0", (1200, 2)),
+                ("M2T4/R5/drives", (400, 4)),
+                ("M2T4/runs", (5, 9)),
+            ],
+        )
+        self.assertEqual(
+            found[0].channels,
+            [
+                "force axis x",
+                "position control deviation axis x",
+                "tool position y",
+                "torque spindle",
+            ],
+        )
+        self.assertEqual(found[0].covariate_only, frozenset({"tool position y"}))
+        np.testing.assert_array_equal(found[0].values[:, 2], np.arange(400) * 0.25)
+        # The cutting forces are read from the part in which the tool cuts.
+        np.testing.assert_array_equal(found[1].values[:, 0], np.arange(400, 1600))
+        life = found[3]
+        self.assertEqual(
+            life.channels,
+            [
+                "flank wear",
+                "force axis x mean",
+                "position control deviation axis x spread",
+                "torque spindle mean",
+                "force sensor x mean",
+                "force sensor x spread",
+                "force sensor y mean",
+                "force sensor y spread",
+                "tool contact time",
+            ],
+        )
+        self.assertEqual(life.covariate_only, frozenset({"tool contact time"}))
+        column = dict(zip(life.channels, life.values.T))
+        np.testing.assert_array_equal(column["flank wear"][[0, 1, 3, 4]], [3, 3, 5, 6])
+        np.testing.assert_array_equal(
+            column["tool contact time"][[0, 1, 3, 4]], [11, 15, 23, 27]
+        )
+        self.assertTrue(np.isnan(life.values[2]).all())  # run 3 has no file
+        # Rows 100 to 299 of the drives, rows 500 to 1,499 of the forces.
+        np.testing.assert_allclose(column["force axis x mean"][0], 399.0)
+        np.testing.assert_allclose(column["force sensor x mean"][4], 999.5)
+        np.testing.assert_allclose(column["force sensor y mean"][[0, 4]], [10, 50])
+        np.testing.assert_allclose(column["force sensor y spread"][0], 0.0)
+        spread = column["position control deviation axis x spread"]
+        np.testing.assert_allclose(spread[4], 5 * spread[0], rtol=1e-5)
+
     def test_the_channels_of_a_mission_are_put_on_even_grids(self):
         import io
         import pickle  # nosec B403 - the test pickles its own tables
