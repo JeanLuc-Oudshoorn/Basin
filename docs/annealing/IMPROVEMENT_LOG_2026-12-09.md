@@ -6,6 +6,9 @@ recorded tables, built to resemble the NASA benchmark; see
 Every decision below was taken on the development set. The NASA benchmark
 was looked at once, at the end, with the candidates already fixed.
 
+The day after, the development set was given a long-history part and the
+work went on with it; that is the section "Long histories" below.
+
 How the tables, recipes and tools work is in
 [src/10_annealing/README.md](../../src/10_annealing/README.md). This page is
 the record: what was tried, in which order, and what came of it.
@@ -93,6 +96,7 @@ way" is `average_weights.py`: the weights between the start and the run.
 | 9 | 12,000 level shifts (the set of trial 5) | round 2 | 0.703 / 0.544 / 0.767 / 32; at 50%: 0.701 / 0.541 / 0.763 / 38 | yes, `803315d` |
 | 10 | 8,000 level shifts and 6,000 tables of short dips that come back | round 2 | 0.709 / 0.553 / 0.773 / 22; at 50%: 0.702 / 0.540 / 0.766 / 35; at 30%: 0.700 / 0.539 / 0.763 / 40 | no: the same as trial 9 within noise |
 | 11 | 9,000 repeating programmes and 8,000 level shifts in one set | round 2 | 0.706 / 0.548 / 0.768 / 29; at 50%: 0.700 / 0.540 / 0.764 / 36 | no: the same as trial 9 within chance (see below) |
+| 12 | 10,000 full-length tables of cycles up to 1,832 rows long, with the earlier tables | round 2 | 0.706 / 0.547 / 0.768 / 32; at 50%: 0.701 / 0.540 / 0.763 / 42 | no: see "Long histories" |
 
 Tried without training, on the forecasts or the inputs:
 
@@ -110,6 +114,8 @@ Tried without training, on the forecasts or the inputs:
 | Adding to the forecast the error Basin made when forecasting the end of the history from 16 to 112 points earlier | worse at every share (a quarter of the error from 16 points earlier: 0.705) | no |
 | Scaling the forecast's move away from the last value by how much of such a move came true at the end of the history | 0.701 to 0.703, median case 0.764 to 0.780; fewer run off | no |
 | The forecast's move away from the last value made 2% to 10% larger, or 5% smaller | worse (0.702 to 0.722) | no |
+| Where the history repeats with a period, the forecast replaced by the repeat (the mean of the points one, two and three periods back) | 0.7005 to 0.7006 where the repeat is used on few cases, worse on more | no |
+| The same repeat blended into Basin's forecast at 25% or 50% | worse at every rule (0.701 to 0.765) | no |
 | A reach of the guardrails that lets a slope already under way continue | nMASE 0.0002 to 0.0006 and nCRPS 0.0004 to 0.0006 better on each of four sets of weights | no: too small here (see "The guardrails, rule by rule") |
 
 ## What was learned
@@ -249,6 +255,139 @@ little to adopt on its own. It is the natural thing to try for the NASA
 group that the guardrails make worse (`igbt_aging`, signals that drift
 beyond the range of their history), but looking there is a decision about
 the benchmark and was left open.
+
+## Long histories
+
+**The gap in the development set.** 623 NASA cases have 2,048 points of
+history. The development set gave the 931 real tables chosen for them at
+most 1,024 points, because no real table is longer than 2,056 rows and a
+case needs 112 more to forecast. Many real tables are adjacent pieces of one
+longer recording (same stretch and outcome in `tables.parquet`, `first_row`
+following on), so a table joined to the piece before it gives the full
+2,048 points.
+
+**The long part.** `src/13_dataset_similarity/development_long.py` gives
+every NASA case with 2,048 points a real table of its own among the 35,030
+that can give 1,936 points or more, and another among the 12,025 that can
+give 2,048, chosen as the development set chooses (smallest total distance
+over the 56 descriptors, no table twice). 873 cases come of it, 552 with
+2,048 points and 321 with 1,936, written to
+`data/05_benchmarks/development_real_v5_long`. Version 2 of the development
+set is the 8,125 cases without those 931, plus these 873: 8,067 cases, with
+history lengths about as often as in the NASA cases. 363 of the 873 have no
+covariates (42%, against 16% before and hardly any on NASA); the choice of
+tables was left as it is and the cases with covariates are scored apart.
+
+| Model | Version 2: nMASE | Median case | Long part: nMASE | nCRPS | Median case |
+|---|---|---|---|---|---|
+| Chronos-3 small | 0.705 | 0.745 | 0.647 | 0.537 | 0.715 |
+| **Basin, round 2, 50% of the way to the level-shift run** | **0.708** | **0.764** | **0.677** | **0.566** | **0.759** |
+| Basin, round 2 | 0.709 | 0.766 | 0.681 | 0.570 | 0.763 |
+| TimeH2O | 0.711 | 0.757 | 0.649 | 0.541 | 0.702 |
+| Timestral | 0.712 | 0.751 | 0.653 | 0.538 | 0.713 |
+| Basin, round 1 line | 0.718 | 0.777 | 0.705 | 0.578 | 0.765 |
+| Basin, round 1 | 0.728 | 0.788 | 0.744 | 0.632 | 0.780 |
+| Chronos-2 | 0.733 | 0.779 | 0.733 | 0.605 | 0.780 |
+
+On the long part Basin trails the three by 0.025 to 0.03 in nMASE and by
+about 0.05 in the median case: the picture of the NASA benchmark, which the
+development set did not show before. Round 2 closed most of what round 1
+left there (0.744 to 0.681); the fine-tuned weights add little. By source
+the distance is largest in electricity meters (Basin's error 1.19 times the
+others'), a battery source and the hydraulic rig (programmes about 1,000
+points long, of which the others forecast the next move and Basin holds the
+level), a rolling mill and tool vibration.
+
+**The same cases from shorter and longer histories.** 3,163 development
+cases whose table holds 1,936 points before the forecast, the target only:
+
+| History | Basin (best) | Timestral | Chronos-3 | TimeH2O |
+|---|---|---|---|---|
+| 256 points | 0.702 | 0.690 | 0.713 | 0.698 |
+| 512 | 0.617 | 0.632 | 0.623 | 0.636 |
+| 1,024 | 0.572 | 0.556 | 0.562 | 0.575 |
+| 1,936 | 0.545 | 0.509 | 0.516 | 0.510 |
+
+Every model gains from more history; Basin gains least beyond 1,024 points
+(error at 1,936 over error at 1,024: 0.965, the others 0.93 to 0.95). Over
+half of its distance at 1,936 points is in the 377 cases where the longer
+history cuts the others' error by a fifth or more.
+
+**What was ruled out.** In training a table is one chunk of at most 128
+patches and one more to forecast, and leads beyond the chunk are masked: at
+123 to 128 patches of history (1,953 to 2,048 points) the forecast beyond
+its first points was never trained. On 2,000 made-up series of 2,160 points
+this does no harm: Basin's error from 2,048 points is 0.989 of its error
+from 1,936, block by block of the forecast. The drift of the mean and
+spread each patch is standardised with (the model is not told either) does
+not explain the inexactness below.
+
+**How far back a model copies.** Made-up series that repeat a random
+programme of levels and ramps exactly; error over naive's with 1,936 points
+of history (copying the values one period back gives 0.02 to 0.08):
+
+| Period (points) | Basin, round 1 | Basin, round 2 | After trial 12 | Timestral | Chronos-3 | TimeH2O |
+|---|---|---|---|---|---|---|
+| 150 | 0.10 | 0.09 | 0.09 | 0.02 | 0.02 | 0.02 |
+| 450 | 0.28 | 0.12 | 0.11 | 0.04 | 0.04 | 0.03 |
+| 900 | 0.62 | 0.12 | 0.11 | 0.06 | 0.05 | 0.06 |
+| 1,050 | 0.89 | 0.24 | 0.18 | 0.33 | 0.10 | 0.38 |
+| 1,200 | 0.92 | 0.29 | 0.22 | 0.34 | 0.06 | 0.29 |
+| 1,350 | 0.94 | 0.48 | 0.35 | 0.51 | 0.27 | 0.54 |
+| 1,500 | 1.05 | 0.77 | 0.47 | 0.60 | 0.24 | 0.65 |
+| 1,800 | 0.95 | 0.79 | 0.70 | 0.88 | 0.86 | 0.91 |
+
+Two things show. Within 900 points Basin copies, since round 2, but three
+to four times less exactly than the other three, at the first forecast
+points as at the last, on level stretches as at jumps; cycle tables in a
+fine-tune do not change that (0.089 to 0.086 at 150 points). Beyond 1,000
+points, longer than any cycle of the generator, round 2 copies about as
+well as Timestral and TimeH2O and only Chronos-3 does better. The configured
+context lengths are 2,048 points for Basin, 8,192 for Chronos-2, 16,384 for
+TimeH2O and 32,768 for Timestral and for Chronos-3: a long context is not
+enough for it. The level-shift run lost some of this copying (0.38 and 0.81
+at 1,200 and 1,350 points for the best weights), which the development set
+without its long part could not show.
+
+**Trial 12** put 10,000 full-length tables of cycles up to 1,832 rows long
+in the set (a third read with heavy noise), from round 2. The copying
+beyond 1,000 points improved (the table above). The real cases did not: on
+version 2 the weights 50% of the way score 0.7085 against 0.7078 for the
+best, on the long part 0.681 against 0.677 (difference 0.004, between
+-0.006 and 0.013 over draws of the cases). By source the battery programmes
+got better (their distance halved) and two other sources got worse by as
+much. The run was stopped at this first check and its code not kept.
+
+**Read from this:** what Basin lacks on long real histories is not the
+reach of its copying. A training run with a longer context would buy that
+reach more cheaply than trial 12 did, and neither benchmark has a history
+over 2,048 points to use it on; it was not tried.
+
+**The inexact copying is not a matter of training or of arithmetic.**
+
+- Trial 13 (a test, not a candidate) trained one epoch on 30,000 repeating
+  programmes read without any noise and on nothing else. The error on the
+  exact programmes went from 0.089, 0.116 and 0.123 (periods 150, 450 and
+  900) to 0.084, 0.110 and 0.108; the others stand at 0.02 to 0.06.
+- The round-2 weights were run four ways on 180 exact programmes and 120
+  clean cycles: on the 16-bit kernels they were trained with, and with
+  pure-PyTorch blocks in 16, 32 and 64 bits. Error over naive's: 0.1139,
+  0.1143, 0.1144, 0.1144 on the programmes and 0.0985, 0.0983, 0.0983,
+  0.0983 on the cycles. The forecasts differ between precisions by 0.003 of
+  a series' spread; the error is 0.04 to 0.06 of it.
+- A period that is a whole number of 16-point patches is copied no more
+  exactly than one that is not (0.058 to 0.113 against 0.055 to 0.097), so
+  it is not the shifting of values within a patch.
+- With the six temporal attention layers switched off the copying is gone
+  (0.41 to 0.85 at every period): the look-up runs through them, not
+  through the recurrent blocks.
+
+Where the history does not repeat exactly, which is nearly all real data,
+this exactness matters less: a rule that forecasts the repeat itself, or
+blends it in, gains nothing on the development set (see the table of things
+tried without training). It shows in the easiest real cases: on the long
+part, in the 50 cases the others forecast best, Basin's error is three
+times theirs.
 
 ## Which weights to use
 
