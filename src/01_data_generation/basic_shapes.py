@@ -187,16 +187,19 @@ def _nesting(rng, inner, count):
     return kind, lambda short, long, index: short * (floor + (1 - floor) * slow(long))
 
 
-def cycle_values(rows, rng):
+def cycle_values(rows, rng, longest=None):
     """A shape that repeats exactly, at least twice, and what describes it.
 
     `period` in the description is the number of rows after which the values
     repeat. In a nested table that is the long cycle, which holds a whole
-    number of short ones (`inner_period`).
+    number of short ones (`inner_period`). `longest` lifts the limit on the
+    period (LONGEST_CYCLE rows, and half of the table): with a longer one the
+    table holds the shape less than twice.
     """
     level = _level(rng)
     size = _size(rng, -1, 2.5)
-    longest = min(LONGEST_CYCLE, rows // 2)
+    if longest is None:
+        longest = min(LONGEST_CYCLE, rows // 2)
     # Half of the cycles are long ones, which a model sees only a few times
     # in its context; the others have any length.
     if rng.random() < 0.5:

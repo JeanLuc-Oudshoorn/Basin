@@ -4,8 +4,11 @@ import sys
 from pathlib import Path
 
 # User settings (one fresh structural causal model per table).
-NUM_TABLES = 6_500_000
-SEED = 7  # Use None for a fresh random seed each execution.
+NUM_TABLES = 1_500_000
+# Use None for a fresh random seed each execution. A seed with unchanged
+# settings writes the same tables again: 7 made the corpus of 2026-12-03
+# (pre-training round 2), 8 the one of 2026-12-09 (round 3).
+SEED = 8
 OUTPUT_DIR = Path(__file__).resolve().parents[2] / "data" / "01_generated"
 MIN_ROWS = 112
 MAX_ROWS = 2056  # Inclusive.
@@ -290,10 +293,21 @@ BASIC_FLAT_TABLES = 200  # A level line.
 BASIC_SLOPE_TABLES = 800  # A straight line at a slope, half up and half down.
 BASIC_STEP_TABLES = 2000  # A level line with one jump, up and down in turn.
 BASIC_CYCLE_TABLES = 20000  # One shape repeated exactly, 8 to 1,000 rows long.
+# Tables of processes the causal model does not make either, again a fixed
+# number per run on top of NUM_TABLES (process_curves.py). Unlike the basic
+# shapes they are read as a sensor reads them and can have covariates. On the
+# development set a short fine-tune on the first two took away forecasts that
+# fell back to an old level (docs/annealing/IMPROVEMENT_LOG_2026-12-09.md);
+# the third lets a table show a repeat from more than 1,000 rows back.
+# 0 writes none.
+PROCESS_CURVE_TABLES = 60000  # One-way processes: they charge, wear, fill, settle.
+LEVEL_SHIFT_TABLES = 60000  # Levels that shift now and then and stay.
+LONG_CYCLE_TABLES = 15000  # Full-length tables of one cycle up to 1,832 rows long.
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from basic_shapes import write_run_tables
+from process_curves import write_run_tables as write_process_tables
 from scm_generator import OperationalSCMGenerator
 
 
@@ -304,6 +318,15 @@ def basic_table_counts():
         "slope": BASIC_SLOPE_TABLES,
         "step": BASIC_STEP_TABLES,
         "cycle": BASIC_CYCLE_TABLES,
+    }
+
+
+def process_table_counts():
+    """How many tables of each process of process_curves.py a run writes."""
+    return {
+        "curve": PROCESS_CURVE_TABLES,
+        "shift": LEVEL_SHIFT_TABLES,
+        "long_cycle": LONG_CYCLE_TABLES,
     }
 
 
@@ -420,6 +443,13 @@ def main():
     run_id = paths[0].name.split("_")[1]
     basic = write_run_tables(paths[0].parent, basic_table_counts(), SEED, run_id)
     print(f"Saved {len(basic)} tables of basic shapes under {paths[0].parent}")
+    processes = write_process_tables(
+        paths[0].parent, process_table_counts(), SEED, run_id
+    )
+    print(
+        f"Saved {len(processes)} tables of one-way processes, level shifts and "
+        f"long cycles under {paths[0].parent}"
+    )
 
 
 if __name__ == "__main__":

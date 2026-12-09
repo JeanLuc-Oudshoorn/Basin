@@ -1,11 +1,13 @@
 """Tables of processes that move in one direction for a long time."""
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src/01_data_generation"))
@@ -135,6 +137,67 @@ class ProcessCurveTests(unittest.TestCase):
         again, _ = curves.cycle_table(np.random.default_rng([7, 1]))
         first, _ = curves.cycle_table(np.random.default_rng([7, 1]))
         self.assertTrue(first.equals(again))
+
+    def test_a_long_cycle_table_is_full_length_with_periods_beyond_1000_rows(self):
+        periods, noisy = [], 0
+        for number in range(200):
+            frame, description = curves.long_cycle_table(
+                np.random.default_rng([5, number])
+            )
+            self.assertEqual(len(frame), curves.MAX_ROWS)
+            self.assertEqual(description["process"], "long_cycle")
+            self.assertTrue(np.isfinite(frame.to_numpy(dtype=float)).all())
+            self.assertLessEqual(description["period"], curves.LONGEST_LONG_CYCLE)
+            periods.append(description["period"])
+            noisy += "noise" in description
+        self.assertGreater(sum(p > 1000 for p in periods), 40)
+        self.assertGreater(sum(p <= 1000 for p in periods), 40)
+        self.assertTrue(20 < noisy < 100)
+        again, _ = curves.long_cycle_table(np.random.default_rng([5, 3]))
+        first, _ = curves.long_cycle_table(np.random.default_rng([5, 3]))
+        self.assertTrue(first.equals(again))
+
+    def test_a_generation_run_gets_its_process_tables(self):
+        counts = {"curve": 3, "shift": 2, "long_cycle": 2}
+        with (
+            tempfile.TemporaryDirectory() as first,
+            tempfile.TemporaryDirectory() as second,
+        ):
+            paths = curves.write_run_tables(first, counts, 7, "abc")
+            self.assertEqual(
+                [path.name for path in paths],
+                [
+                    "table_abc_process_curve_000000",
+                    "table_abc_process_curve_000001",
+                    "table_abc_process_curve_000002",
+                    "table_abc_process_shift_000000",
+                    "table_abc_process_shift_000001",
+                    "table_abc_process_long_cycle_000000",
+                    "table_abc_process_long_cycle_000001",
+                ],
+            )
+            frames = {
+                path.name: pd.read_parquet(path / "data.parquet") for path in paths
+            }
+            for frame in frames.values():
+                self.assertEqual(list(frame.columns[:2]), ["time_index", "outcome"])
+                self.assertGreaterEqual(len(frame), 112)
+            # The same seed gives the same tables whatever the other counts are.
+            others = curves.write_run_tables(
+                second, {"shift": 1, "long_cycle": 1}, 7, "abc"
+            )
+            for path in others:
+                self.assertTrue(
+                    frames[path.name].equals(pd.read_parquet(path / "data.parquet"))
+                )
+            different = curves.write_run_tables(second, {"curve": 1}, 8, "other")
+            self.assertFalse(
+                frames["table_abc_process_curve_000000"].equals(
+                    pd.read_parquet(different[0] / "data.parquet")
+                )
+            )
+        with self.assertRaises(ValueError):
+            curves.write_run_tables(".", {"dip": 1}, 7, "abc")
 
     def test_a_cycle_without_noise_comes_back_after_its_period(self):
         with patch.object(curves, "measured", lambda values, size, rng: values):

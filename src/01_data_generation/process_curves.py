@@ -28,8 +28,12 @@ and a reading that has nothing to do with it.
 A table has the form of a generated one: `time_index` (0, 1, 2, ...),
 `outcome` and `covariate_NN` columns, between 112 and 2,056 rows. An
 annealing recipe adds such tables with `set.process_curves` (see
-src/10_annealing/README.md).
+src/10_annealing/README.md), and a run of the training generator writes a
+fixed number of them next to its own tables (`write_run_tables`, called by
+generate_operational_data.py).
 """
+
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -42,6 +46,7 @@ from basic_shapes import (
     _level,
     _size,
     cycle_form,
+    cycle_values,
     shape_table,
 )
 
@@ -260,10 +265,16 @@ def cycle_table(rng):
     that have nothing to do with it.
     """
     frame, description = shape_table(CYCLE, rng)
-    rows, period = len(frame), description["period"]
+    outcome = measured(frame["outcome"].to_numpy(), description["size"], rng)
+    return _cycle_frame(outcome, description, rng)
+
+
+def _cycle_frame(outcome, description, rng):
+    """The table of a cycle: the outcome and the readings that go with it."""
+    rows, period = len(outcome), description["period"]
     columns = {
-        "time_index": frame["time_index"].to_numpy(),
-        "outcome": measured(frame["outcome"].to_numpy(), description["size"], rng),
+        "time_index": np.arange(rows, dtype=np.int64),
+        "outcome": outcome,
     }
     count = int(rng.integers(1, MOST_COVARIATES + 1))
     if rng.random() >= COVARIATE_SHARE:
@@ -359,3 +370,73 @@ def shift_table(rng):
         "covariates": len(columns) - 2,
     }
     return pd.DataFrame(columns), description
+
+
+# Long cycles: the longest period (rows), so that a full table still holds
+# the 112 rows after one whole cycle twice over, and the share of tables read
+# with heavy noise.
+LONGEST_LONG_CYCLE = MAX_ROWS - 2 * 112
+NOISY_LONG_CYCLE_SHARE = 0.3
+
+
+def long_cycle_table(rng):
+    """A programme so long that the table holds it only a few times, or once.
+
+    The table has the full length. Its cycle is one of basic_shapes.py with
+    the limit on the period lifted: half of the periods lie between a quarter
+    of LONGEST_LONG_CYCLE and all of it (458 to 1,832 rows), the others
+    anywhere from 8 rows up. What comes next can then be read off the table
+    one period back, up to 1,832 rows, and with a period over half the table
+    it has been seen once only. Three tables of ten are read with heavy noise
+    (5% to 30% of the size of the cycle), the others as a sensor reads a
+    cycle. Covariates are those of the repeating programmes.
+    """
+    values, description = cycle_values(MAX_ROWS, rng, longest=LONGEST_LONG_CYCLE)
+    size = description["size"]
+    if rng.random() < NOISY_LONG_CYCLE_SHARE:
+        spread = size * 10 ** rng.uniform(-1.3, -0.5)
+        outcome = values + rng.normal(0, spread, len(values))
+        description["noise"] = float(spread)
+    else:
+        outcome = measured(values, size, rng)
+    frame, description = _cycle_frame(outcome, description, rng)
+    description.update(process="long_cycle", rows=len(frame))
+    return frame, description
+
+
+# What a run of the training generator can add, by the name in the table's
+# folder. The order numbers the random streams: add new ones at the end.
+RUN_TABLES = {
+    "curve": curve_table,
+    "shift": shift_table,
+    "long_cycle": long_cycle_table,
+}
+
+
+def write_run_tables(directory, counts, seed, run_id):
+    """Write tables of these processes next to a generation run's other tables.
+
+    `counts` maps "curve" (one-way processes), "shift" (level shifts) and
+    "long_cycle" to how many tables of it to write. Every table has a random
+    stream of its own, so the same seed gives the same tables whatever the
+    other counts are. Returns the table folders.
+    """
+    unknown = sorted(set(counts) - set(RUN_TABLES))
+    if unknown:
+        raise ValueError(f"Unknown processes {unknown}; known: {sorted(RUN_TABLES)}")
+    if seed is None:
+        seed = int(np.random.SeedSequence().entropy % 2**63)
+    directory, paths = Path(directory), []
+    for code, (kind, draw) in enumerate(RUN_TABLES.items()):
+        for number in range(int(counts.get(kind, 0))):
+            frame, _ = draw(np.random.default_rng([seed, code, number, 0x9A0CE55]))
+            folder = directory / f"table_{run_id}_process_{kind}_{number:06d}"
+            folder.mkdir(exist_ok=False)
+            frame.to_parquet(
+                folder / "data.parquet",
+                engine="pyarrow",
+                index=False,
+                compression="zstd",
+            )
+            paths.append(folder)
+    return paths
