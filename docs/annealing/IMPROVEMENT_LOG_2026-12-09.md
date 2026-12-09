@@ -97,6 +97,9 @@ way" is `average_weights.py`: the weights between the start and the run.
 | 10 | 8,000 level shifts and 6,000 tables of short dips that come back | round 2 | 0.709 / 0.553 / 0.773 / 22; at 50%: 0.702 / 0.540 / 0.766 / 35; at 30%: 0.700 / 0.539 / 0.763 / 40 | no: the same as trial 9 within noise |
 | 11 | 9,000 repeating programmes and 8,000 level shifts in one set | round 2 | 0.706 / 0.548 / 0.768 / 29; at 50%: 0.700 / 0.540 / 0.764 / 36 | no: the same as trial 9 within chance (see below) |
 | 12 | 10,000 full-length tables of cycles up to 1,832 rows long, with the earlier tables | round 2 | 0.706 / 0.547 / 0.768 / 32; at 50%: 0.701 / 0.540 / 0.763 / 42 | no: see "Long histories" |
+| 13 | A test, not a candidate: one epoch on 30,000 repeating programmes read without noise, and on nothing else | round 2 | 0.766 / 0.600 / 0.776 / 158 (expected of a set with one kind of table) | no: the copying it was to make exact hardly moved (see "Long histories") |
+| 14a | The epoch of trial 13 with a change to the model: every temporal attention layer also reads each patch as it entered the model | round 2 | 0.752 / 0.590 / 0.775 / 139 | no: copies as exactly as trial 13, no more |
+| 14b | 14a with a learning rate 20 times higher for the new path | round 2 | 0.732 / 0.580 / 0.774 / 119 | no: the new path was in use and the copying no more exact; the change to the model was not kept |
 
 Tried without training, on the forecasts or the inputs:
 
