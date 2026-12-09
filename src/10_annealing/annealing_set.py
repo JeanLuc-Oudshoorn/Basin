@@ -141,6 +141,7 @@ def holdout_hashes(base):
 
 REAL_DATA = "real_data"  # the category of a real table in the table list
 PROCESS_CURVE = "process_curve"  # and of a table of process_curves.py
+CYCLE = "process_cycle"  # and of a repeating programme of process_curves.py
 
 
 def add_real_tables(name, tables_directory, target, thresholds, progress=print):
@@ -204,15 +205,26 @@ def add_basic_shapes(count, seed, tables_directory, run_id, target, thresholds):
     return records
 
 
-def add_process_curves(count, seed, tables_directory, run_id, target, thresholds):
-    """Write `count` tables of one-way processes; returns their records."""
-    curves = process_curves_module()
+def add_shape_tables(
+    draw,
+    label,
+    category,
+    count,
+    seed,
+    salt,
+    tables_directory,
+    run_id,
+    target,
+    thresholds,
+):
+    """Write `count` tables that `draw(rng)` makes; returns their records."""
     records = []
     for number in range(count):
         # A stream of its own per table, apart from the generator's streams.
-        table_seed = [seed, number, 0xC0A5E]
-        frame, _ = curves.curve_table(np.random.default_rng(table_seed))
-        path = tables_directory / f"table_{run_id}_curve_{number:08d}" / "data.parquet"
+        frame, _ = draw(np.random.default_rng([seed, number, salt]))
+        path = (
+            tables_directory / f"table_{run_id}_{label}_{number:08d}" / "data.parquet"
+        )
         path.parent.mkdir()
         frame.to_parquet(path, engine="pyarrow", index=False, compression="zstd")
         with path.open("rb") as stream:
@@ -226,11 +238,23 @@ def add_process_curves(count, seed, tables_directory, run_id, target, thresholds
                 "sha256": digest,
                 "matched": ",".join(matching_categories(statistics, thresholds)),
                 **statistics,
-                "category": PROCESS_CURVE,
+                "category": category,
                 "source": path.relative_to(ROOT).as_posix(),
             }
         )
     return records
+
+
+def add_process_curves(count, seed, *where):
+    """Write `count` tables of one-way processes; returns their records."""
+    draw = process_curves_module().curve_table
+    return add_shape_tables(draw, "curve", PROCESS_CURVE, count, seed, 0xC0A5E, *where)
+
+
+def add_cycles(count, seed, *where):
+    """Write `count` tables of a shape that repeats exactly; returns their records."""
+    draw = process_curves_module().cycle_table
+    return add_shape_tables(draw, "cycle", CYCLE, count, seed, 0xC1C1E, *where)
 
 
 def build_set(
@@ -418,6 +442,16 @@ def build_set(
             chosen["categories"],
         )
         progress(f"{chosen['process_curves']:,} tables of one-way processes")
+    if "cycles" in chosen:
+        accepted += add_cycles(
+            chosen["cycles"],
+            chosen["seed"],
+            tables_directory,
+            run_id,
+            targets[0],
+            chosen["categories"],
+        )
+        progress(f"{chosen['cycles']:,} tables of exact cycles")
     frame = pd.DataFrame(accepted)
     if not chosen["tables"]:
         check_holdout = False  # Real tables cannot be holdout tables.
@@ -453,6 +487,7 @@ def build_set(
         "generated_tables": chosen["tables"],
         "basic_shape_tables": chosen.get("basic_shapes", 0),
         "process_curve_tables": chosen.get("process_curves", 0),
+        "cycle_tables": chosen.get("cycles", 0),
         "real_tables": int((frame.category == REAL_DATA).sum()),
         "drawn_tables": seen,
         # Among all drawn tables, before any selection: how common each kind is.

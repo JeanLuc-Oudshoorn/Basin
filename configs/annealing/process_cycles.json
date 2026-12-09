@@ -1,0 +1,19 @@
+{
+  "experiment": "process_cycles_lr5e-5",
+  "description": "From the weights of process_curves_lr5e-5: one epoch on 20,000 generator tables, 15,000 tables of repeating programmes, 12,000 of one-way processes and 3,000 basic shapes. Used at 30% of the way from the start weights (average_weights.py).",
+  "base_config": "configs/config.json",
+  "set": {
+    "name": "process_cycles_50k",
+    "tables": 20000,
+    "seed": 20261211,
+    "mix": {"standard": 1.0},
+    "basic_shapes": 3000,
+    "process_curves": 12000,
+    "cycles": 15000
+  },
+  "start": {
+    "checkpoint": "results/model/annealing/process_curves_lr5e-5/training/latest_checkpoint.pt",
+    "weights": "best"
+  },
+  "training": {"learning_rate": 5e-05}
+}

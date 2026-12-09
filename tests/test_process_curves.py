@@ -116,6 +116,44 @@ class ProcessCurveTests(unittest.TestCase):
             self.assertLess(float(np.abs(read).max()), 0.1 * 10.0 * 6)
             self.assertLess(float(np.std(read)), 0.06 * 10.0)
 
+    def test_a_cycle_table_repeats_one_programme(self):
+        forms, covariates = set(), set()
+        for number in range(300):
+            frame, description = curves.cycle_table(np.random.default_rng([7, number]))
+            names = [f"covariate_{n:02d}" for n in range(1, len(frame.columns) - 1)]
+            self.assertEqual(list(frame.columns), ["time_index", "outcome", *names])
+            self.assertEqual(list(frame.time_index), list(range(len(frame))))
+            self.assertTrue(np.isfinite(frame.to_numpy(dtype=float)).all())
+            self.assertEqual(description["process"], "cycle")
+            self.assertEqual(description["covariates"], len(names))
+            self.assertGreaterEqual(description["period"], 8)
+            self.assertLessEqual(description["period"], 1000)
+            forms.add(description["form"])
+            covariates.add(len(names))
+        self.assertEqual(forms, set(curves.CYCLE_FORMS))
+        self.assertEqual(covariates, set(range(curves.MOST_COVARIATES + 1)))
+        again, _ = curves.cycle_table(np.random.default_rng([7, 1]))
+        first, _ = curves.cycle_table(np.random.default_rng([7, 1]))
+        self.assertTrue(first.equals(again))
+
+    def test_a_cycle_without_noise_comes_back_after_its_period(self):
+        with patch.object(curves, "measured", lambda values, size, rng: values):
+            checked = 0
+            for number in range(200):
+                rng = np.random.default_rng([8, number])
+                frame, description = curves.cycle_table(rng)
+                period = description["period"]
+                if period != int(period) or len(frame) < 3 * period:
+                    continue
+                if "change" in description:  # the cycle rides on a line
+                    continue
+                period, values = int(period), frame.outcome.to_numpy()
+                scale = max(float(np.ptp(values)), 1e-12)
+                gap = np.abs(values[period:] - values[:-period]).max() / scale
+                self.assertLess(gap, 1e-6, description)
+                checked += 1
+            self.assertGreater(checked, 30)
+
 
 if __name__ == "__main__":
     unittest.main()

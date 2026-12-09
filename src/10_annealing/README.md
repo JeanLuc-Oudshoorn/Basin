@@ -26,6 +26,7 @@ uv run python src/10_annealing/compare_holdout.py --experiment flat25_lr1e-5
 | `annealing_set.py` | drawing tables from the training generator in a chosen mix |
 | `table_categories.py` | the rules that define `flat` and `smooth` |
 | `annealing_start.py` | reading the start weights and handing them to the trainer |
+| `average_weights.py` | the weights between those of two runs, as a model and as a start for another run (CPU) |
 | `../01_data_generation/real_data_tables.py` | real recorded series as tables of the generators' form (CPU) |
 
 ## Tables that imitate real data
@@ -296,6 +297,67 @@ The cases the other models forecast best gained most (those where their
 error is under a tenth of naive's: Basin's nMASE went from 0.112 to 0.084,
 theirs is 0.044). Cases they forecast only a little better than naive got
 somewhat worse (0.881 to 0.911, theirs 0.889).
+
+## Repeating programmes in a set, and weights between two runs
+
+`"cycles": 15000` in a recipe's set adds that many tables of a machine that
+runs the same programme again and again (`cycle_table` of
+`src/01_data_generation/process_curves.py`): one shape, 8 to 1,000 rows long,
+repeated without change, in three tables of ten on a line that rises, falls
+or bends. The shapes are the cycles of the basic shapes (a wave, a sawtooth,
+a pulse, levels, a spike, rest and activity). Noise and covariates are as for
+the one-way processes; a covariate is mostly another reading that repeats
+after the same number of rows with a shape of its own. Their category in
+`tables.parquet` is `process_cycle`.
+
+After the one-way processes, most of what was left of Basin's distance to the
+other models on the development set lay in two sources: a hydraulic rig whose
+programme is 600 rows long, and electricity meters with a daily profile of
+blocks. The other models copied the programme of the day before; Basin drew a
+smooth wave through it.
+
+`configs/annealing/process_cycles.json` is the trial: from the weights of the
+trial above, one epoch on 20,000 tables of the training generator, 15,000 of
+these, 12,000 one-way processes and 3,000 basic shapes. It did what it was
+for (the two sources gained most) and did harm elsewhere: the model now
+expected a shape it had seen once to come again, as it always does in these
+tables. More forecasts ran off and fewer beat naive.
+
+The weights between the two runs keep most of the gain and little of the
+harm. `average_weights.py` writes them:
+
+```
+python src/10_annealing/average_weights.py \
+    --first results/model/annealing/process_curves_lr5e-5/training \
+    --second results/model/annealing/process_cycles_lr5e-5/training \
+    --share 0.3 \
+    --output results/model/annealing/curves_cycles_030/training
+```
+
+Every weight becomes 70% of the first run's and 30% of the second's (of the
+selected weights of both). The output folder holds `model.pt` for the stages
+that forecast, a `latest_checkpoint.pt` that another recipe can name as
+`start.checkpoint` (it has no optimizer state: a run starts from it, but
+cannot be resumed from it), and `averaged_weights.json`, the record. It runs
+on the CPU in under a minute. On the development set, with the guardrails on:
+
+| | nMASE | nCRPS | Median case against naive | Forecasts over ten times naive's error | Cases better than naive |
+|---|---|---|---|---|---|
+| One-way processes (first run) | 0.713 | 0.550 | 0.781 | 34 | 77.0% |
+| Repeating programmes (second run) | 0.712 | 0.551 | 0.779 | 49 | 75.9% |
+| 30% of the way to the second | 0.710 | 0.548 | 0.777 | 34 | 77.2% |
+| 50% | 0.710 | 0.548 | 0.777 | 37 | 77.0% |
+| 70% | 0.710 | 0.548 | 0.776 | 46 | 76.6% |
+
+At 30% no more forecasts run off than before and every other figure is
+better than at either end; that is the one kept. Against the first run, the
+cases the other models forecast best gained again (their error under a tenth
+of naive's: 0.084 to 0.077), and so did every band up to those they forecast
+only a little better than naive (0.911 to 0.908). Cases where they do worse
+than naive lost a little (1.397 to 1.406; theirs 1.562).
+
+A second epoch of one-way processes alone, on fresh tables, changed nothing
+(nMASE 0.714): what those tables teach is learned in one epoch.
 
 ## Where the tables are
 

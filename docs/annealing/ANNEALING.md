@@ -189,6 +189,10 @@ checksum of the weights.
 - **`set.process_curves`** (optional) is a number of tables of one-way
   processes to add: lines, settling curves and operating points, with little
   or no noise. See the README of `src/10_annealing`.
+- **`set.cycles`** (optional) is a number of tables of a programme that
+  repeats without change, 8 to 1,000 rows long. A run on many of these is
+  best taken back part of the way with `average_weights.py`; see the README
+  of `src/10_annealing`.
 - **`start.weights`**: `best` (the validated weights the holdout test uses) or
   `last` (the weights after the final update). `start.checkpoint` names another
   checkpoint than the base configuration's `latest_checkpoint.pt`.

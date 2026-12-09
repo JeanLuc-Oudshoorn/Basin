@@ -33,7 +33,17 @@ src/10_annealing/README.md).
 
 import numpy as np
 import pandas as pd
-from basic_shapes import FULL_LENGTH_PROBABILITY, MAX_ROWS, MIN_ROWS, _level, _size
+from basic_shapes import (
+    CYCLE,
+    CYCLE_FORMS,
+    FULL_LENGTH_PROBABILITY,
+    MAX_ROWS,
+    MIN_ROWS,
+    _level,
+    _size,
+    cycle_form,
+    shape_table,
+)
 
 # Changing how a table is drawn changes the tables of a seed: count up, so
 # that sets made before are not taken for sets made after.
@@ -235,4 +245,38 @@ def curve_table(rng):
         stretches=len(cuts) - 1,
         covariates=len(columns) - 2,
     )
+    return pd.DataFrame(columns), description
+
+
+def cycle_table(rng):
+    """A machine that runs the same programme again and again.
+
+    The outcome is one shape repeated without change, 8 to 1,000 rows long,
+    in three tables of ten on a line that rises, falls or bends (a cycle of
+    basic_shapes.py), as a sensor reads it. Up to three
+    covariates go with it: other readings of the same machine, which repeat
+    after the same number of rows with a shape of their own, and readings
+    that have nothing to do with it.
+    """
+    frame, description = shape_table(CYCLE, rng)
+    rows, period = len(frame), description["period"]
+    columns = {
+        "time_index": frame["time_index"].to_numpy(),
+        "outcome": measured(frame["outcome"].to_numpy(), description["size"], rng),
+    }
+    count = int(rng.integers(1, MOST_COVARIATES + 1))
+    if rng.random() >= COVARIATE_SHARE:
+        count = 0
+    for number in range(1, count + 1):
+        level, size = _level(rng), _size(rng, -1, 2.5)
+        if rng.random() < 0.7:
+            shape = cycle_form(str(rng.choice(CYCLE_FORMS)), rng)
+            position = (np.arange(rows) / period + rng.uniform(0, 1)) % 1.0
+            column = measured(level + size * shape(position), size, rng)
+        elif rng.random() < 0.5:
+            column = level + size * 0.1 * rng.normal(0, 1, rows)
+        else:
+            column = level + size * 0.02 * np.cumsum(rng.normal(0, 1, rows))
+        columns[f"covariate_{number:02d}"] = column
+    description.update(process="cycle", covariates=count)
     return pd.DataFrame(columns), description

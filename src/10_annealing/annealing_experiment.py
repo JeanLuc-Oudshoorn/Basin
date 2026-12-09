@@ -128,6 +128,7 @@ def validate_recipe(recipe):
         "real_data",
         "basic_shapes",
         "process_curves",
+        "cycles",
     }
     if unknown:
         raise ValueError(f"Unknown set fields: {sorted(unknown)}")
@@ -157,11 +158,16 @@ def validate_recipe(recipe):
         or process_curves < 1
     ):
         raise ValueError("set.process_curves must be an integer of at least 1")
+    cycles = chosen.get("cycles")
+    if cycles is not None and (
+        isinstance(cycles, bool) or not isinstance(cycles, int) or cycles < 1
+    ):
+        raise ValueError("set.cycles must be an integer of at least 1")
     # `tables` counts the tables drawn from a generator. With real tables or
     # basic shapes in the set there may be none, and then there is nothing to
     # choose a mix from.
-    other = (
-        real_data is not None or basic_shapes is not None or process_curves is not None
+    other = any(
+        part is not None for part in (real_data, basic_shapes, process_curves, cycles)
     )
     if other and tables == 0 and not isinstance(tables, bool):
         if mix != {STANDARD: 1} or "generator" in chosen or "acceptance" in chosen:
@@ -172,7 +178,7 @@ def validate_recipe(recipe):
     elif isinstance(tables, bool) or not isinstance(tables, int) or tables < 10:
         raise ValueError(
             "set.tables must be an integer of at least 10 (or 0 with "
-            "set.real_data, set.basic_shapes or set.process_curves)"
+            "set.real_data, set.basic_shapes, set.process_curves or set.cycles)"
         )
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError("set.seed must be a non-negative integer")
@@ -231,6 +237,10 @@ def validate_recipe(recipe):
             # lines, settling curves, operating points
             # (src/01_data_generation/process_curves.py).
             **({} if process_curves is None else {"process_curves": process_curves}),
+            # How many tables of a machine that runs the same programme again
+            # and again: one shape repeated, 8 to 1,000 rows long
+            # (cycle_table of src/01_data_generation/process_curves.py).
+            **({} if cycles is None else {"cycles": cycles}),
         },
         "start": {
             "checkpoint": start.get("checkpoint"),
@@ -296,9 +306,9 @@ def set_definition(recipe, base):
         # The name alone would not notice a collection that was made again.
         collection = real_tables().load_collection(recipe["set"]["real_data"])
         definition["real_tables_sha256"] = collection["sha256"]
-    if "basic_shapes" in recipe["set"]:
+    if "basic_shapes" in recipe["set"] or "cycles" in recipe["set"]:
         definition["basic_shapes_version"] = basic_shapes_module().VERSION
-    if "process_curves" in recipe["set"]:
+    if "process_curves" in recipe["set"] or "cycles" in recipe["set"]:
         definition["process_curves_version"] = process_curves_module().VERSION
     return definition
 
