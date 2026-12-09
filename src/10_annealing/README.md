@@ -338,8 +338,12 @@ Every weight becomes 70% of the first run's and 30% of the second's (of the
 selected weights of both). The output folder holds `model.pt` for the stages
 that forecast, a `latest_checkpoint.pt` that another recipe can name as
 `start.checkpoint` (it has no optimizer state: a run starts from it, but
-cannot be resumed from it), and `averaged_weights.json`, the record. It runs
-on the CPU in under a minute. On the development set, with the guardrails on:
+cannot be resumed from it), and `averaged_weights.json`, the record. Beside
+the folder it writes a `config.json`: the second run's, with its result
+folders moved there, so the holdout test and the benchmarks run on the
+averaged weights like on any other experiment (`--config
+results/model/annealing/curves_cycles_030/config.json`). It runs on the CPU
+in under a minute. On the development set, with the guardrails on:
 
 | | nMASE | nCRPS | Median case against naive | Forecasts over ten times naive's error | Cases better than naive |
 |---|---|---|---|---|---|

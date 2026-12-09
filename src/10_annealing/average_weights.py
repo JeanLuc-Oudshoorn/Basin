@@ -19,11 +19,21 @@ The output folder gets what a training folder has for the stages after it:
                            (`start.checkpoint` of a recipe); it holds no
                            optimizer state, so a run cannot be resumed from it
     averaged_weights.json  what was averaged
+
+When the second run is an experiment (`<experiment>/training` with a
+`config.json` beside it) and the output folder is a `training` folder too,
+the second run's configuration is written beside the output with its result
+folders moved there. The holdout test and the benchmarks then run on the
+averaged weights like on any other experiment:
+
+    python src/14_nasa_benchmark/nasa_benchmark.py \
+        --config results/model/annealing/curves_cycles_030/config.json
 """
 
 import argparse
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -35,6 +45,7 @@ sys.path.insert(0, str(ROOT / "src/05_model_training"))
 from start_weights import FIELDS, FORMATS, weights_digest  # noqa: E402
 
 MODEL, CHECKPOINT, RECORD = "model.pt", "latest_checkpoint.pt", "averaged_weights.json"
+CONFIG = "config.json"
 STOP_REASON = "averaged_weights"
 
 
@@ -87,6 +98,27 @@ def _shown(path):
     return (path.relative_to(ROOT) if path.is_relative_to(ROOT) else path).as_posix()
 
 
+def moved_config(second, output, record):
+    """The second run's configuration with its result folders under `output`'s parent.
+
+    None when the second run is no experiment with a configuration of its
+    own, or the output is no `training` folder.
+    """
+    source = second.parent / CONFIG
+    if output.name != "training" or not source.is_file():
+        return None
+    config = json.loads(source.read_text(encoding="utf-8"))
+    paths = config.get("paths", {})
+    if (ROOT / paths.get("training", "")).resolve() != second.resolve():
+        return None
+    old, new = _shown(second.parent), _shown(output.parent)
+    for name, value in paths.items():
+        if value == old or value.startswith(old + "/"):
+            paths[name] = new + value[len(old) :]
+    config["averaged_weights"] = dict(record)
+    return config
+
+
 def write(first, second, share, output):
     """Average the selected weights of two training folders into `output`."""
     first, second, output = Path(first), Path(second), Path(output)
@@ -116,7 +148,6 @@ def write(first, second, share, output):
     if set(model["state_dict"]) != set(weights):
         raise ValueError(f"{second / MODEL} holds other tensors than its checkpoint")
     model["state_dict"] = weights
-    torch.save(model, output / MODEL)
     torch.save(
         {
             "format": two["format"],
@@ -127,13 +158,23 @@ def write(first, second, share, output):
             "step": two["step"],
             "best_step": two["best_step"],
             "stop_reason": STOP_REASON,
-            "averaged_from": record,
+            "averaged_from": dict(record),
         },
         output / CHECKPOINT,
     )
+    # After the checkpoint, and stamped once more: the holdout test and the
+    # benchmarks take the newer of the two files, and the checkpoint here is
+    # a start for another run only (it has no data split, no pipeline).
+    torch.save(model, output / MODEL)
+    os.utime(output / MODEL)
     with (output / MODEL).open("rb") as stream:
         record["model_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
     (output / RECORD).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    config = moved_config(second, output, record)
+    if config is not None:
+        (output.parent / CONFIG).write_text(
+            json.dumps(config, indent=2) + "\n", encoding="utf-8"
+        )
     return record
 
 

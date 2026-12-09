@@ -116,6 +116,49 @@ class AverageWeightsTests(unittest.TestCase):
             # Nothing is written over.
             with self.assertRaises(FileExistsError):
                 average_weights.write(first, second, 0.5, output)
+            # The stages after training take the newer file: the model.
+            self.assertGreaterEqual(
+                (output / "model.pt").stat().st_mtime_ns,
+                (output / "latest_checkpoint.pt").stat().st_mtime_ns,
+            )
+            # These runs have no configuration of their own, so none is written.
+            self.assertFalse((output.parent / "config.json").exists())
+
+    def test_an_experiment_gets_a_configuration_for_the_stages_after_it(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / ".cache") as folder:
+            folder = Path(folder)
+            first = run(folder / "a/training", 1.0, counter=1)
+            second = run(folder / "b/training", 3.0, counter=2)
+            inside = (folder / "b").relative_to(ROOT).as_posix()
+            config = {
+                "seed": 7,
+                "paths": {
+                    "processed": "data/04_annealing/some_set/processed",
+                    "training": f"{inside}/training",
+                    "holdout_test": f"{inside}/holdout_test",
+                },
+                "annealing": {"experiment": "b"},
+            }
+            (folder / "b/config.json").write_text(json.dumps(config), "utf-8")
+            output = folder / "between/training"
+            record = average_weights.write(first, second, 0.25, output)
+            written = json.loads((folder / "between/config.json").read_text("utf-8"))
+            moved = (folder / "between").relative_to(ROOT).as_posix()
+            self.assertEqual(
+                written["paths"],
+                {
+                    # The data stay where they are; the results move.
+                    "processed": "data/04_annealing/some_set/processed",
+                    "training": f"{moved}/training",
+                    "holdout_test": f"{moved}/holdout_test",
+                },
+            )
+            self.assertEqual(written["averaged_weights"], record)
+            self.assertEqual(written["seed"], 7)
+            # Another folder name than `training`: no configuration.
+            other = folder / "elsewhere/weights"
+            average_weights.write(first, second, 0.25, other)
+            self.assertFalse((folder / "elsewhere/config.json").exists())
 
     def test_runs_that_cannot_be_averaged_are_refused(self):
         with tempfile.TemporaryDirectory() as folder:
