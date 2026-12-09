@@ -151,6 +151,17 @@ ESA_PIECES = 12  # per grid, spread over the years of the mission
 MEX_PIECES = 120  # of the seven and a half years of Mars Express
 MEX_STEP_MS = 300_000  # a row every five minutes
 ROBOT_MILLING_FIGURES = ("7", "9", "11")  # the files that are recordings over time
+IGBT_THERMAL_PIECES = 30  # per transistor, of its temperatures (two values a second)
+IGBT_ELECTRIC_PIECES = 12  # per transistor, of voltage and current (50 values a second)
+IGBT_CYCLE_SECONDS = 8.0  # six seconds on, two off
+IGBT_ON_AMPERES = 17.5  # half of the 35 A a transistor carries while it is on
+# The control's readings of a drive of the milling machine, and what the
+# programme asks of an axis (covariates only).
+CNC_READINGS = re.compile(
+    r"smoothed|temperature|_feed$|-axis_position_error$|^Spindle_speed$", re.I
+)
+CNC_SETTINGS = re.compile(r"-axis_position_MCS$")
+PADERBORN_PAUSE = 60.0  # seconds; the rig takes a snapshot every 12 to 23
 MEX_READ = ("@influx", "@ftl")  # sunlight on the sides, pointing flags
 # Partial discharge of paper insulation: the features read per window. Left
 # out: the life labels, and features that are another one in different units
@@ -1818,6 +1829,175 @@ def robot_milling(public):
                 )
 
 
+def igbt_power_cycling(public):
+    """Power transistors switched on and off until they fail (UPC, Terrassa).
+
+    Three silicon IGBT modules carry 35 A for six seconds of every eight
+    until they fail, after 15,700 to 22,600 such cycles. A transistor is read
+    three ways: its temperatures as recorded, two values a second (a cycle is
+    16 rows); voltage, current and conduction loss as recorded, 50 values a
+    second; and one row per cycle of eight seconds, in which the wear shows
+    over the whole life: the highest and lowest junction temperature, the
+    highest case temperature, the thermal resistance, and the voltage,
+    current and loss while the transistor conducts (medians, which the
+    isolated spikes in voltage and current do not move).
+    """
+    from scipy.io import loadmat
+
+    folder = public / "upc_igbt_power_cycling"
+    for file in sorted(folder.glob("DUT*.mat")):
+        device = loadmat(file, squeeze_me=True, struct_as_record=False)[file.stem]
+        electric, thermal = device.Electric, device.Thermal
+        yield from spread_pieces(
+            "igbt_power_cycling",
+            f"{file.stem}/thermal",
+            [
+                "junction temperature",
+                "case temperature",
+                "ambient temperature",
+                "thermal resistance",
+            ],
+            np.column_stack(
+                [thermal.Tj, thermal.Tc, thermal.Tamb, thermal.Rth_jc]
+            ).astype(np.float64),
+            IGBT_THERMAL_PIECES,
+            covariate_only=frozenset({"ambient temperature"}),
+        )
+        yield from spread_pieces(
+            "igbt_power_cycling",
+            f"{file.stem}/electric",
+            ["collector-emitter voltage", "collector current", "conduction loss"],
+            np.column_stack([electric.Vce, electric.Ic, electric.Pce]).astype(
+                np.float64
+            ),
+            IGBT_ELECTRIC_PIECES,
+        )
+        heat = pd.DataFrame(
+            {
+                "cycle": (thermal.T_time // IGBT_CYCLE_SECONDS).astype(np.int64),
+                "junction": thermal.Tj,
+                "case": thermal.Tc,
+                "resistance": thermal.Rth_jc,
+            }
+        ).groupby("cycle")
+        on = electric.Ic > IGBT_ON_AMPERES
+        conducting = (
+            pd.DataFrame(
+                {
+                    "cycle": (electric.E_time[on] // IGBT_CYCLE_SECONDS).astype(
+                        np.int64
+                    ),
+                    "voltage": electric.Vce[on],
+                    "current": electric.Ic[on],
+                    "loss": electric.Pce[on],
+                }
+            )
+            .groupby("cycle")
+            .median()
+        )
+        cycles = pd.DataFrame(
+            {
+                "highest junction temperature": heat["junction"].max(),
+                "lowest junction temperature": heat["junction"].min(),
+                "highest case temperature": heat["case"].max(),
+                "thermal resistance": heat["resistance"].median(),
+                "voltage while conducting": conducting["voltage"],
+                "current while conducting": conducting["current"],
+                "loss while conducting": conducting["loss"],
+            }
+        )
+        # The first and the last cycle of a recording are not whole.
+        cycles = cycles.reindex(range(cycles.index.min() + 1, cycles.index.max()))
+        yield Stretch(
+            "igbt_power_cycling",
+            f"{file.stem}/cycles",
+            list(cycles.columns),
+            cycles.to_numpy(dtype=np.float64),
+        )
+
+
+def paderborn_bearing(public):
+    """Ball bearings run until they fail under changing load and speed (Paderborn University).
+
+    Seventeen bearings without a seeded defect. The rig takes a snapshot of
+    the vibration every 12 to 23 seconds until the vibration or a housing at
+    110 degrees ends the test, after 377 to 22,567 snapshots. Read here is
+    what the publisher gives per snapshot, without the vibration itself: the
+    two bearing temperatures, and as covariates only the room temperature
+    and the load and speed, as asked for and as measured (both are set anew
+    at random for every snapshot, so there is nothing in them to forecast).
+    A pause of more than a minute ends a stretch.
+    """
+    folder = public / "paderborn_bearing_run_to_failure"
+    channels = [
+        "bearing temperature 1",
+        "bearing temperature 2",
+        "room temperature",
+        "dynamic load asked for",
+        "dynamic load",
+        "static load asked for",
+        "static load",
+        "speed asked for",
+        "speed",
+    ]
+    for file in sorted(folder.glob("B*_meanTemperatures.csv")):
+        bearing = file.name.split("_")[0]
+        heat = pd.read_csv(file, encoding="utf-8", encoding_errors="replace")
+        asked = pd.read_csv(
+            folder / f"{bearing}_operatingConditions.csv",
+            encoding="utf-8",
+            encoding_errors="replace",
+        )
+        if len(heat) != len(asked) or not (heat.iloc[:, 0] == asked.iloc[:, 0]).all():
+            continue  # the two files of a bearing are one snapshot per row
+        values = np.column_stack(
+            [_numeric(heat.iloc[:, 1:4]), _numeric(asked.iloc[:, 1:7])]
+        ).astype(np.float64)
+        clock = pd.to_datetime(heat.iloc[:, 0], format="%d-%b-%Y %H:%M:%S")
+        step = clock.diff().dt.total_seconds().to_numpy()
+        edges = [0, *np.flatnonzero(step > PADERBORN_PAUSE).tolist(), len(heat)]
+        for start, stop in zip(edges[:-1], edges[1:]):
+            if stop - start >= MIN_ROWS:
+                yield Stretch(
+                    "paderborn_bearing",
+                    f"{bearing}@{start}",
+                    channels,
+                    values[start:stop],
+                    covariate_only=frozenset(channels[2:]),
+                )
+
+
+def cnc_changeovers(public):
+    """A five-axis milling machine through production and changeovers (THWS).
+
+    The machine control's readings once a second on three days: for the
+    spindle, the five axes and the tool changer the current, torque, power,
+    modulation depth, DC-link voltage, speed and motor temperature of the
+    drive, and the feed and position error of an axis. The positions the
+    programme drives the axes to go with them as covariates only. Where the
+    clock jumps a stretch ends. Not read: counters and clocks of the
+    programme, the tool magazine's bookkeeping, on/off signals and the
+    publisher's labels.
+    """
+    frame = pd.read_csv(
+        public / "thws_cnc_changeovers" / "data_v1_0_1.csv", low_memory=False
+    )
+    settings = [c for c in frame.columns if CNC_SETTINGS.search(c)]
+    channels = [c for c in frame.columns if CNC_READINGS.search(c)] + settings
+    values = _numeric(frame[channels]).to_numpy(dtype=np.float64)
+    step = pd.to_datetime(frame["time"]).diff().dt.total_seconds().to_numpy()
+    edges = [0, *np.flatnonzero(step > 1.5).tolist(), len(frame)]
+    for start, stop in zip(edges[:-1], edges[1:]):
+        if stop - start >= MIN_ROWS:
+            yield Stretch(
+                "cnc_changeovers",
+                f"rows@{start}",
+                channels,
+                values[start:stop],
+                covariate_only=frozenset(settings),
+            )
+
+
 def _on_a_grid(clock, values, times, step, hold):
     """The readings on an even grid: one value per `step` ending at each of `times`.
 
@@ -2246,6 +2426,9 @@ def sources(public=None, ind_eval_folder=None, caster_folder=None):
         "esa_missions": lambda: esa_missions(public),
         "mars_express": lambda: mars_express(public),
         "robot_milling": lambda: robot_milling(public),
+        "igbt_power_cycling": lambda: igbt_power_cycling(public),
+        "cnc_changeovers": lambda: cnc_changeovers(public),
+        "paderborn_bearing": lambda: paderborn_bearing(public),
         "metropt2": lambda: metropt2(public),
         "aventa_turbine": lambda: aventa_turbine(public),
         "refinery_compressor": lambda: refinery_compressor(public),

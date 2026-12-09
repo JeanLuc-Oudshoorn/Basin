@@ -347,6 +347,23 @@ of Lai, G., Chang, W.-C., Yang, Y. and Liu, H., "Modeling Long- and
 Short-Term Temporal Patterns with Deep Neural Networks", *SIGIR* 2018, as
 prepared for GIFT-Eval (Aksu, T. et al., arXiv:2410.10393).
 
+**Dataset of electrical and thermal measurements of Si IGBT under accelerated
+power-cycling aging.** Pérez-Farré, Q., Paredes Camacho, A., López Torres, C.
+and Garcia Espinosa, A., Universitat Politècnica de Catalunya (2026). CORA.
+Repositori de Dades de Recerca, V1.1. <https://doi.org/10.34810/DATA3204>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Production Data Set for Five-Axis CNC Milling with Multiple Changeovers.**
+Engelmann, B., Schmitt, A.-M. and Martinez, M., Technical University of
+Applied Sciences Würzburg-Schweinfurt (2025). Zenodo, version 1.0.1.
+<https://doi.org/10.5281/zenodo.15735480>. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Run-to-failure data set of ball bearings subjected to time-varying load and
+speed conditions.** Aimiyekagbon, O.K., Chair of Dynamics and Mechatronics
+(LDM), Paderborn University (2024). Zenodo.
+<https://doi.org/10.5281/zenodo.10868257>. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Only the temperatures and operating conditions per snapshot are used.
+
 ## Not used unless asked for
 
 These sources are on disk and can be read, but are left out of a collection

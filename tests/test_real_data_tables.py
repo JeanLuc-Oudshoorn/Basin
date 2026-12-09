@@ -417,6 +417,164 @@ class SpacecraftAndBuildingTests(unittest.TestCase):
         np.testing.assert_array_equal(found[1].values[:, 1], np.arange(300.0) / 4)
         np.testing.assert_array_equal(found[3].values[:, 0], np.arange(300.0) * 2)
 
+    def test_a_power_transistor_is_read_as_recorded_and_cycle_by_cycle(self):
+        from scipy.io import savemat
+
+        cycles = 400
+        thermal_time = np.arange(cycles * 16) * 0.5
+        electric_time = np.arange(cycles * 400) * 0.02
+        number = electric_time // 8
+        on = electric_time % 8 < 6
+        current = np.where(on, 35.0, 0.0)
+        voltage = np.where(on, 2.2 + number * 1e-3, 0.0)
+        voltage[5::4000] = 9.0  # an isolated spike in every tenth cycle
+        junction = 150 + (thermal_time % 8) * 5 + (thermal_time // 8) * 0.01
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder) / "upc_igbt_power_cycling"
+            data.mkdir()
+            savemat(
+                data / "DUT1.mat",
+                {
+                    "DUT1": {
+                        "Electric": {
+                            "Vce": voltage,
+                            "Ic": current,
+                            "E_time": electric_time,
+                            "Pce": voltage * current,
+                        },
+                        "Thermal": {
+                            "Tj": junction,
+                            "Tc": junction - 40,
+                            "Tamb": np.full(len(thermal_time), 20.0),
+                            "T_time": thermal_time,
+                            "Rth_jc": np.full(len(thermal_time), 0.8),
+                        },
+                    }
+                },
+            )
+            with (
+                patch.object(real, "IGBT_THERMAL_PIECES", 2),
+                patch.object(real, "IGBT_ELECTRIC_PIECES", 3),
+            ):
+                found = list(real.igbt_power_cycling(Path(folder)))
+        kinds = [s.name.split("@")[0] for s in found]
+        self.assertEqual(
+            kinds,
+            ["DUT1/thermal"] * 2 + ["DUT1/electric"] * 3 + ["DUT1/cycles"],
+        )
+        self.assertEqual(found[0].covariate_only, frozenset({"ambient temperature"}))
+        per_cycle = found[-1]
+        self.assertEqual(per_cycle.values.shape, (cycles - 2, 7))
+        column = per_cycle.channels.index
+        # Row 0 is the second cycle: the first and the last are left out.
+        np.testing.assert_allclose(
+            per_cycle.values[:, column("voltage while conducting")],
+            2.2 + np.arange(1, cycles - 1) * 1e-3,
+        )
+        np.testing.assert_allclose(
+            per_cycle.values[:, column("highest junction temperature")],
+            150 + 7.5 * 5 + np.arange(1, cycles - 1) * 0.01,
+        )
+        np.testing.assert_allclose(
+            per_cycle.values[:, column("current while conducting")], 35.0
+        )
+
+    def test_a_bearing_is_its_temperatures_with_load_and_speed_beside_them(self):
+        rows = 400
+        clock = pd.date_range(
+            "2021-10-19 08:00:00", periods=rows, freq="12s"
+        ).to_series()
+        clock.iloc[250:] += pd.Timedelta(minutes=30)  # the rig stood still
+        stamps = clock.dt.strftime("%d-%b-%Y %H:%M:%S").to_numpy()
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder) / "paderborn_bearing_run_to_failure"
+            data.mkdir()
+            pd.DataFrame(
+                {
+                    "Time": stamps,
+                    "Mean Abs. Temp. T1 / \u00b0C": np.arange(rows) * 0.1 + 20,
+                    "Mean Abs. Temp. T2 / \u00b0C": np.arange(rows) * 0.2 + 20,
+                    "Mean Room Temp. / \u00b0C": 21.0,
+                }
+            ).to_csv(data / "B01_meanTemperatures.csv", index=False, encoding="utf-8")
+            pd.DataFrame(
+                {
+                    "Time": stamps,
+                    "setDynLoad / N": 0.0,
+                    "peak_dynLoad / N": np.arange(rows) * 1.0,
+                    "setStatLoad / N": 2500.0,
+                    "meanAbs_statLoad / N": np.arange(rows) * 2.0,
+                    "setSpeed / rpm": 750.0,
+                    "meanAbs_speed / rpm": np.arange(rows) * 3.0,
+                }
+            ).to_csv(data / "B01_operatingConditions.csv", index=False)
+            # A bearing whose two files do not belong together is left out.
+            pd.DataFrame({"Time": stamps[:200], "a": 1.0, "b": 2.0, "c": 3.0}).to_csv(
+                data / "B02_meanTemperatures.csv", index=False
+            )
+            pd.read_csv(data / "B01_operatingConditions.csv").to_csv(
+                data / "B02_operatingConditions.csv", index=False
+            )
+            found = list(real.paderborn_bearing(Path(folder)))
+        self.assertEqual(
+            [(s.name, s.values.shape) for s in found],
+            [("B01@0", (250, 9)), ("B01@250", (150, 9))],
+        )
+        self.assertEqual(
+            found[0].channels[:2], ["bearing temperature 1", "bearing temperature 2"]
+        )
+        self.assertEqual(found[0].covariate_only, frozenset(found[0].channels[2:]))
+        np.testing.assert_allclose(
+            found[1].values[:, 1], np.arange(250, 400) * 0.2 + 20
+        )
+        np.testing.assert_array_equal(found[1].values[:, 8], np.arange(250, 400) * 3.0)
+
+    def test_the_milling_machine_is_cut_where_its_clock_jumps(self):
+        rows = 500
+        clock = pd.date_range("2024-03-12 08:00:00", periods=rows, freq="s").to_series()
+        clock.iloc[300:] += pd.Timedelta(hours=2)  # the machine was off
+        clock.iloc[450:] += pd.Timedelta(
+            seconds=30
+        )  # a short stop; the 50 rows after it are too few to keep
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder) / "thws_cnc_changeovers"
+            data.mkdir()
+            pd.DataFrame(
+                {
+                    "time": clock.dt.strftime("%Y-%m-%d %H:%M:%S").to_numpy(),
+                    "Door_open": 0,
+                    "X-axis_feed": np.arange(rows) * 1.0,
+                    "X-axis_position_MCS": np.arange(rows) * 2.0,
+                    "X-axis_position_WCS": np.arange(rows) * 3.0,
+                    "X-axis_position_error": np.arange(rows) * 4.0,
+                    "Spindle_position_error": np.arange(rows) * 5.0,
+                    "Spindle_speed": np.arange(rows) * 6.0,
+                    "Spindle_smoothed_torque": np.arange(rows) * 7.0,
+                    "Z_Axis_Motor_temperature": np.arange(rows) * 8.0,
+                    "Cycle_time_program": np.arange(rows) * 9.0,
+                    "Tool_ID": "T1",
+                    "Label_01": 1,
+                }
+            ).to_csv(data / "data_v1_0_1.csv")
+            found = list(real.cnc_changeovers(Path(folder)))
+        self.assertEqual(
+            [(s.name, len(s.values)) for s in found],
+            [("rows@0", 300), ("rows@300", 150)],
+        )
+        self.assertEqual(
+            found[0].channels,
+            [
+                "X-axis_feed",
+                "X-axis_position_error",
+                "Spindle_speed",
+                "Spindle_smoothed_torque",
+                "Z_Axis_Motor_temperature",
+                "X-axis_position_MCS",
+            ],
+        )
+        self.assertEqual(found[0].covariate_only, frozenset({"X-axis_position_MCS"}))
+        np.testing.assert_array_equal(found[1].values[:, 2], np.arange(300, 450) * 6.0)
+
     def test_the_channels_of_a_mission_are_put_on_even_grids(self):
         import io
         import pickle  # nosec B403 - the test pickles its own tables
