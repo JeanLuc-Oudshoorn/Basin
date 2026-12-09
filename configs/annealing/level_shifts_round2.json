@@ -1,0 +1,19 @@
+{
+  "experiment": "level_shifts_round2_lr5e-5",
+  "description": "From the weights after round 2: one epoch on 25,000 generator tables, 12,000 tables of level shifts, 10,000 of one-way processes and 3,000 basic shapes. Used at 50% of the way from the start weights (average_weights.py).",
+  "base_config": "configs/config.json",
+  "set": {
+    "name": "level_shifts_50k",
+    "tables": 25000,
+    "seed": 20261213,
+    "mix": {"standard": 1.0},
+    "basic_shapes": 3000,
+    "process_curves": 10000,
+    "level_shifts": 12000
+  },
+  "start": {
+    "checkpoint": "results/model/training/latest_checkpoint.pt",
+    "weights": "best"
+  },
+  "training": {"learning_rate": 5e-05}
+}

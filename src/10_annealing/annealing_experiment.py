@@ -129,6 +129,7 @@ def validate_recipe(recipe):
         "basic_shapes",
         "process_curves",
         "cycles",
+        "level_shifts",
     }
     if unknown:
         raise ValueError(f"Unknown set fields: {sorted(unknown)}")
@@ -163,11 +164,19 @@ def validate_recipe(recipe):
         isinstance(cycles, bool) or not isinstance(cycles, int) or cycles < 1
     ):
         raise ValueError("set.cycles must be an integer of at least 1")
+    level_shifts = chosen.get("level_shifts")
+    if level_shifts is not None and (
+        isinstance(level_shifts, bool)
+        or not isinstance(level_shifts, int)
+        or level_shifts < 1
+    ):
+        raise ValueError("set.level_shifts must be an integer of at least 1")
     # `tables` counts the tables drawn from a generator. With real tables or
     # basic shapes in the set there may be none, and then there is nothing to
     # choose a mix from.
     other = any(
-        part is not None for part in (real_data, basic_shapes, process_curves, cycles)
+        part is not None
+        for part in (real_data, basic_shapes, process_curves, cycles, level_shifts)
     )
     if other and tables == 0 and not isinstance(tables, bool):
         if mix != {STANDARD: 1} or "generator" in chosen or "acceptance" in chosen:
@@ -241,6 +250,9 @@ def validate_recipe(recipe):
             # and again: one shape repeated, 8 to 1,000 rows long
             # (cycle_table of src/01_data_generation/process_curves.py).
             **({} if cycles is None else {"cycles": cycles}),
+            # How many tables of a process that moves to a new level now and
+            # then and stays there (shift_table of process_curves.py).
+            **({} if level_shifts is None else {"level_shifts": level_shifts}),
         },
         "start": {
             "checkpoint": start.get("checkpoint"),
@@ -308,7 +320,7 @@ def set_definition(recipe, base):
         definition["real_tables_sha256"] = collection["sha256"]
     if "basic_shapes" in recipe["set"] or "cycles" in recipe["set"]:
         definition["basic_shapes_version"] = basic_shapes_module().VERSION
-    if "process_curves" in recipe["set"] or "cycles" in recipe["set"]:
+    if {"process_curves", "cycles", "level_shifts"} & set(recipe["set"]):
         definition["process_curves_version"] = process_curves_module().VERSION
     return definition
 

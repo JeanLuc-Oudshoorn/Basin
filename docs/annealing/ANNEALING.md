@@ -193,6 +193,9 @@ checksum of the weights.
   repeats without change, 8 to 1,000 rows long. A run on many of these is
   best taken back part of the way with `average_weights.py`; see the README
   of `src/10_annealing`.
+- **`set.level_shifts`** (optional) is a number of tables of a process that
+  moves to a new level now and then and stays there. See the README of
+  `src/10_annealing`.
 - **`start.weights`**: `best` (the validated weights the holdout test uses) or
   `last` (the weights after the final update). `start.checkpoint` names another
   checkpoint than the base configuration's `latest_checkpoint.pt`.

@@ -374,6 +374,8 @@ better model on the development set, and the better start:
 | Round 2 without the guardrails | 0.777 | 0.594 | 0.763 | 91 |
 | Round 2, one-way processes | 0.705 | 0.545 | 0.768 | 34 |
 | Round 2, 50% of the way to that run | 0.702 | 0.542 | 0.764 | 43 |
+| Round 2, level shifts | 0.703 | 0.544 | 0.767 | 32 |
+| Round 2, 50% of the way to that run | 0.701 | 0.541 | 0.763 | 38 |
 
 Round 2 gained where round 1 was furthest behind the other models (the
 hydraulic rig, electricity meters, the fuel cell; histories of 1,024 points).
@@ -393,6 +395,41 @@ python src/10_annealing/average_weights.py \
     --output results/model/annealing/round2_curves_050/training
 ```
 
+### Level shifts in a set
+
+`"level_shifts": 12000` in a recipe's set adds that many tables of a process
+that moves to a new level now and then and stays there (`shift_table` of
+`src/01_data_generation/process_curves.py`). They are aimed at the forecasts
+of round 2 that run off: in these tables the level before a step never comes
+back. A table has 2 to 16 levels; a shift is 3% to 100% of the size of the
+process, up or down from the level before. In 60% of the tables every level
+lasts at least 128 rows, longer than a forecast, so right after a shift the
+new level is sure to stay. The process moves at once (60% of the tables),
+settles towards the new level within 2 to 20 rows (25%), or overshoots it and
+falls back within a few rows (15%). Noise and covariates are those of the
+one-way processes; the category in `tables.parquet` is `process_shift`.
+
+`configs/annealing/level_shifts_round2.json` is the run from round 2: 25,000
+tables of the training generator, 12,000 of these, 10,000 one-way processes
+and 3,000 basic shapes. Against the run on one-way processes alone it is
+better on every figure, at full strength and half of the way (the two last
+rows of the table), and half of the way is the model to use:
+
+```
+python src/10_annealing/average_weights.py \
+    --first results/model/training \
+    --second results/model/annealing/level_shifts_round2_lr5e-5/training \
+    --share 0.5 \
+    --output results/model/annealing/round2_shifts_050/training
+```
+
+A third each of round 2 and the two runs gives 0.701, 0.541 and 0.763 with
+34 forecasts that run off: the same within what the development set can
+tell apart. On the round-1 line the same tables changed nothing; that line
+had fewer such forecasts to begin with. Repeating programmes on top of the
+round-2 line (the set of `process_cycles.json`, 30% of the way) moved every
+figure by 0.001 and is not used.
+
 Weights between round 2 and the round-1 line above are worse than either
 (nMASE 0.710 to 0.718, about a hundred forecasts that run off): 1.5 million
 updates lie between the two, and the weights between them are no model.
@@ -400,7 +437,7 @@ updates lie between the two, and the weights between them are no model.
 What did not help, each tried once from the round-1 line at 30% and scored
 the same way: a second epoch of one-way processes; programmes that run at
 times no clock gives (the model then expects the level before a step to come
-back: 63 forecasts ran off); levels that shift and stay; a loss that counts
+back: 63 forecasts ran off); a loss that counts
 an error against the step of the series instead of its spread; standardising
 the whole history with the scale at its end; a longer hold rule, or holding
 the level after a single step (fewer forecasts run off, the median case gets

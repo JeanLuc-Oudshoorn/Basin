@@ -67,12 +67,13 @@ MOST_COVARIATES = 3
 COVARIATE_SHARE = 0.55
 
 
-def _cuts(rows, count, rng):
-    """Where `count` stretches of at least SHORTEST_STRETCH rows begin and end."""
-    count = max(1, min(count, rows // SHORTEST_STRETCH))
-    spare = rows - count * SHORTEST_STRETCH
+def _cuts(rows, count, rng, shortest=None):
+    """Where `count` stretches of at least `shortest` rows begin and end."""
+    shortest = SHORTEST_STRETCH if shortest is None else shortest
+    count = max(1, min(count, rows // shortest))
+    spare = rows - count * shortest
     shares = rng.dirichlet(np.full(count, 0.8))
-    lengths = SHORTEST_STRETCH + np.floor(shares * spare).astype(int)
+    lengths = shortest + np.floor(shares * spare).astype(int)
     lengths[int(rng.integers(count))] += rows - lengths.sum()
     return np.r_[0, np.cumsum(lengths)]
 
@@ -279,4 +280,82 @@ def cycle_table(rng):
             column = level + size * 0.02 * np.cumsum(rng.normal(0, 1, rows))
         columns[f"covariate_{number:02d}"] = column
     description.update(process="cycle", covariates=count)
+    return pd.DataFrame(columns), description
+
+
+# Level shifts: the share of tables in which every level lasts longer than a
+# forecast is long (so that after a shift the level is sure to stay), that
+# length, the most levels of a table, and how a shift happens.
+LONG_LEVELS_SHARE = 0.6
+LONG_LEVEL = 128
+MOST_LEVELS = 16
+SETTLING_SHIFT_SHARE = 0.25
+OVERSHOOT_SHARE = 0.15
+
+
+def level_shifts(rows, level, size, rng):
+    """Levels that are new every time, held for a while each.
+
+    A shift is between 3% and 100% of the size of the process, up or down
+    from the level before, so no level comes back. The process moves at once,
+    settles towards the new level, or overshoots it and falls back within a
+    few rows. Returns the values, the cuts and the level asked for at every
+    row.
+    """
+    shortest = SHORTEST_STRETCH
+    if rows >= 2 * LONG_LEVEL and rng.random() < LONG_LEVELS_SHARE:
+        shortest = LONG_LEVEL
+    most = max(2, min(MOST_LEVELS, rows // shortest))
+    cuts = _cuts(rows, int(rng.integers(2, most + 1)), rng, shortest)
+    count = len(cuts) - 1
+    shifts = size * 10 ** rng.uniform(-1.5, 0, count) * rng.choice([-1.0, 1.0], count)
+    shifts[0] = 0.0
+    levels = level + np.cumsum(shifts)
+    asked = np.repeat(levels, np.diff(cuts))
+    draw = rng.random()
+    if draw < SETTLING_SHIFT_SHARE:
+        time = float(10 ** rng.uniform(0.3, 1.3))  # 2 to 20 rows
+        keep = float(np.exp(-1 / time))
+        values, current = np.empty(rows), float(asked[0])
+        for row in range(rows):
+            current = asked[row] + (current - asked[row]) * keep
+            values[row] = current
+        return values, cuts, asked
+    values = asked.copy()
+    if draw < SETTLING_SHIFT_SHARE + OVERSHOOT_SHARE:
+        time = float(rng.uniform(1, 8))
+        beyond = float(rng.uniform(0.2, 1.5)) * (1.0 if rng.random() < 0.7 else -1.0)
+        for index in range(1, count):
+            length = cuts[index + 1] - cuts[index]
+            decay = np.exp(-np.arange(length) / time)
+            values[cuts[index] : cuts[index + 1]] += beyond * shifts[index] * decay
+    return values, cuts, asked
+
+
+def shift_table(rng):
+    """A process that moves to a new level now and then, and stays there.
+
+    After a shift the best forecast is the new level: the level before does
+    not come back. Noise and covariates are those of the one-way processes.
+    """
+    if rng.random() < FULL_LENGTH_PROBABILITY:
+        rows = MAX_ROWS
+    else:
+        rows = int(rng.integers(MIN_ROWS, MAX_ROWS + 1))
+    level, size = _level(rng), _size(rng, -1, 2.5)
+    values, cuts, asked = level_shifts(rows, level, size, rng)
+    columns = {
+        "time_index": np.arange(rows, dtype=np.int64),
+        "outcome": measured(values, size, rng),
+    }
+    for number, column in enumerate(covariates(rows, cuts, asked, rng), 1):
+        columns[f"covariate_{number:02d}"] = column
+    description = {
+        "process": "level_shifts",
+        "rows": rows,
+        "level": level,
+        "size": size,
+        "shifts": len(cuts) - 2,
+        "covariates": len(columns) - 2,
+    }
     return pd.DataFrame(columns), description

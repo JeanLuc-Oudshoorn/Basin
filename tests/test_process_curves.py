@@ -154,6 +154,56 @@ class ProcessCurveTests(unittest.TestCase):
                 checked += 1
             self.assertGreater(checked, 30)
 
+    def test_level_shifts_are_new_levels_that_change_at_the_cuts(self):
+        moved = 0
+        for seed in range(200):
+            rng = np.random.default_rng(seed)
+            values, cuts, asked = curves.level_shifts(1500, 20.0, 3.0, rng)
+            self.assertEqual((cuts[0], cuts[-1]), (0, 1500))
+            self.assertGreaterEqual(len(cuts), 3)  # one shift at least
+            self.assertLessEqual(len(cuts) - 1, curves.MOST_LEVELS)
+            self.assertGreaterEqual(np.diff(cuts).min(), curves.SHORTEST_STRETCH)
+            changes = np.flatnonzero(np.diff(asked) != 0) + 1
+            self.assertEqual(list(changes), list(cuts[1:-1]))
+            levels = asked[cuts[:-1]]
+            # No level comes back, and a shift is 3% to 100% of the size.
+            self.assertEqual(len(np.unique(levels)), len(levels))
+            shifts = np.abs(np.diff(levels))
+            self.assertGreaterEqual(shifts.min(), 3.0 * 10**-1.5 - 1e-9)
+            self.assertLessEqual(shifts.max(), 3.0 + 1e-9)
+            moved += not np.array_equal(values, asked)
+        # Some settle or overshoot, most move at once.
+        self.assertGreater(moved, 40)
+        self.assertLess(moved, 120)
+
+    def test_a_long_level_is_reached_and_kept(self):
+        with patch.object(curves, "LONG_LEVELS_SHARE", 1.0):
+            for seed in range(200):
+                rng = np.random.default_rng(seed)
+                values, cuts, asked = curves.level_shifts(2056, 0.0, 5.0, rng)
+                self.assertGreaterEqual(np.diff(cuts).min(), curves.LONG_LEVEL)
+                # Whatever happens at a shift is over long before the next one.
+                for cut in cuts[1:]:
+                    tail = values[cut - 32 : cut] - asked[cut - 1]
+                    self.assertLess(float(np.abs(tail).max()), 0.05 * 5.0)
+
+    def test_a_shift_table_has_the_form_of_generated_ones(self):
+        counts = []
+        for number in range(200):
+            frame, description = curves.shift_table(np.random.default_rng([9, number]))
+            names = [f"covariate_{n:02d}" for n in range(1, len(frame.columns) - 1)]
+            self.assertEqual(list(frame.columns), ["time_index", "outcome", *names])
+            self.assertEqual(list(frame.time_index), list(range(len(frame))))
+            self.assertTrue(np.isfinite(frame.to_numpy(dtype=float)).all())
+            self.assertEqual(description["process"], "level_shifts")
+            self.assertEqual(description["rows"], len(frame))
+            self.assertGreaterEqual(description["shifts"], 1)
+            counts.append(len(names))
+        self.assertEqual(set(counts), set(range(curves.MOST_COVARIATES + 1)))
+        first, _ = curves.shift_table(np.random.default_rng([9, 1]))
+        again, _ = curves.shift_table(np.random.default_rng([9, 1]))
+        self.assertTrue(first.equals(again))
+
 
 if __name__ == "__main__":
     unittest.main()
