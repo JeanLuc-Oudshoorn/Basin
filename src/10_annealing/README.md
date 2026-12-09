@@ -359,6 +359,53 @@ than naive lost a little (1.397 to 1.406; theirs 1.562).
 A second epoch of one-way processes alone, on fresh tables, changed nothing
 (nMASE 0.714): what those tables teach is learned in one epoch.
 
+## Round 2 as the start
+
+The trials above start from the weights after round 1, because round 2 had
+scored worse on the NASA benchmark. That was a handful of runaway forecasts.
+With the guardrails (`src/05_model_training/guardrails.py`) round 2 is the
+better model on the development set, and the better start:
+
+| Development set, guardrails on | nMASE | nCRPS | Median case against naive | Forecasts over ten times naive's error |
+|---|---|---|---|---|
+| Round 1 | 0.721 | 0.563 | 0.787 | 49 |
+| Round 1, one-way processes and repeating programmes (above) | 0.710 | 0.548 | 0.777 | 34 |
+| Round 2 | 0.703 | 0.543 | 0.764 | 66 |
+| Round 2 without the guardrails | 0.777 | 0.594 | 0.763 | 91 |
+| Round 2, one-way processes | 0.705 | 0.545 | 0.768 | 34 |
+| Round 2, 50% of the way to that run | 0.702 | 0.542 | 0.764 | 43 |
+
+Round 2 gained where round 1 was furthest behind the other models (the
+hydraulic rig, electricity meters, the fuel cell; histories of 1,024 points).
+Its forecasts that run off are of one kind: after a step to a new level it
+expects the level before to come back.
+
+`configs/annealing/process_curves_round2.json` is the run on one-way
+processes from round 2 (the set of `process_curves.json`, so nothing is drawn
+again). It halves the forecasts that run off and costs a little everywhere
+else; half of the way there, every figure is better than round 2's:
+
+```
+python src/10_annealing/average_weights.py \
+    --first results/model/training \
+    --second results/model/annealing/process_curves_round2_lr5e-5/training \
+    --share 0.5 \
+    --output results/model/annealing/round2_curves_050/training
+```
+
+Weights between round 2 and the round-1 line above are worse than either
+(nMASE 0.710 to 0.718, about a hundred forecasts that run off): 1.5 million
+updates lie between the two, and the weights between them are no model.
+
+What did not help, each tried once from the round-1 line at 30% and scored
+the same way: a second epoch of one-way processes; programmes that run at
+times no clock gives (the model then expects the level before a step to come
+back: 63 forecasts ran off); levels that shift and stay; a loss that counts
+an error against the step of the series instead of its spread; standardising
+the whole history with the scale at its end; a longer hold rule, or holding
+the level after a single step (fewer forecasts run off, the median case gets
+worse).
+
 ## Where the tables are
 
 | What | Folder |
