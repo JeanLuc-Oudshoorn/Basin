@@ -8,8 +8,9 @@ was looked at once, at the end, with the candidates already fixed.
 
 The day after, the development set was given a long-history part and the
 work went on with it; that is the section "Long histories" below. The
-sections after it ("Real data and sources the model has not seen", "A third
-pre-training round") are of the evening of 9 December and later.
+sections after it ("Real data and sources the model has not seen", "Fast
+oscillations", "A third pre-training round") are of the evening of
+9 December and later.
 
 How the tables, recipes and tools work is in
 [src/10_annealing/README.md](../../src/10_annealing/README.md). This page is
@@ -102,6 +103,8 @@ way" is `average_weights.py`: the weights between the start and the run.
 | 13 | A test, not a candidate: one epoch on 30,000 repeating programmes read without noise, and on nothing else | round 2 | 0.766 / 0.600 / 0.776 / 158 (expected of a set with one kind of table) | no: the copying it was to make exact hardly moved (see "Long histories") |
 | 14a | The epoch of trial 13 with a change to the model: every temporal attention layer also reads each patch as it entered the model | round 2 | 0.752 / 0.590 / 0.775 / 139 | no: copies as exactly as trial 13, no more |
 | 14b | 14a with a learning rate 20 times higher for the new path | round 2 | 0.732 / 0.580 / 0.774 / 119 | no: the new path was in use and the copying no more exact; the change to the model was not kept |
+| 17 | The set of trial 9 with 8,000 tables of fast cycles (2.1 to 12 rows per turn) added | round 2 | 0.705 / 0.545 / 0.768 / 35; at 50%: 0.701 / 0.540 / 0.764 / 40 | no as weights: the same as trial 9 within chance; the tables went into the third round (see "Fast oscillations") |
+| 18 | A test, not a candidate: one epoch at 1e-4 on 32,000 tables of fast cycles and 5,000 generator tables | round 2 | 0.732 / 0.559 / 0.795 / 127 (expected of a set with one kind of table) | no: it showed that the model can learn fast oscillations (see "Fast oscillations") |
 
 Tried without training, on the forecasts or the inputs:
 
@@ -510,6 +513,87 @@ whose own recordings are in the training set it promises a clear gain
 in far larger numbers of sources carries over, as it must for the models
 trained on it, these tests cannot say.
 
+## Fast oscillations
+
+**A fourth new source.** The Hannover milling set (nine end mills worn to
+the end of their life on three milling centres; docs/data_licenses) was
+added to the sources no Basin weights have seen, read three ways: runs as
+the machine control recorded them (500 values a second), pieces of the
+cutting forces (25,000 values a second), and one row per run with the wear
+over a tool's life. With it the cases from new sources are 2,534
+(`data/05_benchmarks/development_new_sources_v2`; Hannover 1,922, milling
+machine 358, transistors 195, bearings 59).
+
+| Model | nMASE | nCRPS | Median case | Hannover | Transistors | Milling machine | Bearings |
+|---|---|---|---|---|---|---|---|
+| Chronos-3 small | 0.724 | 0.702 | 0.687 | 0.433 | 0.629 | 0.998 | 1.012 |
+| Timestral | 0.740 | 0.671 | 0.715 | 0.450 | 0.655 | 0.998 | 1.021 |
+| TimeH2O | 0.768 | 0.693 | 0.723 | 0.462 | 0.700 | 0.998 | 1.078 |
+| Basin, the best weights | 0.781 | 0.719 | 0.814 | 0.506 | 0.725 | 0.998 | 1.018 |
+| Basin, round 2 | 0.785 | 0.719 | 0.821 | 0.513 | 0.726 | 0.998 | 1.021 |
+
+| Hannover tables | Cases | Chronos-3 | Timestral | TimeH2O | Basin (best) |
+|---|---|---|---|---|---|
+| Drive signals, 500 a second | 1,272 | 0.746 | 0.772 | 0.800 | 0.858 |
+| the same, median case | | 0.554 | 0.624 | 0.601 | 0.821 |
+| Cutting forces, 25,000 a second | 621 | 0.203 | 0.219 | 0.218 | 0.252 |
+| One row per run (the wear over the life) | 29 | 0.582 | 0.515 | 0.548 | 0.585 |
+
+**What Basin does on the drive signals.** In the steady cut the spindle
+torque is an oscillation of 3.8 rows per turn (the spindle turns 133 times
+a second). Basin's forecast of it dies out into the average within some
+twenty rows; Chronos-3 and Timestral keep the oscillation going over all
+112 rows. On the spindle torque of pieces that end in the cut Basin has
+0.65 of naive's error, Chronos-3 0.17, Timestral 0.29. (A second, smaller
+loss: where the tool leaves the block and the signal settles, Basin
+sometimes forecasts a trend where the others stay level.)
+
+**A probe.** 960 made-up oscillations (`fast_prepare.py` of the scratch
+runners: a sine, a sine with noise of 20% of its size, two sines) with 2.3
+to 24.6 rows per turn, forecast from 1,024 rows. Shown is how much of the
+swing the median forecast still has in its second half (1: the oscillation
+goes on; 0: a level line), for the median case:
+
+| Rows per turn | 2.3 | 2.7 | 3.0 | 3.3 | 3.77 | 4.0 | 4.5 | 5.0 | 5.5 | 6.5 | 8 and more |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Basin, the best weights | 0.16 | 0.24 | 0.83 | 0.05 | 0.08 | 0.78 | 0.75 | 0.88 | 0.81 | 0.98 | 0.96 to 1.01 |
+| Timestral | 0.69 | 0.70 | 0.97 | 0.87 | 0.83 | 0.99 | 0.88 | 0.98 | 0.92 | 0.97 | 0.97 to 1.00 |
+| Chronos-3 small, TimeH2O | 0.99 | 0.99 | 1.00 | 1.00 | 0.99 | 1.00 | 0.99 | 1.00 | 1.00 | 1.00 | 0.99 to 1.00 |
+| Basin, trial 17 (the full run) | 0.04 | 0.29 | 0.96 | 0.21 | 0.33 | 0.93 | 0.86 | 1.01 | 0.95 | 1.00 | 0.96 to 1.01 |
+| Basin, trial 18 | 0.61 | 0.61 | 0.96 | 0.94 | 0.99 | 0.97 | 0.95 | 0.98 | 0.99 | 1.00 | 0.95 to 0.99 |
+
+Basin loses an oscillation of fewer than four rows per turn unless a turn
+takes a whole number of rows (the series then repeats row for row), and is
+whole from 6.5 rows up. The generators explain it: the shortest cycle of
+the basic shapes is 8 rows, the shortest season of the main generator 6.
+Nothing Basin trained on turns faster.
+
+**Trial 17.** `process_curves.fast_cycle_table` writes such oscillations:
+2.1 to 12 rows per turn, in three tables of four not a whole number of
+rows; in some a second oscillation runs along, the swing changes slowly or
+the level drifts; three in ten are read with heavy noise. 8,000 of them
+were added to the set of trial 9. At 50% of the way the weights are where
+those of trial 9 are on every yardstick (development set version 2: 0.7081
+against 0.7078, between -0.0010 and +0.0014; long part -0.005, between
+-0.012 and +0.002; cases from new sources 0.7810 against 0.7813; Hannover
+drive signals 0.857 against 0.858), and the probe moved little. The full
+run moved it further (the table above), Hannover's drive signals to 0.850.
+The right direction, far too little of it: no new weights.
+
+**Trial 18: can the model learn it?** One epoch at the learning rate of
+pre-training on 32,000 fast cycles and 5,000 generator tables, as a test
+only. After 14 minutes of training the swing kept at 3.3 and 3.77 rows per
+turn was 0.94 and 0.99 and at 2.3 and 2.7 rows 0.61, the level of
+Timestral; the error at 3.77 rows fell from 0.68 of naive's to 0.20
+(Timestral 0.24, Chronos-3 0.08). The typical Hannover drive signal went
+from 0.82 to 0.75. So the limit is in the training tables and not in the
+model. (As weights the run is useless, as expected of one kind of table:
+0.732 on the development set.)
+
+**What was done with it.** 60,000 tables of fast cycles go into the corpus
+of the third round, and the generator writes them with every run from now
+on. Every check of the third round scores the probe and the Hannover cases.
+
 ## A third pre-training round
 
 **Why.** From round 1 to round 2 the development set gained more than from
@@ -520,18 +604,22 @@ generator lacked; a short fine-tune can only use them at half strength.
 
 **The corpus.** 1,500,000 tables of the training generator with a new seed
 (the seed of round 2 would write its corpus again), and with every run now:
-60,000 one-way processes, 60,000 level shifts and 15,000 full-length tables
-of one cycle up to 1,832 rows long (`process_curves.write_run_tables`),
-next to the 23,000 basic shapes round 2 had. Together about 7% of the
-corpus. No real tables: the development set is cut from them.
+60,000 one-way processes, 60,000 level shifts, 15,000 full-length tables
+of one cycle up to 1,832 rows long and 60,000 fast cycles
+(`process_curves.write_run_tables`), next to the 23,000 basic shapes round 2
+had. Together about 12% of the corpus. The fast cycles were written into
+the corpus after its generation had started, by the generator's own code
+and seed, so that a new run of the generator gives the same tables. No real
+tables: the development set is cut from them.
 
 **The run.** `configs/round3.json`: from the weights of round 2, three
 epochs, the schedule of round 2 (warm-up to 1e-4, cosine to 1e-5). The run
 stops every four hours (`training.max_run_hours`); the averaged weights of
 its checkpoint are then written as a model file and scored on development
-set version 2 (whole, long part, cases with covariates), the new-source
-cases and the exact-repeat probe, next to round 2 and the best weights. Two
-checks in a row clearly behind round 2 end the run.
+set version 2 (whole, long part, cases with covariates), the cases from
+new sources (with Hannover), the exact-repeat probe and the probe of fast
+oscillations, next to round 2 and the best weights. Two checks in a row
+clearly behind round 2 end the run.
 
 ## Which weights to use
 

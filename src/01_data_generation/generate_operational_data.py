@@ -303,6 +303,7 @@ BASIC_CYCLE_TABLES = 20000  # One shape repeated exactly, 8 to 1,000 rows long.
 PROCESS_CURVE_TABLES = 60000  # One-way processes: they charge, wear, fill, settle.
 LEVEL_SHIFT_TABLES = 60000  # Levels that shift now and then and stay.
 LONG_CYCLE_TABLES = 15000  # Full-length tables of one cycle up to 1,832 rows long.
+FAST_CYCLE_TABLES = 60000  # Oscillations of 2.1 to 12 rows per turn.
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -327,6 +328,7 @@ def process_table_counts():
         "curve": PROCESS_CURVE_TABLES,
         "shift": LEVEL_SHIFT_TABLES,
         "long_cycle": LONG_CYCLE_TABLES,
+        "fast_cycle": FAST_CYCLE_TABLES,
     }
 
 
@@ -447,8 +449,8 @@ def main():
         paths[0].parent, process_table_counts(), SEED, run_id
     )
     print(
-        f"Saved {len(processes)} tables of one-way processes, level shifts and "
-        f"long cycles under {paths[0].parent}"
+        f"Saved {len(processes)} tables of one-way processes, level shifts, long "
+        f"cycles and fast cycles under {paths[0].parent}"
     )
 
 
