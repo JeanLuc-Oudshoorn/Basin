@@ -91,6 +91,7 @@ way" is `average_weights.py`: the weights between the start and the run.
 | 7 | 22,000 one-way processes (the set of trial 1) | round 2 | 0.705 / 0.545 / 0.768 / 34; at 50%: 0.702 / 0.542 / 0.764 / 43 | yes, `b94a1c6` |
 | 8 | Repeating programmes (the set of trial 3) | trial 7 at 50% | at 30%: 0.701 / 0.541 / 0.763 / 45 | no: within noise |
 | 9 | 12,000 level shifts (the set of trial 5) | round 2 | 0.703 / 0.544 / 0.767 / 32; at 50%: 0.701 / 0.541 / 0.763 / 38 | yes, `803315d` |
+| 10 | 8,000 level shifts and 6,000 tables of short dips that come back | round 2 | 0.709 / 0.553 / 0.773 / 22; at 50%: 0.702 / 0.540 / 0.766 / 35; at 30%: 0.700 / 0.539 / 0.763 / 40 | no: the same as trial 9 within noise |
 
 Tried without training, on the forecasts or the inputs:
 
@@ -104,7 +105,10 @@ Tried without training, on the forecasts or the inputs:
 | A wider or narrower reach of the guardrails (0.5 to 5) | within 0.0005 from 1 to 5 | no |
 | Smoothing the forecast over 3, 5 or 9 points | worse everywhere, noisy cases included | no |
 | A 5% narrower band | nCRPS 0.0007 better | no: too small |
-| Averaging the forecasts with and without covariates and of the mirrored series | 0.699, at three times the cost | no |
+| Averaging the forecasts with and without covariates and of the mirrored series | 0.699, at three times the cost; the median case does not move (0.763) | no |
+| Adding to the forecast the error Basin made when forecasting the end of the history from 16 to 112 points earlier | worse at every share (a quarter of the error from 16 points earlier: 0.705) | no |
+| Scaling the forecast's move away from the last value by how much of such a move came true at the end of the history | 0.701 to 0.703, median case 0.764 to 0.780; fewer run off | no |
+| The forecast's move away from the last value made 2% to 10% larger, or 5% smaller | worse (0.702 to 0.722) | no |
 
 ## What was learned
 
@@ -141,6 +145,28 @@ Tried without training, on the forecasts or the inputs:
    is no single pattern left to add tables for. Round 2 moved the median
    case from 0.787 to 0.764 with 1.5 million updates, the night's runs moved
    it by 0.001 to 0.01.
+7. **All of the remaining distance is in the cases that are easy to
+   forecast.** Summed over the groups, the best weights are now ahead of the
+   mean of Timestral, Chronos-3 and TimeH2O (by 0.017). They trail only in
+   the 1,211 cases the others forecast with less than a quarter of naive's
+   error (by 0.061; Basin's error is 1.4 to 1.6 times theirs, and it beats
+   each of them in one case of four or five), and lead where the others do
+   worse than naive (by 0.069). In those easy cases the forecast has the
+   right shape: it moves as much as the truth does, like the others'. It
+   sits slightly off the level, about twice as far as theirs (on clean
+   repeating series a median of 0.14 to 0.20 of a typical step against 0.07
+   to 0.11), and 69% of the distance is in the second half of the forecast.
+   Averaging several forecasts of the same case does not remove it, and
+   Basin's error on the end of the history does not predict it.
+8. **Which tables help the easy cases.** At full strength the runs on
+   one-way processes, level shifts and dips make the easiest cases worse
+   (Basin's error there against its start: median 1.07 to 1.19). Repeating
+   programmes make them better (median 0.955, better in 63% of the cases)
+   and cost elsewhere through forecasts that run off.
+9. **More of the same training would not close it overnight.** Round 2's
+   own validation error fell by 6.5% in its first 150,000 updates and by
+   another 3.4% over the 1.3 million after that: 0.27% per 100,000 updates
+   at the end. A night is 100,000 to 200,000 updates.
 
 ## Which weights to use
 
