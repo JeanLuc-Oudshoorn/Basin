@@ -404,20 +404,104 @@ def long_cycle_table(rng):
     return frame, description
 
 
+# Fast cycles: the rows one turn takes (more than two, or the readings could
+# not show it), the share of tables in which that is a whole number, in which
+# a second oscillation runs along, in which the swing changes slowly, in
+# which the level drifts, and which are read with heavy noise.
+FASTEST_CYCLE = 2.1
+SLOWEST_FAST_CYCLE = 12.0
+SLOWEST_SECOND_CYCLE = 64.0
+WHOLE_FAST_CYCLE_SHARE = 0.25
+SECOND_CYCLE_SHARE = 0.4
+SWELL_SHARE = 0.3
+FAST_CYCLE_DRIFT_SHARE = 0.2
+NOISY_FAST_CYCLE_SHARE = 0.3
+
+
+def _fast_wave(row, period, rng):
+    """A turn of `period` rows, with the harmonics the readings can show."""
+    most = max(1, min(4, int(period / 2.2)))
+    orders = np.arange(1, int(rng.integers(1, most + 1)) + 1)
+    sizes = rng.uniform(0.2, 1.0, len(orders)) / orders ** rng.uniform(0.5, 2.0)
+    sizes[0] = 1.0
+    phases = rng.uniform(0, 2 * np.pi, len(orders))
+    angle = 2 * np.pi * np.outer(row / period, orders) + phases
+    return (np.sin(angle) * sizes).sum(axis=1)
+
+
+def fast_cycle_table(rng):
+    """An oscillation of a few rows per turn that goes on unchanged.
+
+    A shaft, a cutting edge or a mains current read not much faster than it
+    turns: one turn takes 2.1 to 12 rows, and in three tables of four not a
+    whole number of rows, so that no stretch of the table repeats an earlier
+    one row for row although the oscillation never changes. The cycles of
+    basic_shapes.py start at 8 rows, and a model trained on them alone lets
+    such an oscillation die out within some twenty rows of its forecast.
+    In some tables a second oscillation of another period runs along (the
+    two beat), the swing grows and shrinks slowly, or the level drifts.
+    Three tables of ten are read with heavy noise (5% to 30% of the swing),
+    the others as a sensor reads a cycle. Covariates are those of the
+    repeating programmes.
+    """
+    if rng.random() < FULL_LENGTH_PROBABILITY:
+        rows = MAX_ROWS
+    else:
+        rows = int(rng.integers(MIN_ROWS, MAX_ROWS + 1))
+    level, size = _level(rng), _size(rng, -1, 2.5)
+    period = float(
+        np.exp(rng.uniform(np.log(FASTEST_CYCLE), np.log(SLOWEST_FAST_CYCLE)))
+    )
+    if rng.random() < WHOLE_FAST_CYCLE_SHARE:
+        period = float(max(3, round(period)))
+    row = np.arange(rows)
+    values = _fast_wave(row, period, rng)
+    description = {"level": level, "size": size, "period": period}
+    if rng.random() < SECOND_CYCLE_SHARE:
+        second = float(
+            np.exp(rng.uniform(np.log(FASTEST_CYCLE), np.log(SLOWEST_SECOND_CYCLE)))
+        )
+        share = float(rng.uniform(0.2, 1.0))
+        values = values + share * _fast_wave(row, second, rng)
+        description.update(second_period=second, second_share=share)
+    if rng.random() < SWELL_SHARE:
+        knots = int(rng.integers(2, 7))
+        swell = np.interp(
+            row, np.linspace(0, rows - 1, knots), rng.uniform(0.3, 1.0, knots)
+        )
+        values = values * swell
+        description["swell"] = knots
+    values = level + size * values
+    if rng.random() < FAST_CYCLE_DRIFT_SHARE:
+        change = size * float(rng.uniform(0.5, 3)) * (1 if rng.random() < 0.5 else -1)
+        values = values + change * row / (rows - 1)
+        description["change"] = change
+    if rng.random() < NOISY_FAST_CYCLE_SHARE:
+        spread = size * 10 ** rng.uniform(-1.3, -0.5)
+        outcome = values + rng.normal(0, spread, rows)
+        description["noise"] = float(spread)
+    else:
+        outcome = measured(values, size, rng)
+    frame, description = _cycle_frame(outcome, description, rng)
+    description.update(process="fast_cycle", rows=rows)
+    return frame, description
+
+
 # What a run of the training generator can add, by the name in the table's
 # folder. The order numbers the random streams: add new ones at the end.
 RUN_TABLES = {
     "curve": curve_table,
     "shift": shift_table,
     "long_cycle": long_cycle_table,
+    "fast_cycle": fast_cycle_table,
 }
 
 
 def write_run_tables(directory, counts, seed, run_id):
     """Write tables of these processes next to a generation run's other tables.
 
-    `counts` maps "curve" (one-way processes), "shift" (level shifts) and
-    "long_cycle" to how many tables of it to write. Every table has a random
+    `counts` maps "curve" (one-way processes), "shift" (level shifts),
+    "long_cycle" and "fast_cycle" to how many tables of it to write. Every table has a random
     stream of its own, so the same seed gives the same tables whatever the
     other counts are. Returns the table folders.
     """

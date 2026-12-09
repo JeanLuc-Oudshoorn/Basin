@@ -157,6 +157,48 @@ class ProcessCurveTests(unittest.TestCase):
         first, _ = curves.long_cycle_table(np.random.default_rng([5, 3]))
         self.assertTrue(first.equals(again))
 
+    def test_a_fast_cycle_table_keeps_turning_every_few_rows(self):
+        periods, whole, second, noisy = [], 0, 0, 0
+        for number in range(300):
+            frame, description = curves.fast_cycle_table(
+                np.random.default_rng([6, number])
+            )
+            self.assertTrue(curves.MIN_ROWS <= len(frame) <= curves.MAX_ROWS)
+            self.assertEqual(description["process"], "fast_cycle")
+            self.assertTrue(np.isfinite(frame.to_numpy(dtype=float)).all())
+            period = description["period"]
+            self.assertTrue(curves.FASTEST_CYCLE <= period <= curves.SLOWEST_FAST_CYCLE)
+            periods.append(period)
+            whole += period == round(period)
+            second += "second_period" in description
+            noisy += "noise" in description
+        self.assertGreater(sum(p < 4 for p in periods), 60)
+        self.assertGreater(sum(p > 6 for p in periods), 60)
+        self.assertTrue(40 < whole < 120)
+        self.assertTrue(80 < second < 160)
+        self.assertTrue(50 < noisy < 130)
+        first, _ = curves.fast_cycle_table(np.random.default_rng([6, 3]))
+        again, _ = curves.fast_cycle_table(np.random.default_rng([6, 3]))
+        self.assertTrue(first.equals(again))
+
+    def test_a_plain_fast_cycle_has_its_period_in_its_spectrum(self):
+        checked = 0
+        for number in range(400):
+            frame, description = curves.fast_cycle_table(
+                np.random.default_rng([8, number])
+            )
+            plain = not {"second_period", "swell", "change", "noise"} & set(description)
+            if not plain or len(frame) < 1000:
+                continue
+            values = frame["outcome"].to_numpy(dtype=float)
+            spectrum = np.abs(np.fft.rfft(values - values.mean()))
+            strongest = len(values) / int(np.argmax(spectrum))
+            self.assertAlmostEqual(
+                strongest, description["period"], delta=0.05 * strongest
+            )
+            checked += 1
+        self.assertGreater(checked, 10)
+
     def test_a_generation_run_gets_its_process_tables(self):
         counts = {"curve": 3, "shift": 2, "long_cycle": 2}
         with (
