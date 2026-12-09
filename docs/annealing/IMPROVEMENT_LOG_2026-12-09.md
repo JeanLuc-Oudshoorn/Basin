@@ -7,7 +7,9 @@ Every decision below was taken on the development set. The NASA benchmark
 was looked at once, at the end, with the candidates already fixed.
 
 The day after, the development set was given a long-history part and the
-work went on with it; that is the section "Long histories" below.
+work went on with it; that is the section "Long histories" below. The
+sections after it ("Real data and sources the model has not seen", "A third
+pre-training round") are of the evening of 9 December and later.
 
 How the tables, recipes and tools work is in
 [src/10_annealing/README.md](../../src/10_annealing/README.md). This page is
@@ -430,6 +432,107 @@ the look-up itself is not sharp enough. That is a question for the design
 of a next model, with these probes as the measure; it is not something a
 fine-tune of an evening settles.
 
+## Real data and sources the model has not seen
+
+**The question.** The NASA benchmark is made of sources Basin has not
+trained on. Does a fine-tune on real tables help on such sources, or only on
+the sources it is given?
+
+**The test.** The 57 real sources were split into two halves (29 and 28
+sources; 4,265 and 3,802 cases of development set version 2). One fine-tune
+from round 2 was given the real tables of one half (32,002 or 39,997
+tables) with 20,000 generator tables, 6,000 level shifts, 6,000 one-way
+processes and 3,000 basic shapes, for one epoch; a second the other half.
+Each was scored 50% of the way from round 2, against the best weights
+(round 2, 50% of the way to the level-shift run, which saw no real table),
+on the cases of the half it was not given and on those of its own half.
+Differences with the range over 1,000 draws of the cases:
+
+| Fine-tuned on | Cases of | nMASE | Median case | Long part, nMASE |
+|---|---|---|---|---|
+| half A | half B: not seen | -0.002 (-0.006 to +0.002) | -0.008 (-0.011 to -0.001) | +0.003 (-0.009 to +0.013) |
+| half B | half A: not seen | -0.001 (-0.005 to +0.001) | +0.009 (-0.001 to +0.015) | -0.021 (-0.037 to -0.005) |
+| half A | half A: its own | -0.014 (-0.026 to -0.008) | -0.022 (-0.031 to -0.015) | -0.032 (-0.051 to -0.013) |
+| half B | half B: its own | -0.007 (-0.014 to -0.004) | -0.011 (-0.015 to -0.005) | -0.017 (-0.030 to -0.005) |
+
+On its own sources a fine-tune gains clearly, and that is an upper bound:
+the tables the cases were cut from were in the training set. On sources it
+was not given it gains nothing that can be told from chance in nMASE, and
+the median case moves once down and once up; the long part gains in one of
+the two halves and not in the other. Source by source the error on
+an unseen source stays within 2% of the best weights' for nearly all of
+them, and a source of the same kind in the training half does not change
+that: batteries not seen while five other battery sources were trained on
+(1.00, 1.00, 0.99, 1.01 times the error), bearings (1.00, 1.01, 1.00),
+milling (0.99, 0.99, 0.99).
+
+**Cases from new sources.** Three datasets were added to the real tables on
+9 December (docs/data_licenses/README.md): power transistors cycled until
+they fail, a milling machine's drives once a second, and bearings run to
+failure. No Basin weights were trained on them and no choice in this record
+was made with them, which is the position of the NASA benchmark. Every table
+of the three gives one case (the last 112 rows from the rows before, history
+lengths drawn as they occur in the NASA cases): 612 cases, in
+`data/05_benchmarks/development_new_sources_v1`, grouped by source.
+
+| Model | nMASE | nCRPS | Median case | Transistors | Milling machine | Bearings |
+|---|---|---|---|---|---|---|
+| Chronos-3 small | 0.860 | 0.864 | 0.856 | 0.629 | 0.998 | 1.012 |
+| Timestral | 0.874 | 0.804 | 0.845 | 0.655 | 0.998 | 1.021 |
+| Basin, the best weights | 0.903 | 0.850 | 0.899 | 0.725 | 0.998 | 1.018 |
+| Basin, round 2 | 0.905 | 0.848 | 0.909 | 0.726 | 0.998 | 1.021 |
+| Basin, fine-tuned on real half A, 50% | 0.905 | 0.853 | 0.900 | 0.732 | 0.998 | 1.016 |
+| Basin, fine-tuned on real half B, 50% | 0.904 | 0.853 | 0.888 | 0.729 | 0.998 | 1.016 |
+| TimeH2O | 0.910 | 0.830 | 0.870 | 0.700 | 0.998 | 1.078 |
+
+The two real-data fine-tunes are where the weights without real data are
+(+0.002 and +0.001, between -0.005 and +0.008): a third test with the same
+answer. Two of the three sources tell little: the milling machine's signals
+second by second are forecast by no model better than by their last value,
+and the bearing temperatures hardly better. The transistors separate the
+models, and by kind of table they show where:
+
+| Transistor tables | Cases | Chronos-3 | Timestral | TimeH2O | Basin (best) |
+|---|---|---|---|---|---|
+| Temperatures, two a second (a cycle of 16 rows) | 107 | 0.404 | 0.399 | 0.404 | 0.427 |
+| Voltage and current, 50 a second (a square wave of 400 rows) | 43 | 0.614 | 0.659 | 0.728 | 0.751 |
+| One row per cycle (the wear over the life) | 45 | 0.819 | 0.791 | 0.770 | 0.806 |
+
+Basin forecasts the wear trends as well as the others and is behind where
+the series repeats: the inexact copying of the section "Long histories",
+here on recordings of the kind the NASA benchmark is made of.
+
+**Read from this.** A short fine-tune on real tables teaches the model the
+sources it is given; nothing of it reaches other sources, not even sources
+of the same kind. For the NASA benchmark it promises nothing. For equipment
+whose own recordings are in the training set it promises a clear gain
+(0.007 to 0.014 in nMASE here, more on long histories). Whether real data
+in far larger numbers of sources carries over, as it must for the models
+trained on it, these tests cannot say.
+
+## A third pre-training round
+
+**Why.** From round 1 to round 2 the development set gained more than from
+all fine-tunes together (version 2: 0.728 to 0.709; long part 0.744 to
+0.681), and two thirds of what round 2 gained on its own validation tables
+came in the first tenth of the run. The fine-tunes showed which tables the
+generator lacked; a short fine-tune can only use them at half strength.
+
+**The corpus.** 1,500,000 tables of the training generator with a new seed
+(the seed of round 2 would write its corpus again), and with every run now:
+60,000 one-way processes, 60,000 level shifts and 15,000 full-length tables
+of one cycle up to 1,832 rows long (`process_curves.write_run_tables`),
+next to the 23,000 basic shapes round 2 had. Together about 7% of the
+corpus. No real tables: the development set is cut from them.
+
+**The run.** `configs/round3.json`: from the weights of round 2, three
+epochs, the schedule of round 2 (warm-up to 1e-4, cosine to 1e-5). The run
+stops every four hours (`training.max_run_hours`); the averaged weights of
+its checkpoint are then written as a model file and scored on development
+set version 2 (whole, long part, cases with covariates), the new-source
+cases and the exact-repeat probe, next to round 2 and the best weights. Two
+checks in a row clearly behind round 2 end the run.
+
 ## Which weights to use
 
 | Weights | Folder on the training machine | For |
@@ -471,7 +574,8 @@ round-2 line. The holdout test was not run on the new weights.
 - **A training round with the new tables in the corpus.** One-way processes
   and level shifts are now 44% and 24% of a 50,000-table set for one epoch.
   In a full round they could be a few percent of the corpus and be learned
-  without the side effects of a short, strong fine-tune.
+  without the side effects of a short, strong fine-tune. This is the third
+  pre-training round (see its section).
 - **Standardisation.** The running mean and spread (point 2) are the likely
   reason Basin needs many examples for a ramp or a step. A scale that also
   tells the model where the series stood (for example the first difference,
