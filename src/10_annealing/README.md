@@ -247,13 +247,63 @@ orders of magnitude. A step lies at least a tenth of the rows from either
 end. The shapes depend on `set.seed` alone. In the set's `tables.parquet`
 their categories are `basic_flat`, `basic_slope` and `basic_step`.
 
+## One-way processes in a set
+
+`"process_curves": 22000` in a recipe's set adds that many tables of
+processes that move in one direction for a long time
+(`src/01_data_generation/process_curves.py`). The training generator's series
+come back: cycles, jumps to and fro, noise around a level. Basin therefore
+expected a rising series to turn round. On the development set it followed a
+straight or bending line for some thirty points and then fell back to an
+earlier level, where the other models went on; these cases carried most of
+its distance to them.
+
+The outcome of a table is a chain of stretches. Each continues where the one
+before ended, or starts with a jump (a quarter of them):
+
+| Stretch | The outcome |
+|---|---|
+| `hold` | stays at its level |
+| `line` | a straight line |
+| `approach` | settles towards a level, fast at first and ever more slowly: charging, warming up, a tank filling |
+| `power` | a line that bends: growth that speeds up or levels off |
+| `sigmoid` | an S between two levels |
+
+30% of the tables are one stretch (the whole table is one curve), 25% are
+two, the others three to ten; a stretch is at least 24 rows long. In a
+quarter of the tables the stretches are instead levels from a list of two to
+five that the process returns to (operating points), reached at once or by
+settling. Noise is absent, small (at most 5% of the size of the process) or
+a grid the values are rounded to. 55% of the tables have one to three
+covariates: what was asked of the process (it changes where the stretches
+change), a second reading of the same process, or a reading that has nothing
+to do with it. Rows, levels and sizes are drawn as for the basic shapes. The
+tables depend on `set.seed` alone; their category in `tables.parquet` is
+`process_curve`.
+
+`configs/annealing/process_curves.json` is the trial that showed the effect:
+25,000 tables of the training generator, 22,000 of these and 3,000 basic
+shapes, one epoch at a learning rate of 5e-5 from the weights after round 1
+(42 minutes in all, 25 of them training). On the development set, with the
+guardrails on:
+
+| | nMASE | nCRPS | Median case against naive | Forecasts over ten times naive's error |
+|---|---|---|---|---|
+| Round 1 | 0.721 | 0.563 | 0.787 | 49 |
+| After the trial | 0.713 | 0.550 | 0.781 | 34 |
+
+The cases the other models forecast best gained most (those where their
+error is under a tenth of naive's: Basin's nMASE went from 0.112 to 0.084,
+theirs is 0.044). Cases they forecast only a little better than naive got
+somewhat worse (0.881 to 0.911, theirs 0.889).
+
 ## Where the tables are
 
 | What | Folder |
 |---|---|
 | A collection of real tables | `data/01_real_tables/<collection>/tables/` |
 | What each real table was cut from | `data/01_real_tables/<collection>/tables.parquet` |
-| The tables of a set: generated, real and basic shapes together | `data/04_annealing/<set>/generated/<date>/` |
+| The tables of a set: generated, real, basic shapes and one-way processes together | `data/04_annealing/<set>/generated/<date>/` |
 | Which table of a set is of which kind | `data/04_annealing/<set>/tables.parquet` (column `category`) |
 | The set after transform and patch indexing | `data/04_annealing/<set>/processed/`, `.../patch_index/` |
 

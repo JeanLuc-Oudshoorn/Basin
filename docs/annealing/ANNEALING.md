@@ -186,6 +186,9 @@ checksum of the weights.
   `src/10_annealing`.
 - **`set.basic_shapes`** (optional) is a number of tables of the simplest
   shapes to add: level lines, sloped lines and single steps, a third each.
+- **`set.process_curves`** (optional) is a number of tables of one-way
+  processes to add: lines, settling curves and operating points, with little
+  or no noise. See the README of `src/10_annealing`.
 - **`start.weights`**: `best` (the validated weights the holdout test uses) or
   `last` (the weights after the final update). `start.checkpoint` names another
   checkpoint than the base configuration's `latest_checkpoint.pt`.

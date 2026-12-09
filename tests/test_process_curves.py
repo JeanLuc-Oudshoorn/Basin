@@ -1,0 +1,121 @@
+"""Tables of processes that move in one direction for a long time."""
+
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src/01_data_generation"))
+
+import process_curves as curves
+
+
+def tables(count=300):
+    return [curves.curve_table(np.random.default_rng([11, n])) for n in range(count)]
+
+
+class ProcessCurveTests(unittest.TestCase):
+    def test_tables_have_the_form_and_length_of_generated_ones(self):
+        lengths, covariates = [], []
+        for frame, description in tables():
+            names = [f"covariate_{n:02d}" for n in range(1, len(frame.columns) - 1)]
+            self.assertEqual(list(frame.columns), ["time_index", "outcome", *names])
+            self.assertEqual(list(frame.time_index), list(range(len(frame))))
+            self.assertTrue(np.isfinite(frame.to_numpy(dtype=float)).all())
+            # A level line is a basic shape: a process moves.
+            self.assertGreater(np.ptp(frame.outcome.to_numpy()), 0)
+            self.assertEqual(description["rows"], len(frame))
+            self.assertEqual(description["covariates"], len(names))
+            lengths.append(len(frame))
+            covariates.append(len(names))
+        self.assertGreaterEqual(min(lengths), curves.MIN_ROWS)
+        self.assertEqual(max(lengths), curves.MAX_ROWS)
+        self.assertEqual(set(covariates), set(range(curves.MOST_COVARIATES + 1)))
+
+    def test_a_seed_gives_the_same_table_again(self):
+        first, _ = curves.curve_table(np.random.default_rng([5, 1]))
+        again, _ = curves.curve_table(np.random.default_rng([5, 1]))
+        other, _ = curves.curve_table(np.random.default_rng([5, 2]))
+        self.assertTrue(first.equals(again))
+        self.assertFalse(first.equals(other))
+
+    def test_a_stretch_starts_where_it_is_told_and_moves_one_way(self):
+        for kind in curves.STRETCHES:
+            for seed in range(50):
+                values = curves.stretch(
+                    kind, 300, 4.0, 2.0, np.random.default_rng(seed)
+                )
+                self.assertEqual(len(values), 300)
+                self.assertAlmostEqual(float(values[0]), 4.0)
+                moves = np.diff(values)
+                self.assertTrue((moves >= -1e-12).all() or (moves <= 1e-12).all(), kind)
+                # At most the size of the process away from its start.
+                self.assertLessEqual(float(np.abs(values - 4.0).max()), 2.0 + 1e-9)
+        hold = curves.stretch("hold", 10, 4.0, 2.0, np.random.default_rng(0))
+        self.assertTrue((hold == 4.0).all())
+        line = curves.stretch("line", 10, 4.0, 2.0, np.random.default_rng(0))
+        self.assertTrue(np.allclose(np.diff(line), np.diff(line)[0]))
+
+    def test_an_approach_slows_down(self):
+        for seed in range(50):
+            values = curves.stretch(
+                "approach", 400, 0.0, 1.0, np.random.default_rng(seed)
+            )
+            moves = np.abs(np.diff(values))
+            self.assertTrue((np.diff(moves) <= 1e-12).all())
+
+    def test_a_chain_without_jumps_has_no_break(self):
+        with patch.object(curves, "JUMP_SHARE", 0.0):
+            for seed in range(100):
+                rng = np.random.default_rng(seed)
+                values, cuts, kinds = curves.chain(1000, 10.0, 5.0, rng)
+                self.assertEqual(len(kinds), len(cuts) - 1)
+                self.assertEqual((cuts[0], cuts[-1]), (0, 1000))
+                self.assertGreaterEqual(np.diff(cuts).min(), curves.SHORTEST_STRETCH)
+                for cut in cuts[1:-1]:
+                    # The first value of a stretch is the last of the one before.
+                    self.assertAlmostEqual(values[cut], values[cut - 1])
+
+    def test_one_stretch_is_never_a_level_line(self):
+        with patch.object(curves, "ONE_STRETCH_SHARE", 1.0):
+            for seed in range(100):
+                values, cuts, kinds = curves.chain(
+                    500, 1.0, 1.0, np.random.default_rng(seed)
+                )
+                self.assertEqual(len(kinds), 1)
+                self.assertNotEqual(kinds[0], "hold")
+                self.assertGreater(np.ptp(values), 0)
+
+    def test_operating_points_are_a_few_levels_that_change_at_the_cuts(self):
+        settled = 0
+        for seed in range(200):
+            rng = np.random.default_rng(seed)
+            values, cuts, asked = curves.operating_points(1500, 20.0, 3.0, rng)
+            self.assertLessEqual(len(np.unique(asked)), 5)
+            changes = np.flatnonzero(np.diff(asked) != 0) + 1
+            # Every cut is a change of level, and there is no other change.
+            self.assertEqual(list(changes), list(cuts[1:-1]))
+            if np.array_equal(values, asked):
+                continue
+            settled += 1
+            # A settling process lies between the level it left and the one asked.
+            self.assertLessEqual(values.max(), asked.max() + 1e-9)
+            self.assertGreaterEqual(values.min(), asked.min() - 1e-9)
+            self.assertLess(abs(values[cuts[1] - 1] - asked[cuts[1] - 1]), 3.0)
+        self.assertGreater(settled, 50)
+        self.assertLess(settled, 150)
+
+    def test_noise_is_small_against_the_process(self):
+        level = np.zeros(2000)
+        for seed in range(200):
+            read = curves.measured(level, 10.0, np.random.default_rng(seed))
+            # Far below the size of the process: the curve stays readable.
+            self.assertLess(float(np.abs(read).max()), 0.1 * 10.0 * 6)
+            self.assertLess(float(np.std(read)), 0.06 * 10.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
