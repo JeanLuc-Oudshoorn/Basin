@@ -92,6 +92,7 @@ way" is `average_weights.py`: the weights between the start and the run.
 | 8 | Repeating programmes (the set of trial 3) | trial 7 at 50% | at 30%: 0.701 / 0.541 / 0.763 / 45 | no: within noise |
 | 9 | 12,000 level shifts (the set of trial 5) | round 2 | 0.703 / 0.544 / 0.767 / 32; at 50%: 0.701 / 0.541 / 0.763 / 38 | yes, `803315d` |
 | 10 | 8,000 level shifts and 6,000 tables of short dips that come back | round 2 | 0.709 / 0.553 / 0.773 / 22; at 50%: 0.702 / 0.540 / 0.766 / 35; at 30%: 0.700 / 0.539 / 0.763 / 40 | no: the same as trial 9 within noise |
+| 11 | 9,000 repeating programmes and 8,000 level shifts in one set | round 2 | 0.706 / 0.548 / 0.768 / 29; at 50%: 0.700 / 0.540 / 0.764 / 36 | no: the same as trial 9 within chance (see below) |
 
 Tried without training, on the forecasts or the inputs:
 
@@ -109,6 +110,7 @@ Tried without training, on the forecasts or the inputs:
 | Adding to the forecast the error Basin made when forecasting the end of the history from 16 to 112 points earlier | worse at every share (a quarter of the error from 16 points earlier: 0.705) | no |
 | Scaling the forecast's move away from the last value by how much of such a move came true at the end of the history | 0.701 to 0.703, median case 0.764 to 0.780; fewer run off | no |
 | The forecast's move away from the last value made 2% to 10% larger, or 5% smaller | worse (0.702 to 0.722) | no |
+| A reach of the guardrails that lets a slope already under way continue | nMASE 0.0002 to 0.0006 and nCRPS 0.0004 to 0.0006 better on each of four sets of weights | no: too small here (see "The guardrails, rule by rule") |
 
 ## What was learned
 
@@ -168,6 +170,86 @@ Tried without training, on the forecasts or the inputs:
    another 3.4% over the 1.3 million after that: 0.27% per 100,000 updates
    at the end. A night is 100,000 to 200,000 updates.
 
+## What the development set can and cannot tell
+
+**Chance over cases.** The cases were drawn again with replacement within
+each group, 2,000 times; the table gives the difference between two sets of
+weights and the range that holds 90% of the draws. A range that includes
+zero is not a difference.
+
+| Compared | nMASE | nCRPS | Median case | Run off |
+|---|---|---|---|---|
+| Trial 1 against round 1 | -0.008 (-0.013 to -0.004) | -0.013 (-0.018 to -0.010) | -0.005 (-0.012 to -0.001) | -15 (-25 to -6) |
+| Round-1 line against trial 1 | -0.003 (-0.004 to -0.002) | -0.002 (-0.003 to -0.001) | -0.004 (-0.008 to -0.001) | 0 (-4 to 4) |
+| Round 2 against round 1 | -0.019 (-0.028 to -0.011) | -0.020 (-0.028 to -0.015) | -0.022 (-0.029 to -0.015) | |
+| Trial 7 at 50% against round 2 | -0.001 (-0.006 to 0.004) | -0.001 (-0.005 to 0.002) | -0.001 (-0.005 to 0.003) | -23 (-32 to -15) |
+| Trial 9 at 50% against round 2 | -0.002 (-0.009 to 0.003) | -0.002 (-0.006 to 0.002) | -0.001 (-0.005 to 0.002) | -28 (-38 to -19) |
+| Trial 9 at 50% against trial 7 at 50% | -0.0013 (-0.0029 to -0.0002) | -0.001 (-0.003 to 0.001) | -0.001 (-0.004 to 0.003) | |
+| Trial 11 at 50% against trial 9 at 50% | -0.0009 (-0.0025 to 0.0005) | -0.0013 (-0.0031 to 0.0002) | 0.001 (-0.003 to 0.004) | -2 (-9 to 4) |
+
+On the round-1 line every step is a real gain. On the round-2 line the one
+real effect is that fewer forecasts run off; the changes in nMASE, nCRPS and
+the median case between round 2 and its fine-tuned weights, and between one
+such run and the next, are within chance. The search on the round-2 line
+has come as far as this set of cases can show.
+
+**Cases with and without covariates.** 1,332 of the 8,125 development cases
+(16%) have no covariates; of the 4,985 NASA cases 15 have none. (This
+compares what the models are given, not how they score.) Basin's place on
+the development set rests on those 1,332 cases:
+
+| Development cases | Chronos-3 | Timestral | Basin (best) | TimeH2O | Basin, round 1 |
+|---|---|---|---|---|---|
+| with covariates (6,793): nMASE | 0.664 | 0.670 | 0.672 | 0.674 | 0.690 |
+| with covariates: median case | 0.724 | 0.732 | 0.749 | 0.744 | 0.764 |
+| without (1,332): nMASE | 0.740 | 0.755 | 0.718 | 0.725 | 0.744 |
+| without: median case | 0.746 | 0.739 | 0.752 | 0.731 | 0.768 |
+
+On the cases with covariates the order of the models is the order on NASA,
+and Basin's typical case trails by about as much as there. These 6,793 cases
+are the better yardstick for NASA; the scripts of the night scored all
+8,125.
+
+It is not the covariates themselves. Each model was run on these cases with
+and without them (Chronos-3 and Timestral without covariates were run for
+this; TimeH2O is never given them):
+
+| With covariates given against not given | nMASE | Median case | Better with them in |
+|---|---|---|---|
+| Basin (best weights) | 0.672 against 0.678 | 0.749 against 0.754 | 50% of cases |
+| Timestral | 0.670 against 0.673 | 0.732 against 0.738 | 54% |
+| Chronos-3 | 0.664 against 0.679 | 0.724 against 0.737 | 56% |
+
+Nobody gains much. Chronos-3 gains most (2%); Basin gains as much as
+Timestral on nMASE and a coin's toss per case. Without covariates for
+anyone, Basin's median case on these cases is still 2% behind the other two
+(0.754 against 0.738 and 0.737). What sets these cases apart is the kind of
+series (the sources that record several signals at once), and on those
+Basin's typical forecast is a little less exact.
+
+## The guardrails, rule by rule
+
+On the best weights, reach and sign change the median forecast in 139 cases:
+111 get better, 28 worse, and on nMASE the two cancel (summed over the
+groups -0.014 and +0.014). Their benefit is in the quantiles (nCRPS better in
+581 cases, worse in 80). The cases they make worse are of one kind: a slope
+that began shortly before the forecast starts, after a level stretch. The
+history's range is then small, the truth runs on beyond one range of it,
+and the forecast, which followed it, is cut off. One case is of another
+kind: a history above zero and a truth that goes below.
+
+Hold fires on 94 cases; 75 get better and 17 worse (-0.004 summed over the
+groups). The worse ones are signals that had not
+moved for 32 points and then did.
+
+A reach that also allows the last value plus the net slope of the last 32
+points times the lead removes most of the first kind. On this set it is
+worth 0.0002 to 0.0006 nMASE, the same on four sets of weights, which is too
+little to adopt on its own. It is the natural thing to try for the NASA
+group that the guardrails make worse (`igbt_aging`, signals that drift
+beyond the range of their history), but looking there is a decision about
+the benchmark and was left open.
+
 ## Which weights to use
 
 | Weights | Folder on the training machine | For |
@@ -200,3 +282,11 @@ README of `src/10_annealing`).
   from the hydraulic rig and the electricity meters, or a weight per source,
   would bring the two closer. This was seen on NASA and is therefore a
   change to make once and then leave.
+- **Score the development set on its cases with covariates**, or weight the
+  cases so that covariate counts and history lengths occur as in the NASA
+  cases (NASA also has 623 histories of 2,048 points; the development set
+  has none over 1,024, because the real tables are at most 2,056 rows
+  long). Both are choices about inputs and need no NASA result.
+- **More cases.** With 8,125 cases a difference of 0.002 between two sets
+  of weights cannot be told from chance. The real tables hold 72,000 tables
+  against the 8,628 used.
