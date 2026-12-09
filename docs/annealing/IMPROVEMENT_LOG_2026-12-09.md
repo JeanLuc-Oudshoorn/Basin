@@ -116,6 +116,7 @@ Tried without training, on the forecasts or the inputs:
 | The forecast's move away from the last value made 2% to 10% larger, or 5% smaller | worse (0.702 to 0.722) | no |
 | Where the history repeats with a period, the forecast replaced by the repeat (the mean of the points one, two and three periods back) | 0.7005 to 0.7006 where the repeat is used on few cases, worse on more | no |
 | The same repeat blended into Basin's forecast at 25% or 50% | worse at every rule (0.701 to 0.765) | no |
+| On long histories, the mean of the forecasts from 1,936 and from 1,024 points | 0.554 against 0.545 from 1,936 alone (the 3,163 long cases) | no |
 | A reach of the guardrails that lets a slope already under way continue | nMASE 0.0002 to 0.0006 and nCRPS 0.0004 to 0.0006 better on each of four sets of weights | no: too small here (see "The guardrails, rule by rule") |
 
 ## What was learned
@@ -389,6 +390,43 @@ tried without training). It shows in the easiest real cases: on the long
 part, in the 50 cases the others forecast best, Basin's error is three
 times theirs.
 
+**Inside the model.** Two measurements on the round-2 weights, on exact
+repeats:
+
+| Stream at a position | A patch's own values read from it (linear), error in model-space units |
+|---|---|
+| after the embedding | 0.002 |
+| after block 4 | 0.016 |
+| after block 8 | 0.022 |
+| after block 12 | 0.038 |
+| after block 16 | 0.069 |
+| after block 20 | 0.113 |
+| after block 24 | 0.121 |
+
+A typical step inside a patch is 0.072 in these units. And where the last
+position looks: the temporal attention after blocks 4 and 8 looks a fixed 3
+to 5 patches back whatever the period; the heads that find "one period
+back" and "the patch after that" (80% to 100% of their attention on it) are
+in the layers after blocks 12, 16 and 20; the layer after block 24 looks at
+its own position and the two before. So the model finds the place to copy
+from only where the stream holds an inexact picture of what stood there.
+
+**Trials 14a and 14b** tried the obvious remedy as a change to the model
+followed by a fine-tune: every temporal attention layer got a second value
+path that reads the patch embedding as it entered the model, weighted by the
+same attention, written to the stream through a projection that starts at
+zero (so the changed model starts as round 2; 7.1 million parameters more).
+One epoch on the noise-free set of trial 13, in 14b with a learning rate 20
+times higher for the new path. In 14b the new projections grew to about a
+third of the size of the old ones, so the path was in use; the copying did
+not get more exact (0.085, 0.116 and 0.116 at periods 150, 450 and 900,
+against 0.084, 0.110 and 0.108 in trial 13). The code was not kept. Handing
+the heads the exact values is therefore not enough in a short run: the
+exactness is also lost somewhere between the look-up and the forecast, or
+the look-up itself is not sharp enough. That is a question for the design
+of a next model, with these probes as the measure; it is not something a
+fine-tune of an evening settles.
+
 ## Which weights to use
 
 | Weights | Folder on the training machine | For |
@@ -449,3 +487,17 @@ round-2 line. The holdout test was not run on the new weights.
 - **More cases.** With 8,125 cases a difference of 0.002 between two sets
   of weights cannot be told from chance. The real tables hold 72,000 tables
   against the 8,628 used.
+- **Version 2 as the yardstick.** The long part shows what the first
+  version hid: Basin's distance on long histories, and what a fine-tune does
+  to copying from far back. The scripts of the two days scored it from
+  stored forecasts; the benchmark stage itself still runs the first version.
+- **Cycles longer than 1,000 rows in the corpus.** Trial 12 shows that
+  copying from 1,000 to 1,500 points back can be learned (error at 1,500
+  points from 0.77 to 0.47 in one short epoch) and what it costs when such
+  tables are a fifth of a small set. As a small share of a full round, with
+  the tables that do not repeat beside them, it may come without that cost.
+- **Exact copying is a matter of the model's design** (the section "Long
+  histories"): not of training on exact series, not of 32-bit arithmetic,
+  not of a longer context. The two probes (exact programmes by period; the
+  read-out of patch values from the stream) take a few minutes and can
+  judge a changed design before a long run is spent on it.
