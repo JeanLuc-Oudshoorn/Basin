@@ -266,6 +266,26 @@ recipes that make them are (`configs/annealing/process_curves.json`,
 `level_shifts_round2.json`, and the `average_weights.py` commands in the
 README of `src/10_annealing`).
 
+### A check on random walks
+
+Tables of processes that go one way could teach a model to see a direction
+in a series that has none. FakeBench-TS (stage 9) measures that: on a random
+walk the best forecast is the last value. A trial run on 5,000 of its walks
+(`--limit 5000`, Basin with the guardrails; nothing uploaded):
+
+| Weights | RMSE against naive (95% interval) | Quantile loss against the true quantiles | 80% band holds |
+|---|---|---|---|
+| Round 1 | 1.047 (1.037 to 1.057) | 1.064 | 74.1% |
+| Round 1 line | 1.033 (1.024 to 1.042) | 1.047 | 75.2% |
+| Round 2 | 1.019 (1.012 to 1.026) | 1.042 | 73.9% |
+| Round 2, 50% of the way to the level-shift run | 1.019 (1.012 to 1.026) | 1.035 | 76.8% |
+
+Neither line lost anything there against the weights it started from; both
+are a little better, and the band of the round-2 line has the right width
+(0.99 of the true one against 0.93). This is the one comparison of the two
+lines that was not chosen on the development set, and it favours the
+round-2 line. The holdout test was not run on the new weights.
+
 ## What could come next
 
 - **A training round with the new tables in the corpus.** One-way processes
