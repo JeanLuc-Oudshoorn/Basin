@@ -6,6 +6,11 @@ names below refer to it). It is meant for the day a new model is designed
 from scratch: what in the present design holds Basin back, how sure that is,
 and how a new design can be judged before a long training run is spent on it.
 
+Sections 8 to 10 were added later on 10 December, after the question why
+models with fewer parameters, built for every domain, are ahead of a model
+built for one. They compare Basin with the published code of the models
+ahead of it, and they correct points 2, 3 and 5.
+
 The model it describes
 ([design write-up](model_training/HYBRID_220M_2026-11-15.md)): the history
 of the target and its covariates, at most 2,048 points, is standardised per
@@ -26,12 +31,15 @@ Each point is graded:
 | # | Weakness | Grade | Where it costs |
 |---|---|---|---|
 | 1 | A repeat in the history is copied three to four times less exactly than by the other models | Measured | the cases that are easy to forecast, which hold all of the remaining distance on the development set |
-| 2 | Standardising with the running mean and spread hides level and slope | Likely | ramps, steps, curves that settle; forecasts that run off |
-| 3 | No lower limit on the spread; sinh on the way back | Measured | a few forecasts that run off; needs guardrails after the model |
+| 2 | Standardising with the running mean and spread hides level and slope | True of Basin; not what separates it (section 8) | ramps, steps, curves that settle; forecasts that run off |
+| 3 | No lower limit on the spread; sinh on the way back | Measured; shared with Timestral (section 8) | a few forecasts that run off; needs guardrails after the model |
 | 4 | Histories of at most 2,048 points; little gain beyond 1,024 | Measured (the limit), Likely (the cause) | long recordings |
-| 5 | One vector at the last patch has to carry all 112 steps | Open | may be part of 1 |
+| 5 | One vector at the last patch has to carry all 112 steps | Likely (was Open; section 8) | part of 1 and of 9 |
 | 6 | Covariates: used a little less than by Chronos-3 | Open | small on the data at hand |
 | 7 | Weights are chosen on the median forecast only | Open | the quantiles (nCRPS) |
+| 8 | Attention over the history after every fourth layer only; the models ahead have it in every layer | Likely | everything that is looked up in the history: repeats, the first steps |
+| 9 | The first forecast steps are where Basin trails most | Measured | one step ahead: 21% behind Timestral in the typical case |
+| 10 | Trained on generator tables only | Measured as a fact; its share of the distance is not known | every real source |
 
 What is **not** a weakness of the design, although it looked like one:
 
@@ -172,6 +180,161 @@ percentile). The quantiles do not count. On NASA Basin's nCRPS is 0.552
 against 0.527 for Timestral and Chronos-3. A next training recipe could let
 the quantile loss have a say in which weights are kept.
 
+## 8. Basin next to the three models ahead of it
+
+Read from the packages the benchmark runs (Timestral 1.0.0, Chronos-3 of
+`chronos-forecasting` 3.0.0, with their published configurations) and from
+the model card of TSFM-1 (CelMind; with Chronos-3 and Timestral at the top
+of fev-bench; not run here).
+
+| | Basin 220M | Timestral | Chronos-3 small | TSFM-1 224M |
+|---|---|---|---|---|
+| Parameters | 221.5M | 209.3M | 155.6M | 223.7M |
+| Width, layers | 768, 24 | 768, 24 | 768, 12 | 768, 24 and 12 |
+| Over time, a layer has | RWKV-7 (a running state); attention over earlier patches after every fourth layer, 6 in all | attention over all patches, every layer | attention over all patches, every layer | attention over all patches, each of the 24 |
+| Across variables | attention after every fourth layer | attention in every fourth layer | attention in every layer | 12 layers of their own |
+| Patch | 16 points | 32 | 16 | 16 |
+| Input scaling | mean and spread of everything up to the patch, then asinh | the same (floor on the spread: 1e-6) | mean and spread of the whole history, then asinh | the same as Basin (floor 1e-6) |
+| Longest history | 2,048 | 32,768 | 32,768 | 32,768 |
+| Where the forecast is read | one vector at the last patch, 7 patches at once | one query position per future patch, which looks into the history in every layer | one position per future patch, likewise | per future patch |
+| Quantiles | 9 | 21 | 101 | 21 |
+| Around the network, by default | guardrails | average with the forecast of the mirrored series; no negatives | mirror; a history up to 1,024 points is read four times upsampled; no negatives; whole numbers | mirror; no negatives; whole numbers |
+| Time per forecast here (median) | 7 ms | 49 ms | 61 ms | not run |
+| Trained on | generator tables only | not read here | not read here | generated panels first, then real and generated series mixed (45% real at the end) |
+
+(Times: the round-2 holdout, 500 tables, one request at a time.)
+
+What follows:
+
+- **Basin is Timestral's skeleton with three parts changed.** The width, the
+  depth, the input scaling and the attention across variables in every
+  fourth layer are the same. Changed are the look over time (RWKV-7 in
+  place of attention, with attention kept after every fourth layer), the
+  read-out (one vector in place of a position per future patch) and the
+  history limit. And the training data.
+- **The input scaling is not what separates Basin** (a correction of points
+  2 and 3). Timestral and TSFM-1 standardise as Basin does, with a floor
+  that is as good as none; Chronos-3 standardises the whole history at
+  once. Both ways are in models that are ahead. Points 2 and 3 remain true
+  as descriptions of how Basin fails, but the view is not the cause: a
+  layer with attention can look up where the series stood, and Basin has to
+  carry that in its running state. A new design need not change the
+  scaling.
+- **What all three have and Basin has not** is attention over the whole
+  history in every layer, and a position of its own for every future patch.
+  Either is a short way from "the values one period back" to "the forecast
+  of this patch". In Basin that way goes through the running state and
+  through one vector of 768 numbers. This fits what was measured: repeats
+  copied three to four times less exactly, the values of a patch read back
+  less and less exactly up the stack, attention heads that find the right
+  place and a copy that is inexact all the same. Point 5 moves from Open to
+  Likely.
+- **Parameters do not measure the size of these models.** Basin has the
+  most parameters of the four and does the least work per forecast: one
+  pass, seven to nine times faster than Timestral and Chronos-3. Those
+  spend attention over every patch in every layer, twice (the mirrored
+  series), and Chronos-3 on a four times longer copy of a short history.
+  "Smaller models are ahead" is true in parameters and false in
+  computation.
+- **The procedures around the network** are worth little to Basin: the
+  average with the mirrored series gains 0.001 on the development set
+  (0.7007 to 0.6997), no negatives and whole numbers gain nothing (the
+  guardrails already keep a forecast above zero where the history is).
+  What they are worth to Chronos-3 and Timestral is measured in "Tests of
+  10 December" below.
+
+## 9. The first forecast steps (Measured)
+
+Basin is meant for short and medium horizons. On the development set it
+trails most at the shortest. Error of the median forecast in units of the
+history's mean step, the median over the 8,125 cases:
+
+| Step | 1 | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|
+| Basin, the best weights | 0.467 | 0.540 | 0.610 | 0.730 | 0.824 |
+| Chronos-3 small | 0.426 | 0.484 | 0.556 | 0.663 | 0.761 |
+| Timestral | 0.385 | 0.457 | 0.529 | 0.640 | 0.740 |
+| TimeH2O | 0.379 | 0.452 | 0.526 | 0.643 | 0.742 |
+| The last value | 0.660 | 0.915 | 1.135 | 1.368 | 1.589 |
+
+One step ahead Basin's typical error is 21% above Timestral's and 10% above
+Chronos-3's; at 16 steps 11% and 8%; over steps 65 to 112 the typical case
+is within 0.5% of both. In the fifth of the cases with the smoothest
+histories it is 34% above Timestral's at the first step.
+
+It is not a matter of the forecast starting from the wrong place. Blending
+the forecast with the last value or with the line through the last points
+gains 0.01 at the first step and nothing after. A correction fitted on the
+last 32 points of the history and on the forecast itself (fitted on the
+cases of one half of the sources, applied to the other half) lowers no
+model's error. What the others know one step ahead and Basin does not is
+therefore not in the last points alone: it is in how this series behaved
+earlier in its history after stretches like the present one. That is a
+look-up in the history, the same faculty as in point 1.
+
+## 10. A model for one domain against models for all (the premise)
+
+- **Basin has not seen the domain.** It was trained on generator tables
+  only: its domain is the generator's picture of operational data. The
+  models ahead were trained on real recordings of many sources (TSFM-1's
+  card says so; the others' training data were not read here), and public
+  collections of real series hold much sensor, energy and machine data. On
+  real operational recordings they may be nearer home than Basin is.
+- **Each model wins at home.** On held-out tables of Basin's own generator
+  (round-2 holdout, 24,807 tables) Basin's median table MASE is 4.13
+  against 4.37 (Timestral), 4.40 (TimeH2O) and 4.50 (Chronos-3): 6% to 9%
+  ahead. On real recordings it is level (development set) to 4% behind
+  (NASA) to 8% behind (the cases from new sources). Where Basin has data of
+  the domain it is tested on, its design is good enough to lead models
+  that have not; real operational data is not that domain yet.
+- **The generator had blind spots that real data does not have.** In three
+  days four were found: processes that do not come back, level shifts that
+  stay, cycles longer than 1,000 rows, oscillations faster than four rows
+  per turn. Each is common in real recordings and was absent from the
+  tables, and each was learned within minutes to an hour once tables had
+  it. How many are left is not known. A model trained on real series
+  cannot have a blind spot of this kind.
+- **The real tables at hand do not close it quickly.** A fine-tune on the
+  real tables of 28 or 29 sources gained nothing on the other sources
+  (-0.002 and -0.001, within chance; the improvement record, "Real data and
+  sources the model has not seen"). The models ahead have breadth of
+  another order.
+- **Negative transfer** between domains is not visible here at this size:
+  Chronos-3 small, with fewer parameters than Basin and no domain of its
+  own, is ahead on operational data. Whether a specialist with the same
+  real data would beat it was never tested, because Basin never had the
+  same data.
+- **Two things were changed at once.** Against the models it wants to beat,
+  the project changed the network (RWKV-7, one-vector read-out) and the
+  data (generator only). When the result trails, the measurements above
+  cannot give each its share. Three tests can:
+  1. The published network on our data: fine-tune a model for all domains
+     on generator tables and on our real tables. Does it get worse on real
+     sources it was not given? (Chronos-3's package refuses fine-tuning and
+     Timestral's has no training code; Chronos-2, the same family, can be
+     fine-tuned. See "Tests of 10 December".)
+  2. Our data on a network of the published kind: Basin's skeleton with
+     attention in every layer and a position per future patch, which is
+     Timestral's design, trained on the same corpus. Two small models, one
+     of each kind (some 20M parameters and about a day each on the corpus
+     at hand; an estimate), would say which kind learns more from the same
+     tables before a full run is spent.
+  3. Our network on real data of many sources: needs a corpus of real
+     series far larger than the 57 sources at hand.
+
+## Tests of 10 December
+
+Two tests need the GPU and run between two stretches of the third
+pre-training round; their results are added here when they are in.
+
+- **What the procedures around the network are worth to Chronos-3 and
+  Timestral**: both models with the mirror average and the upsampled
+  history switched off, on the development set and the cases from new
+  sources.
+- **A model for all domains fine-tuned on our tables**: Chronos-2 on
+  generator tables only, and on the real tables of one half of the sources
+  (scored on the other half and on the new sources).
+
 ## How much of the distance is design
 
 An estimate, not a measurement.
@@ -190,9 +353,18 @@ Roughly half each is a fair guess. A third thing cannot be separated from
 either here: the other models were trained on real recordings of very many
 sources, Basin on made-up tables only.
 
+After sections 8 to 10 the picture is sharper, not different. What is
+design is one faculty: looking things up in the history and carrying them
+exactly into the forecast (points 1, 5, 8 and 9); the three models ahead
+are built around it, and Basin has attention over time in 6 layers where
+Chronos-3 has it in 12 and Timestral in 24.
+What is data is the generator's picture of the domain (point 10). The
+input scaling, the patch length, the width and the depth are shared with
+models that are ahead and are not the cause.
+
 ## Judging a new design before a long run
 
-Three probes take minutes on a GPU and need no benchmark:
+Four probes take minutes and need no benchmark:
 
 - **Exact repeats by period**: programmes of levels and ramps repeated
   exactly, periods 150 to 1,800 points; error over naive's. The other
@@ -201,6 +373,8 @@ Three probes take minutes on a GPU and need no benchmark:
   own values after each block. Today 0.002 at the bottom, 0.121 at the top.
 - **Fast oscillations**: 960 sines of 2.3 to 24.6 rows per turn; how much
   of the swing the forecast keeps in its second half.
+- **The first steps**: the median error at steps 1, 2, 4, 8 and 16 on the
+  development set next to the other models' (`first_steps.py`; section 9).
 
 The scripts are in the working folder of the session of 8 to 10 December
 (`repeat_score.py`, `fast_prepare.py`, `fast_score.py`, `long_run.py`) and
