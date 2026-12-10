@@ -274,8 +274,10 @@ look-up in the history, the same faculty as in point 1.
 
 ## 10. A model for one domain against models for all (the premise)
 
-- **Basin has not seen the domain.** It was trained on generator tables
-  only: its domain is the generator's picture of operational data. The
+- **The weights that are benchmarked have not seen the domain.** They were
+  trained on generator tables only: their domain is the generator's
+  picture of operational data. (Basin has been shown real tables in short
+  fine-tunes; see the fourth point.) The
   models ahead were trained on real recordings of many sources (TSFM-1's
   card says so; the others' training data were not read here), and public
   collections of real series hold much sensor, energy and machine data. On
@@ -294,11 +296,17 @@ look-up in the history, the same faculty as in point 1.
   tables, and each was learned within minutes to an hour once tables had
   it. How many are left is not known. A model trained on real series
   cannot have a blind spot of this kind.
-- **The real tables at hand do not close it quickly.** A fine-tune on the
+- **The real tables at hand do not close it quickly.** The annealed model
+  of 8 December (round 1 fine-tuned on some 69,000 real tables) got better
+  on held-out tables of its own sources (table MASE 4.98 to 4.30) and left
+  the typical NASA case where it was (0.809 against 0.807); its worse NASA
+  score (0.928 against 0.791) was two battery forecasts that ran off. In
+  the controlled test that followed, a fine-tune on the
   real tables of 28 or 29 sources gained nothing on the other sources
   (-0.002 and -0.001, within chance; the improvement record, "Real data and
   sources the model has not seen"). The models ahead have breadth of
-  another order.
+  another order. Whether the cause is too few sources or a network that
+  takes less from real data than the others do is what test 1 below asks.
 - **Negative transfer** between domains is not visible here at this size:
   Chronos-3 small, with fewer parameters than Basin and no domain of its
   own, is ahead on operational data. Whether a specialist with the same
