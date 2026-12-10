@@ -482,6 +482,106 @@ unlikely to put Basin ahead of it, and this can be known before a
 pre-training round of two days is spent on the corpus
 (`chronos2_finetune.py` of the scratch runners).
 
+### The small published models
+
+Chronos-3 tiny (about 25 million parameters) and Timestral-28M (28 million)
+on the same cases, as published. They are the mark for a small Basin.
+
+| Model | Development set v2 | Long part | Cases from new sources |
+|---|---|---|---|
+| Chronos-3 small | 0.7047 | 0.6468 | 0.7243 |
+| Chronos-3 tiny | 0.7191 | 0.6697 | 0.7710 |
+| Timestral | 0.7122 | 0.6534 | 0.7403 |
+| Timestral-28M | 0.7170 | 0.6865 | 0.7672 |
+| Basin, the best weights (221 million parameters) | 0.7078 | 0.6773 | 0.7813 |
+
+- **Size is a small part of it.** The small models lose 0.005 to 0.014 on
+  the development set against their larger versions, 0.02 to 0.03 on the
+  long part and 0.03 to 0.05 on the new sources.
+- **A model of 25 million parameters is ahead of Basin on the long part and
+  on the new sources**, and 0.011 behind it on the development set. What
+  separates Basin from these models is not its size.
+- On the long part of the four sources with repeating programmes (146
+  cases) Basin scores 0.57, the larger models 0.49 to 0.50 and the two
+  small ones 0.54 and 0.56.
+
+### The ruler tried on the kinds of generator table
+
+Seven fine-tunes of Chronos-2 with the recipe above: one on 6,000 tables
+of the training generator ("standard"), six on 3,000 standard tables with
+3,000 tables of one kind. No arm saw a real table, so every real case is
+from a source not seen. "Programme sources" are the four sources named
+above as repeating programmes (arc welding, mining flotation, hydraulic
+rig, electricity meters; 847 cases, geometric mean over the four).
+
+| Chronos-2 | Development set v2 | Long part | Programme sources | New sources |
+|---|---|---|---|---|
+| As published | 0.7331 | 0.7328 | 0.6722 | 0.7710 |
+| Standard tables | 0.7289 | 0.7388 | 0.7206 | 0.7861 |
+| with one-way processes | 0.7303 | 0.7410 | 0.7176 | 0.7815 |
+| with level shifts | 0.7313 | 0.7242 | 0.7224 | 0.7716 |
+| with fast cycles | 0.7320 | 0.7262 | 0.7108 | 0.7709 |
+| with cycles longer than 1,000 rows | 0.7294 | 0.7234 | 0.6869 | 0.7770 |
+| with repeating programmes | 0.7289 | 0.6893 | 0.6894 | 0.7643 |
+| with flat, slope and step tables | 0.7294 | 0.7372 | 0.7126 | 0.7982 |
+
+- **On the development set as a whole no kind can be told from another.**
+  Every arm is within 0.003 of the standard arm, and the interval of each
+  difference is about 0.005 either way. Against Chronos-2 as published the
+  arms stand at -0.001 to -0.004, none established.
+- **Generator tables without repeating programmes cost the copying of
+  programmes.** On the programme sources the standard arm is 0.048 worse
+  than Chronos-2 as published (between 0.025 and 0.072), and so are the
+  arms with one-way processes, level shifts, fast cycles and basic tables
+  (0.039 to 0.050, each established). The mixed arm of the test above
+  shows the same (0.039). Six arms on two samples of tables agree.
+- **Repeating programmes and long cycles keep most of it.** Those two arms
+  stand 0.017 and 0.015 above the published model on the programme
+  sources, which is within chance (between -0.007 and +0.039 for the
+  programmes).
+- **Repeating programmes are the one kind with a gain on real cases.** Long
+  part: -0.050 against the standard arm (between -0.070 and -0.016) and
+  -0.044 against the published model (between -0.071 and -0.007). New
+  sources: -0.022 against the standard arm (between -0.039 and -0.010);
+  against the published model -0.007, within chance.
+- **Fast cycles do not stand in for programmes.** Nearly all fast-cycle
+  tables can be forecast by copying, and their arm loses the programme
+  sources like the standard arm. What protects is tables in which an
+  irregular stretch longer than the forecast comes again.
+- **It is not a shortage of tables that can be copied at all.** Counted by
+  a simple rule (a copy of the past, at a period chosen on the history,
+  halves the error of the last value carried forward), 18% of the standard
+  tables can be copied against 16% of the development cases (32% in the
+  programme sources; 72% of the programme tables and 58% of the long
+  cycles).
+
+**Does the ruler agree with Basin's own trials?** Only trivially. On the
+development set as a whole both say "no difference that can be told" for
+every kind (Basin's trials 7, 9, 11, 12 and 17 each moved it by 0.002 or
+less). Where the ruler speaks clearly, the two differ: programme tables
+take 0.05 off Chronos-2's long part in eight minutes, while Basin's
+fine-tunes on programmes and long cycles left its long part where it was
+(trial 12: +0.004, between -0.006 and +0.013). Two readings, not yet
+separated: Chronos-2 starts weak on long histories (0.733, and 0.689 after
+the fine-tune, against 0.677 for Basin) and had more to gain; or Basin's
+network cannot turn such tables into better copying, as trial 13 suggests
+(point 1). The two small Basin models of the night test the second.
+
+**What the ruler can and cannot do.** Swapping half the tables for another
+kind moves the whole development set by 0.003 at most, inside an interval
+of 0.005. Leaving out a tenth of the standard tables would move it by far
+less, so a leave-one-group-out search judged on the whole set cannot find
+waste. Effects on groups of sources are ten times larger (0.05 on the
+programme sources, 0.05 on the long part) and can be found: train on one
+group of standard tables at a time and read the programme sources and the
+long part.
+
+**Limits.** One run per arm, and the run-to-run spread of a fine-tune is
+not measured (the loss on the programme sources repeats over six arms; the
+other differences have no repeat). The standard tables carry two
+covariates on average, the special kinds one and the basic tables none, so
+a kind and its number of covariates cannot be told apart here.
+
 ## How much of the distance is design
 
 An estimate, not a measurement.
