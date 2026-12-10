@@ -679,6 +679,7 @@ every 600 rows, from 1,936 rows of history.
 | Round 2 | | | 0.7094 | 0.6808 | 0.6815 | 67 | 0.7847 | 0.825 | 0.124 | 0.09 |
 | The best weights | | | 0.7078 | 0.6773 | 0.6819 | 37 | 0.7813 | | 0.130 | 0.08 |
 | Round 3, check 1 | 93,441 of 716,790 | near its peak, 1e-4 | 0.7179 | 0.6820 | 0.6894 | 48 | 0.7825 | 0.740 | 0.158 | 0.47 |
+| Round 3, settled | 20,000 more | 2e-5 falling to 1e-5 | 0.7229 | 0.6906 | 0.6962 | 75 | | | 0.151 | |
 
 Check 1 against round 2: the development set +0.0085 (between +0.0024 and
 +0.0152), the long part +0.0012 (between -0.0150 and +0.0185), the new
@@ -688,6 +689,26 @@ exact than in round 2 at every period from 300 rows. At the highest
 learning rate of the schedule a loss on the development set of this size
 is what a restart from finished weights gives; it counts as the first of
 the two checks of the stopping rule only if the second is behind as well.
+
+**The settling test, and the end of the round.** Whether the loss was the
+learning rate was tested directly (`configs/round3_settle.json`): 20,000
+more updates on the same corpus from the last weights of check 1, at 2e-5
+falling to 1e-5, the end of the schedule. The loss did not come back. The
+settled weights are 0.0135 behind round 2 on the development set (between
++0.0072 and +0.0211) and 0.0050 behind check 1 (between +0.0025 and
++0.0087), and the exact repeats are where check 1 had them. The loss sits
+in the same sources both times: the hydraulic rig, the pouch cells, the
+3W wells and the electricity meters, all sources with repeating
+programmes. So it is the corpus and not the learning rate, and the round
+was stopped after its first stretch. The weights to use stay the best
+weights of trial 9.
+
+Nine tables in ten of this corpus are from the generator of round 2 with a
+new seed, so what changed the model is the 12% of new tables (one-way
+processes, level shifts, long cycles, fast cycles). Which of the four
+costs the copying was not tested. On the same day Chronos-2, fine-tuned
+for eight minutes on generator tables, lost on the same kind of source
+(docs/MODEL_DESIGN_WEAKNESSES.md, "Tests of 10 December").
 
 ## Which weights to use
 
