@@ -199,7 +199,7 @@ of fev-bench; not run here).
 | Where the forecast is read | one vector at the last patch, 7 patches at once | one query position per future patch, which looks into the history in every layer | one position per future patch, likewise | per future patch |
 | Quantiles | 9 | 21 | 101 | 21 |
 | Around the network, by default | guardrails | average with the forecast of the mirrored series; no negatives | mirror; a history up to 1,024 points is read four times upsampled; no negatives; whole numbers | mirror; no negatives; whole numbers |
-| Time per forecast here (median) | 7 ms | 49 ms | 61 ms | not run |
+| Time per forecast here (median; Basin with optimised kernels and replayed CUDA graphs) | 7 ms | 49 ms | 61 ms | not run |
 | Trained on | generator tables only | not read here | not read here | generated panels first, then real and generated series mixed (45% real at the end) |
 
 (Times: the round-2 holdout, 500 tables, one request at a time.)
@@ -229,13 +229,26 @@ What follows:
   less and less exactly up the stack, attention heads that find the right
   place and a copy that is inexact all the same. Point 5 moves from Open to
   Likely.
-- **Parameters do not measure the size of these models.** Basin has the
-  most parameters of the four and does the least work per forecast: one
-  pass, seven to nine times faster than Timestral and Chronos-3. Those
-  spend attention over every patch in every layer, twice (the mirrored
-  series), and Chronos-3 on a four times longer copy of a short history.
-  "Smaller models are ahead" is true in parameters and false in
-  computation.
+- **Work per forecast: about the same per pass; the others make more
+  passes.** (A correction: an earlier version of this point took the
+  measured times, 7 ms against 49 and 61 ms, for the work done. Basin's
+  time is that of its optimised kernels and replayed CUDA graphs; in plain
+  PyTorch it is about as slow as Timestral without the mirror pass.) By
+  arithmetic, a pass costs about twice the parameters per patch whatever
+  the kind of layer, and at 128 patches the part of attention that grows
+  with the square of the history is under 1% of that. Per series of 2,048
+  points: Basin about 57 thousand million operations (221.5M parameters,
+  128 patches); Timestral about 28 per pass (209M, 64 patches of 32 points
+  and 4 query positions) and 57 with the mirror pass; Chronos-3 small about
+  42 per pass, 84 with the mirror, and about 180 for a history of 1,024
+  points read four times upsampled. So Basin's one pass is not cheaper
+  than a pass of the others, and the others spend two to four times as
+  much by repeating passes.
+- **At this history length the running state saves nothing.** RWKV-7 is
+  cheaper than attention only where histories are long (the square term
+  matters from some thousands of patches on). At 128 patches Basin pays
+  the price of the summary, inexact detail, without the saving it was
+  chosen for.
 - **The procedures around the network** are worth little to Basin: the
   average with the mirrored series gains 0.001 on the development set
   (0.7007 to 0.6997), no negatives and whole numbers gain nothing (the
