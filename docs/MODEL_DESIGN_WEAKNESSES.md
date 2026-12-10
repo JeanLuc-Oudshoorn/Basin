@@ -582,6 +582,78 @@ other differences have no repeat). The standard tables carry two
 covariates on average, the special kinds one and the basic tables none, so
 a kind and its number of covariates cannot be told apart here.
 
+## Trials at small size
+
+From 10 December the design is tried on models of about 30 million
+parameters, trained from scratch on the corpus of the third round (the
+tables and patch index as made for the 221M model) for 89,600 updates,
+about 2.1 passes. The marks are Chronos-3 tiny and Timestral-28M (the
+table above): development set 0.717 to 0.719, long part 0.670 to 0.687,
+new sources 0.767 to 0.771. A design that beats them at this size is
+scaled up; one that does not is not.
+
+### How the two leading models produce a forecast
+
+Read from the code of their packages (`chronos.chronos3`, `timestral`).
+
+| | Chronos-3 tiny | Timestral-28M | Basin |
+|---|---|---|---|
+| Parameters | 25M | 28M | 31M (small), 221M |
+| Patch | 16 | 32 | 16 |
+| What a patch token is made from | values, a flag per missing value, the time index | values, a flag per missing value | values, a flag per missing value, the time index |
+| Scaling | mean and spread of the whole history, then arcsinh | running mean and spread up to each patch, then asinh | as Timestral |
+| Backbone | 4 blocks of width 384, each with attention along time, attention across the series of a group, and a feed-forward network; reads the history in both directions | 12 blocks of width 384, attention along time that only looks back, attention across variables in every fourth block | RWKV-7 blocks, attention along time and across variables after every fourth block; only looks back |
+| **How the future is produced** | **one token per future patch**, placed after the history; each attends to the history in every block | **one learned query token per future patch**; each attends to the history (and to the queries before it) in every block | **one vector**, that of the last history patch, projected to all seven patches at once |
+| Quantiles | 103, cannot cross (median plus sums of positive steps) | 21, cannot cross | 9, sorted |
+| Longest forecast in one pass | 64 patches | 32 patches | 7 patches |
+
+The design of the future is the one place where Basin differs from both.
+It is point 5 above, and the published comparisons found on 10 December
+point the same way:
+
+- TiRex (xLSTM, 35M): tokens for the future 0.411 against 0.424 for
+  several patches from one position and 0.445 for one patch at a time
+  (CRPS on GIFT-Eval).
+- Kairos: forecast tokens 0.738 against 0.753 for rolling out one patch
+  (MASE), with the difference at long horizons (0.794 against 0.848).
+- Moirai 2.0 is the one leading model that projects several patches from
+  each position, as Basin does; it ranks fourth on short horizons and
+  eighth on long ones.
+- A recurrent backbone is not itself a handicap: in TiRex's comparison the
+  recurrent model (0.411) is ahead of a transformer with rotary positions
+  (0.422).
+
+No published comparison is of Basin's exact head against query tokens on
+the same model; the trials below make it.
+
+### The first small Basin (the current design)
+
+Width 384, 12 RWKV blocks, attention after every fourth: 30.9M parameters,
+four hours and three quarters of training.
+
+| Model | Development set v2 | Long part | New sources | Exact repeats: periods 150 / 300 / 450 / 600 |
+|---|---|---|---|---|
+| Chronos-3 tiny | 0.7191 | 0.6697 | 0.7710 | |
+| Timestral-28M | 0.7170 | 0.6865 | 0.7672 | |
+| Chronos-3 small | 0.7047 | 0.6468 | 0.7243 | 0.020 / 0.023 / 0.040 / 0.038 |
+| Timestral | 0.7122 | 0.6534 | 0.7403 | 0.021 / 0.025 / 0.038 / 0.050 |
+| Basin 221M, round 2 | 0.7094 | 0.6808 | | 0.089 / 0.089 / 0.116 / 0.124 |
+| Basin small, current design | 0.7434 | 0.7402 | 0.8253 | 0.237 / 0.377 / 0.601 / 0.632 |
+
+- The small Basin is 0.024 behind the small published models on the
+  development set, 0.05 to 0.07 on the long part and 0.055 on the new
+  sources.
+- **It hardly copies.** On exact repeats its error is a quarter of naive's
+  at a period of 150 points and six tenths from 450 on, where the large
+  published models stand at 0.02 to 0.05. The 221M Basin copies better
+  than the small one and far worse than they do. With one vector for the
+  whole forecast, how exactly a repeat is continued depends on how much
+  that vector can hold, and a vector of 384 numbers holds less than one of
+  768.
+- The exact-repeats probe is the sharpest measure of this weakness: the
+  designs differ on it by a factor of ten, on the development set by a few
+  percent.
+
 ## How much of the distance is design
 
 An estimate, not a measurement.
