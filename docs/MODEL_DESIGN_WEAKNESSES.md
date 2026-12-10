@@ -320,6 +320,9 @@ look-up in the history, the same faculty as in point 1.
   sources the model has not seen"). The models ahead have breadth of
   another order. Whether the cause is too few sources or a network that
   takes less from real data than the others do is what test 1 below asks.
+  The answer (the tests of 10 December below): Chronos-2 fine-tuned on the
+  same halves gains as little on sources it has not seen, so it is the
+  number of sources and not the network.
 - **Negative transfer** between domains is not visible here at this size:
   Chronos-3 small, with fewer parameters than Basin and no domain of its
   own, is ahead on operational data. Whether a specialist with the same
@@ -345,16 +348,100 @@ look-up in the history, the same faculty as in point 1.
 
 ## Tests of 10 December
 
-Two tests need the GPU and run between two stretches of the third
-pre-training round; their results are added here when they are in.
+Two tests on the GPU, run between two stretches of the third pre-training
+round. All figures are nMASE (error over naive's; lower is better).
 
-- **What the procedures around the network are worth to Chronos-3 and
-  Timestral**: both models with the mirror average and the upsampled
-  history switched off, on the development set and the cases from new
-  sources.
-- **A model for all domains fine-tuned on our tables**: Chronos-2 on
-  generator tables only, and on the real tables of one half of the sources
-  (scored on the other half and on the new sources).
+### What the procedures around the network are worth
+
+Chronos-3 and Timestral with the mirror average and the upsampled history
+switched off, and Basin's best weights with a mirror average added.
+
+| Model | Development set v2 | Long part | Cases from new sources |
+|---|---|---|---|
+| Chronos-3 small, as published | 0.7047 | 0.6468 | 0.7243 |
+| Chronos-3 small, mirror average only | 0.7053 | 0.6468 | 0.7335 |
+| Chronos-3 small, upsampled history only | 0.7047 | 0.6504 | 0.7300 |
+| Chronos-3 small, neither | 0.7072 | 0.6504 | 0.7345 |
+| Timestral, as published | 0.7122 | 0.6534 | 0.7403 |
+| Timestral, no mirror average | 0.7120 | 0.6571 | 0.7427 |
+| Basin, the best weights | 0.7078 | 0.6773 | 0.7813 |
+| Basin, the best weights with a mirror average | 0.7070 | 0.6752 | 0.7805 |
+
+- **The procedures are a small part of the distance.** They are worth up
+  to 0.004 on the development set and 0.002 to 0.010 on the new sources.
+  Of Chronos-3's lead of 0.057 over Basin on the new sources, 0.010 is the
+  procedures.
+- **Network against network** (the others without their procedures, Basin
+  with the mirror average): level on the development set, Basin 3 to 4%
+  behind on the long part and 5 to 6% behind on the new sources. The
+  distance is in the networks and what they were trained on.
+- **For Basin** the mirror average gives 0.001 to 0.002 for twice the
+  work.
+
+### A model for all domains fine-tuned on our tables
+
+The packages of Chronos-3 and Timestral have no fine-tuning; Chronos-2
+(120 million parameters, the same family) has. All its weights were trained
+for 2,000 steps of 64 tables at a learning rate of 1e-5 falling to zero
+(eight minutes), histories up to 2,048 points, 112 steps ahead. Three
+arms: 6,000 generator tables; 4,000 real tables of the sources of half A
+with 4,000 generator tables; the same with half B. The halves are those of
+the test with Basin (point 10). Scored on the development-set cases of
+each half and on the cases from new sources, which no arm saw.
+
+| Chronos-2 | Sources of half A (4,265 cases) | Sources of half B (3,802 cases) | New sources (2,534 cases) |
+|---|---|---|---|
+| As published | 0.6666 | 0.8007 | 0.7710 |
+| Generator tables | 0.6321 | 0.8054 | 0.7741 |
+| Real tables of half A, with generator tables | 0.6201 (seen) | 0.8020 (not seen) | 0.7760 |
+| Real tables of half B, with generator tables | 0.6302 (not seen) | 0.7923 (seen) | 0.7744 |
+| For comparison: Basin, the best weights | 0.6162 | 0.7738 | 0.7813 |
+| For comparison: Chronos-3 small | 0.6005 | 0.7822 | 0.7243 |
+
+- **Real tables teach the sources they come from.** Against the arm with
+  generator tables only: -0.012 on half A (between -0.017 and -0.008) and
+  -0.013 on half B (between -0.021 and -0.008).
+- **They do not carry over to sources the model has not seen.** Against
+  the generator arm: -0.002 on half A (between -0.006 and +0.002), -0.003
+  on half B (between -0.011 and +0.003), nothing on the new sources. This
+  is the size Basin showed in the same test (-0.002 and -0.001). The
+  quantiles do gain (nCRPS -0.010 and -0.021), and so does the long part
+  of half B (-0.029, between -0.044 and -0.012).
+- **This answers the question of point 10.** A published network takes no
+  more from our real tables than Basin does. That a fine-tune on real
+  tables does not help on NASA is a matter of the tables (28 sources in a
+  half, 57 in all), not of Basin's network.
+- **Generator tables neither help nor harm overall.** Half A -0.035
+  (between -0.055 and -0.020) with the typical case no better (median case
+  +0.016, between -0.002 and +0.020); half B +0.005 and the new sources
+  +0.003, both within chance; the quantiles of half B worse (nCRPS +0.018,
+  between +0.004 and +0.033).
+- **Where they help and where they harm.** The gain is a few sources on
+  which Chronos-2 as published made large misses (marine engine 1.086 to
+  0.735, the typical case there unchanged). The losses are sources with
+  repeating programmes: arc welding 0.649 to 0.767, mining flotation 0.597
+  to 0.658, hydraulic rig 0.913 to 0.972, electricity meters 0.549 to
+  0.561. So in a network whose design can copy, eight minutes of our
+  generator's tables make the copying of programmes worse. Part of Basin's
+  weakness at copying is therefore its corpus and not only its design.
+
+**Limits.** One run per arm, one learning rate (ten times the package's
+default), Chronos-2 and not Chronos-3, a short fine-tune. No NASA result
+was read; whether an arm is run on NASA is for the user to decide.
+
+**What follows for the premise.** A model for one domain can only be ahead
+of the general models through data they have not got. The real tables at
+hand teach their own sources and no others, and the generator's tables
+teach a general model caution but nothing about the typical case of real
+sources it has not seen. What is missing is real tables from many more
+sources, or a generator that passes this test.
+
+**A ruler for the generator.** The test takes eight minutes: fine-tune
+Chronos-2 on a sample of generator tables and score the real cases of
+sources not in it. A corpus that does not improve a general model there is
+unlikely to put Basin ahead of it, and this can be known before a
+pre-training round of two days is spent on the corpus
+(`chronos2_finetune.py` of the scratch runners).
 
 ## How much of the distance is design
 
