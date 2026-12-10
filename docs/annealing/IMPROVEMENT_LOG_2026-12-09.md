@@ -594,6 +594,43 @@ model. (As weights the run is useless, as expected of one kind of table:
 of the third round, and the generator writes them with every run from now
 on. Every check of the third round scores the probe and the Hannover cases.
 
+**The new sources on the ruler of the development set.** The tables of the
+four new sources were described with the 56 descriptors and measured
+against the NASA cases as the real tables were
+(docs/dataset_similarity/ANNEALING_VS_NASA.md; `new_likeness.py` of the
+scratch runners). "Kept by the rule" is what the development set's rule
+would keep: a table within 105% of the distance from some NASA case to that
+case's own table.
+
+| Tables | Number | Median distance to NASA | NASA-like | Beyond NASA | Kept by the rule |
+|---|---|---|---|---|---|
+| The real tables of the development set's pool | 70,873 | 3.88 | 32% | 11% | 12% |
+| The development set | 8,628 | 2.97 | 65% | 2% | all |
+| The new sources | 2,576 | 4.17 | 21% | 6% | 31% |
+| Hannover, drive signals | 1,275 | 4.33 | 16% | 4% | 17% |
+| Hannover, cutting forces | 621 | 4.09 | 14% | 1% | 75% |
+| Hannover, one row per run | 29 | 4.15 | 28% | 0% | 10% |
+| Transistors | 212 | 4.27 | 32% | 18% | 18% |
+| Milling machine | 380 | 3.86 | 32% | 10% | 19% |
+| Bearings (Paderborn) | 59 | 2.65 | 83% | 0% | 22% |
+
+As a whole the new sources are a little farther from NASA than the older
+real tables. The rule would still keep three in ten, most of them Hannover's
+cutting forces: they lie near NASA's composites recordings, the dataset the
+older real tables covered worst. The new sources stay out of the
+development set and out of training: they are the one yardstick besides
+NASA on which no choice was made. Their cases scored on the tables close to
+NASA (nMASE, the mean over the four sources; `new_by_likeness.py`):
+
+| Cases of | Cases | Timestral | Chronos-3 | TimeH2O | Basin (best) | Basin, round 2 |
+|---|---|---|---|---|---|---|
+| NASA-like tables | 531 | 0.834 | 0.845 | 0.859 | 0.856 | 0.864 |
+| Tables the rule would keep | 810 | 0.722 | 0.730 | 0.737 | 0.760 | 0.757 |
+
+On the NASA-like tables Basin stands as it does on NASA: behind Timestral
+and Chronos-3, level with TimeH2O. Every check of the third round gives
+these two rows as well.
+
 ## A third pre-training round
 
 **Why.** From round 1 to round 2 the development set gained more than from
@@ -610,7 +647,18 @@ of one cycle up to 1,832 rows long and 60,000 fast cycles
 had. Together about 12% of the corpus. The fast cycles were written into
 the corpus after its generation had started, by the generator's own code
 and seed, so that a new run of the generator gives the same tables. No real
-tables: the development set is cut from them.
+tables: the development set is cut from them. As written on 10 December:
+1,874,038 tables (1,500,000 of the generator and 156,038 copies of them,
+23,000 basic shapes, 135,000 one-way processes, level shifts and long
+cycles, 60,000 fast cycles).
+
+The generation took eleven and a half hours instead of seven. The corpus
+went to drive D, which gave every new folder a short name of the old 8.3
+kind; from about a million folders in one folder on, finding a free short
+name took Windows so long that the generator fell from 63 tables a second
+to 2. With short names switched off for the drive
+(`fsutil 8dot3name set D: 1`, as administrator) it was back at full speed
+at once. Drive E never made short names.
 
 **The run.** `configs/round3.json`: from the weights of round 2, three
 epochs, the schedule of round 2 (warm-up to 1e-4, cosine to 1e-5). The run
