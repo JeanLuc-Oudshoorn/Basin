@@ -328,6 +328,31 @@ look-up in the history, the same faculty as in point 1.
   own, is ahead on operational data. Whether a specialist with the same
   real data would beat it was never tested, because Basin never had the
   same data.
+- **What the paper behind the premise measured** ("Does Cross-Domain
+  Pre-Training Truly Help Time-Series Foundation Models?", a workshop paper
+  of four pages; the README cites it). Three things limit what it says
+  about Basin:
+  - *The model is small.* Moirai-small, 10.7 million parameters; the
+    authors write that larger models may behave differently and that they
+    did not test them.
+  - *The test is not ours.* Each "domain" is one collection of datasets
+    (ten in all: buildings, traffic, climate, cloud services, sales; none
+    of machines or plants), and a model is scored on the last part of the
+    same series it trained on. The specialist there has seen its target
+    sources. NASA and the new sources are sources Basin has not seen, so
+    the paper's specialist corresponds to our fine-tune on a source's own
+    tables (which does gain), not to Basin on NASA.
+  - *On point error the mix mostly wins.* The severe losses (sales +67%,
+    cloud services +24%) are in the likelihood. In the paper's table of
+    absolute error, training on all ten domains is better than training on
+    the domain alone in eight of ten, by up to 68% (climate) and 17 to 18%
+    (traffic, electricity load), and worse in two, by 4% and 7%.
+  What carries over is its other finding: which data helps which target
+  cannot be told from the label, runs one way and not the other, and
+  differs inside one sector. The authors suspect sampling rate and the
+  kind of pattern; they did not test it. So groups of training tables
+  should be formed by behaviour and judged by measured forecasting error
+  on the target, one group at a time.
 - **Two things were changed at once.** Against the models it wants to beat,
   the project changed the network (RWKV-7, one-vector read-out) and the
   data (generator only). When the result trails, the measurements above
