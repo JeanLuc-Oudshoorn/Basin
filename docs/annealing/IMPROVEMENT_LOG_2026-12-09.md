@@ -669,6 +669,26 @@ new sources (with Hannover), the exact-repeat probe and the probe of fast
 oscillations, next to round 2 and the best weights. Two checks in a row
 clearly behind round 2 end the run.
 
+**The checks.** Lower is better except in the last column (the swing a
+forecast keeps of an oscillation of 3.77 rows per turn; 1 is all of it).
+"Repeat 600" is the error over naive's on exact programmes that repeat
+every 600 rows, from 1,936 rows of history.
+
+| Weights | Updates | Learning rate | Development set v2 | Long part | With covariates | Run-offs | New sources | Hannover drives, median | Repeat 600 | Swing at 3.77 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Round 2 | | | 0.7094 | 0.6808 | 0.6815 | 67 | 0.7847 | 0.825 | 0.124 | 0.09 |
+| The best weights | | | 0.7078 | 0.6773 | 0.6819 | 37 | 0.7813 | | 0.130 | 0.08 |
+| Round 3, check 1 | 93,441 of 716,790 | near its peak, 1e-4 | 0.7179 | 0.6820 | 0.6894 | 48 | 0.7825 | 0.740 | 0.158 | 0.47 |
+
+Check 1 against round 2: the development set +0.0085 (between +0.0024 and
++0.0152), the long part +0.0012 (between -0.0150 and +0.0185), the new
+sources -0.0022 (between -0.0085 and +0.0039) with the median case 0.041
+lower. The fast oscillations are being learned. Exact repeats are less
+exact than in round 2 at every period from 300 rows. At the highest
+learning rate of the schedule a loss on the development set of this size
+is what a restart from finished weights gives; it counts as the first of
+the two checks of the stopping rule only if the second is behind as well.
+
 ## Which weights to use
 
 | Weights | Folder on the training machine | For |
