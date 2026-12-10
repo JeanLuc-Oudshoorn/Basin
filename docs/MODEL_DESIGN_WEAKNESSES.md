@@ -389,6 +389,12 @@ with 4,000 generator tables; the same with half B. The halves are those of
 the test with Basin (point 10). Scored on the development-set cases of
 each half and on the cases from new sources, which no arm saw.
 
+The generator tables are those of the halves test, a mix and not the
+training generator alone: 57% tables of the training generator, 17%
+one-way processes, 17% level shifts and 9% flat lines, slopes and steps.
+Which of these does what below is the question of the test per kind of
+table that follows.
+
 | Chronos-2 | Sources of half A (4,265 cases) | Sources of half B (3,802 cases) | New sources (2,534 cases) |
 |---|---|---|---|
 | As published | 0.6666 | 0.8007 | 0.7710 |
@@ -421,9 +427,17 @@ each half and on the cases from new sources, which no arm saw.
   0.735, the typical case there unchanged). The losses are sources with
   repeating programmes: arc welding 0.649 to 0.767, mining flotation 0.597
   to 0.658, hydraulic rig 0.913 to 0.972, electricity meters 0.549 to
-  0.561. So in a network whose design can copy, eight minutes of our
-  generator's tables make the copying of programmes worse. Part of Basin's
-  weakness at copying is therefore its corpus and not only its design.
+  0.561. So in a network whose design can copy, eight minutes of this mix
+  of generator tables make the copying of programmes worse. Part of
+  Basin's weakness at copying is therefore its corpus and not only its
+  design. The third pre-training round, stopped the same day, lost on the
+  same sources after one-way processes, level shifts and two kinds of
+  cycle were added to its corpus.
+- **All 57 sources.** A fourth arm with the real tables of both halves,
+  scored on the new sources: 0.7671 against 0.7741 for the generator arm
+  (-0.007, between -0.017 and +0.001; the median case -0.023, between
+  -0.032 and -0.003). A sign that more sources begin to help, on four
+  small sources and at the edge of chance.
 
 **Limits.** One run per arm, one learning rate (ten times the package's
 default), Chronos-2 and not Chronos-3, a short fine-tune. No NASA result
