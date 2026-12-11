@@ -1211,68 +1211,130 @@ the manifest of the processed tables: 1,874,037 tables, all generated.
 
 ### Where the training corpus does not reach the development cases
 
-Measured on 11 December (`corpus_describe.py`, `corpus_cover.py`,
-`corpus_far.py`). A random sample of 11,844 corpus tables was described by
-the 56 descriptors (outcome, latest 512 rows) and set against the 7,164
-development cases of version 2 that have descriptors (the long part has
-none), on the scale of `ANNEALING_VS_NASA.md`. The model is the run with
-the look-up at 89,600 updates; "references" is the mean of Chronos-3 tiny
-and Timestral-28M.
+Measured on 11 December (`corpus_describe2.py`, `corpus_cover2.py`). The
+model is the run with the look-up at 89,600 updates; "references" is the
+mean of Chronos-3 tiny and Timestral-28M.
 
-Yardstick: a development case lies 2.64 (median) from the nearest case of
-another source, and 90% lie within 4.08. To the corpus sample the nearest
-table lies at 2.73 (median); 47% of the cases have a table within the
-yardstick and 14% have none within 4.08. The sample is 1 in 158 of the
-corpus, so in the whole corpus the nearest table lies closer than this;
-the comparison between cases stands.
+**A first version of this section was wrong and is replaced.** It
+described every corpus table on its latest 512 rows and every development
+case on its own history, which is 128 points long in a third of the cases.
+Several of the 56 descriptors depend on the length (a movement slower
+than 128 points cannot show in 128 points), so short cases looked far from
+the corpus for that reason alone: 62% of its "farthest tenth" were cases
+of 128 points. It also weighed the cases by their scaled error only. The
+fault showed when a candidate kind of table, built to resemble those
+cases, did not come near them.
 
-| Distance of a case to the corpus (fifth nearest table) | Cases | Small Basin | References | Behind | Share of the whole distance |
+Now like is compared with like: 11,756 corpus tables give one window each
+of 128, 256 or 512 rows (in the shares of the development set), ending at
+a random row, and a development case is compared with windows of its own
+length only. 7,164 cases have descriptors (the long part has none).
+
+Yardstick: a case lies 2.72 (median) from the nearest case of another
+source and of its length; 90% lie within 4.23. To the corpus windows the
+nearest lies at 2.58 (median); 55% of the cases have a window within the
+yardstick, 9% have none within 4.23. (The sample is 1 in 158 of the
+corpus, so in the whole corpus the nearest table lies closer; the
+comparison between cases stands.)
+
+Two ways of weighing the cases are given, because they answer different
+questions. "By scaled error" adds up the errors as the headline score
+does within a group, so cases with a long steady movement count most.
+"Per case" gives every case the same weight (its error over naive's, cut
+at 3), as the typical case does.
+
+| Distance of a case to the corpus (fifth nearest window) | Cases | Behind the references, per case | Share of the distance, per case | Share of the distance, by scaled error |
+|---|---|---|---|---|
+| 0.52 to 2.27 (nearest fifth) | 1,433 | 0.004 | 4% | 0% |
+| 2.27 to 2.97 | 1,433 | 0.016 | 13% | 14% |
+| 2.97 to 3.64 | 1,432 | 0.033 | 26% | 16% |
+| 3.64 to 4.37 | 1,424 | 0.035 | 28% | 9% |
+| 4.37 to 4.93 | 711 | 0.018 | 7% | 14% |
+| 4.93 to 9.11 (farthest tenth) | 691 | 0.059 | 23% | 48% |
+
+- **Where the corpus is near, the small Basin is level with the published
+  models; the distance grows with the distance to the corpus.** The
+  nearest fifth of the cases holds 0 to 4% of it. The farthest tenth
+  holds 23% per case and 48% by scaled error.
+- The look-up helped most where the corpus is far: without it the
+  farthest tenth was 0.090 behind per case, with it 0.059.
+- Within the cases of 512 points and more the farthest fifth is 0.067
+  behind and the rest 0.020; at 128 points 0.037 and 0.021; at 256 points
+  there is no difference (0.017 and 0.020).
+- The farthest fifth, by source: the fuel cell air system (86 cases, 17%
+  of the distance of that fifth), MetroPT-2 (10%), building meters (10%),
+  NMC pouch cells (9%), grid battery (7%), the hydraulic rig (7%), Mars
+  Express, battery cycling and battery packs. Test rigs and batteries
+  make up most of it.
+- What sets the far cases apart from their nearest windows: a swing whose
+  size changes over the history, variance that comes in bursts, more time
+  resting at the highest value. That is equipment that works in spells
+  and rests between them.
+
+The kinds of the corpus, by how near their windows lie to any development
+case of the same length:
+
+| Kind | Share of the corpus | Within the yardstick of a case | Farther than 4.23 from every case | Cases whose nearest window it holds, over its share of the corpus |
+|---|---|---|---|---|
+| Main generator | 80% | 30% | 27% | 0.96 |
+| One-way processes | 3% | 55% | 19% | 1.78 |
+| Level shifts | 3% | 24% | 39% | 1.80 |
+| Coarse and block copies | 4% | 28 to 31% | 29 to 30% | 1.1 to 1.3 |
+| Long cycles | 1% | 30% | 37% | 1.26 |
+| Sign-inverted copies | 4% | 28% | 27% | 0.66 |
+| Fast cycles | 3% | 4% | 62% | 0.96 |
+| Basic cycles | 1% | 17% | 54% | 0.24 |
+
+- **One-way processes and level shifts hold the nearest window of a case
+  nearly twice as often as their share of the corpus would give.** They
+  are 3% of the corpus each.
+- Basic cycles hold it a quarter as often as their share. Fast cycles lie
+  far from nearly every case but, where a case swings fast, they are the
+  nearest. Both were added for a faculty, not for likeness; the screens
+  that change the mix decide.
+
+**A candidate kind: test protocols** (`protocol_tables.py`, not in the
+repository). Plans of two to eight short stretches (holds, lines, settling
+curves, jumps; a typical stretch of 12 to 200 rows), in six tables of ten
+run again and again with slow ageing, the others as a chain. On the
+measure above, 3,000 such tables:
+
+| For the farthest tenth of the cases | A window within the yardstick | None within 4.23 |
+|---|---|---|
+| Corpus windows (11,756) | 2% | 71% |
+| The same number of corpus windows drawn at random (2,988) | 1% | 88% |
+| Protocol tables (2,988) | 3% | 83% |
+| Corpus windows with the protocol tables | 5% | 62% |
+
+- The protocol tables reach the far cases a little better than as many
+  corpus tables do (83% against 88% left unreached) and nearer cases
+  worse (22% of all cases within the yardstick against 40%). Of the
+  protocol windows 17% lie within the yardstick of some case, against
+  55% of the one-way processes.
+- **So this first version of the kind is not a clear gain on the measure**,
+  and it is not added to the corpus as it is. The next version should be
+  steered by what separates the far cases (spells of work and rest,
+  swings that change in size), and judged on this measure before any
+  training.
+
+### The distance by history length
+
+The same two ways of weighing, all 8,067 cases.
+
+| History | Cases | Small Basin, per case | References, per case | Behind, per case | Share of the distance by scaled error |
 |---|---|---|---|---|---|
-| 0.64 to 2.19 (nearest fifth) | 1,433 | 0.997 | 0.996 | 0.000 | 3% |
-| 2.19 to 3.04 | 1,433 | 0.979 | 0.978 | 0.001 | 12% |
-| 3.04 to 3.69 | 1,432 | 0.760 | 0.755 | 0.006 | 5% |
-| 3.69 to 4.40 | 1,433 | 0.943 | 0.939 | 0.004 | 15% |
-| 4.40 to 5.02 | 716 | 0.975 | 0.970 | 0.005 | 24% |
-| 5.02 to 8.59 (farthest tenth) | 717 | 0.942 | 0.923 | 0.018 | 41% |
+| 128 points | 2,569 | 0.855 | 0.832 | 0.023 | 2% |
+| 256 | 1,940 | 0.735 | 0.716 | 0.020 | 26% |
+| 512 | 1,457 | 0.815 | 0.793 | 0.022 | 28% |
+| 1,024 | 1,228 | 0.759 | 0.721 | 0.038 | 28% |
+| 1,936 | 321 | 0.875 | 0.834 | 0.041 | 8% |
+| 2,048 | 552 | 0.798 | 0.765 | 0.034 | 8% |
 
-- **The tenth of the cases farthest from the corpus holds 41% of the
-  distance to the published models, the farthest fifth 64%.** Where the
-  corpus is near, the small Basin is level with them.
-- The farthest tenth is mostly battery tests (NMC pouch cells, battery
-  cycling, battery packs, grid battery: 237 of 717 cases), with the
-  Polito bearing, MetroPT-2 and 29 fuel cell cases. NMC pouch cells, the
-  fuel cell and MetroPT-2 hold most of the distance within it.
-- What sets these cases apart from their nearest corpus tables: most of
-  the variance sits in cycles of 16 to 128 points (median share 0.88
-  against 0.27 in the corpus) and none in slower movement (0.00 against
-  0.45), more time resting at the highest value, more curvature. That is
-  the picture of a test protocol: charge, rest, discharge, with ramps and
-  settling curves between holds.
-- Over the sources the relation is weak (rank correlation 0.19 between
-  the distance of a source to the corpus and its distance behind the
-  references). The fuel cell air system and the ESA missions lie near the
-  corpus and are the two sources furthest behind. So reach is one cause,
-  not the only one.
-
-The kinds of the corpus, by how near they lie to any development case:
-
-| Kind | Share of the corpus | Within the yardstick of a case | Farther than 4.08 from every case |
-|---|---|---|---|
-| Main generator | 80% | 27% | 29% |
-| One-way processes | 3% | 46% | 23% |
-| Sign-inverted, coarse and block copies | 9% | 25 to 28% | 30 to 31% |
-| Long cycles | 1% | 26% | 41% |
-| Level shifts | 3% | 19% | 37% |
-| Basic cycles | 1% | 9% | 61% |
-| Fast cycles | 3% | 6% | 56% |
-
-- **One-way processes are the kind nearest to the development cases**, and
-  they are 3% of the corpus.
-- Fast cycles and basic cycles lie far from nearly every case. They were
-  added for a faculty (continuing a fast swing, copying a repeat), not for
-  likeness, so this alone does not make them waste; the screens that leave
-  kinds out decide that.
-- The copies lie where the main generator lies.
+- Per case the small Basin is behind at every length: about 0.02 up to
+  512 points and 0.035 to 0.04 from 1,024 points on. **The published
+  models gain more from a long history**, also after the look-up.
+- By scaled error nearly nothing of the distance lies in the cases of
+  128 points.
 
 ### The distance by how predictable a case is
 
@@ -1309,6 +1371,33 @@ models (`plot_predictable.py`).
   stretches continued exactly**, on short and long histories alike (a
   quarter of the distance of the group lies in histories of 128 points).
 
+**The same split with every case given the same weight** (error over
+naive's per case, cut at 3; added after the correction of the section on
+the corpus):
+
+| Error of the published models over naive | Cases | Small Basin | References | Behind | Share of the distance, per case |
+|---|---|---|---|---|---|
+| under 0.1 | 636 | 0.067 | 0.050 | 0.017 (35%) | 5% |
+| 0.1 to 0.25 | 477 | 0.240 | 0.176 | 0.064 (37%) | 15% |
+| 0.25 to 0.5 | 1,073 | 0.440 | 0.384 | 0.056 (15%) | 29% |
+| 0.5 to 0.75 | 1,486 | 0.668 | 0.631 | 0.037 (6%) | 27% |
+| 0.75 to 0.9 | 1,268 | 0.864 | 0.828 | 0.036 (4%) | 22% |
+| 0.9 to 1.1 | 2,116 | 1.013 | 0.986 | 0.027 (3%) | 27% |
+| over 1.1 | 961 | 1.625 | 1.679 | -0.054 | -25% |
+
+- The two ways of weighing differ, and both are true. **By scaled error,
+  which is how the headline score adds up, the predictable cases hold 57%
+  of the distance**: a long steady movement makes the error of the naive
+  forecast large in the units the score uses, and a miss on it counts
+  heavily. **Per case, which is what the typical case measures, they hold
+  20%**, and the distance is spread over all degrees of predictability at
+  0.03 to 0.06 a case.
+- In relative terms the predictable cases are where the small Basin is
+  furthest behind on either measure (its error is a third to three
+  quarters higher there).
+- For the headline score, smooth stretches continued exactly are the
+  largest piece. For the typical case there is no largest piece.
+
 ### The fitted rule over the whole forecast (lab; dropped)
 
 The same cases suggested giving the rule of the first-steps aid the whole
@@ -1338,10 +1427,9 @@ grouped by how much of the changes the rule explains on the history
 
 **What follows for the training data.** Two screens were added to the
 queue of the night: the one-way processes counted four times (3% to 11%
-of the corpus) and the cycle tables counted five times (2% to 9%). If the
-first helps on the predictable cases, the next step is a generator kind
-for test protocols: holds, ramps and settling curves in a repeating
-programme, the pattern of the battery sources.
+of the corpus) and the cycle tables counted five times (2% to 9%). A
+first generator kind for test protocols was drafted the same evening and
+did not pass the measure (the section on the corpus above).
 
 ### The first-steps aid inside the model
 
