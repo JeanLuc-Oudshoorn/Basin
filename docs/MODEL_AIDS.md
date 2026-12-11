@@ -40,7 +40,7 @@ a forecast does not become dramatically slower.
 |---|---|---|---|
 | Small Basin without aids | 30.9 million | | 3.0 to 3.5 ms |
 | + look-up of the history | + 0.23 million | + about a fifth | 4.5 to 5.2 ms |
-| + first-steps rule | + 0.02 million | being measured in the screen | to be measured |
+| + first-steps rule | + 0.02 million | + 18% | to be measured |
 | Timestral-28M | 28 million | | 28 to 32 ms |
 | Chronos-3 tiny | about 25 million | | 23 to 24 ms |
 
@@ -189,9 +189,15 @@ steps are 7% of the forecast, so the gain on the headline score will be
 small, a few thousandths. It matters more if the model is used for short
 horizons.
 
-**Status.** Built and tested for correctness. A training run of 20,000
-updates against the same run without it finishes on the evening of 11
-December. Not yet shown to help inside the model.
+**Status.** Shown to work inside the model (screen of 20,000 updates, 11
+December): the error at step 1 fell from 0.618 to 0.458, level with
+Chronos-3 tiny (0.467); steps 17 and beyond did not change, and the
+headline scores moved by 0.001 to 0.006 in both directions. A second
+version is queued: a lab test showed that on histories under 256 points
+(a third of the cases) a rule on the last 8 changes beats the rule on 32
+(0.500 against 0.598 at step 1), so the trust network gets both.
+Exponential smoothing was tested as well: with a damped trend it equals
+the rule at step 1 and is worse after it, so it is kept in reserve.
 
 ## Other weaknesses, and what an aid could do about each
 

@@ -1343,6 +1343,132 @@ first helps on the predictable cases, the next step is a generator kind
 for test protocols: holds, ramps and settling curves in a repeating
 programme, the pattern of the battery sources.
 
+### The first-steps aid inside the model
+
+Screen of 11 December (`scr_ac3`, variant `copy3`): the look-up of rule 2
+with two more candidates for the first 32 steps, a rule fitted on the
+last 32 changes of the history and the last value. 20,000 updates, one
+run, against the same screen without them (`scr_ac2`). 0.25 million
+parameters for the aid as a whole (0.02 million more than the look-up
+alone), an update 18% slower (243 ms against 205 ms).
+
+| Screen of 20,000 updates | Development set v2 | Long part | New sources |
+|---|---|---|---|
+| Look-up | 0.7420 | 0.7321 | 0.8029 |
+| Look-up with the first-steps candidates | 0.7414 | 0.7259 | 0.8044 |
+
+Error of the median forecast by step (median over the 8,067 cases, in
+mean steps of the history):
+
+| Steps | 1 | 2 | 3-4 | 5-8 | 9-16 | 17-32 | 33-64 | 65-112 |
+|---|---|---|---|---|---|---|---|---|
+| Look-up | 0.618 | 0.682 | 0.766 | 0.855 | 0.919 | 1.045 | 1.192 | 1.376 |
+| With the first-steps candidates | 0.458 | 0.554 | 0.696 | 0.816 | 0.908 | 1.035 | 1.197 | 1.376 |
+| Chronos-3 tiny | 0.467 | 0.540 | 0.648 | 0.742 | 0.845 | 0.956 | 1.081 | 1.250 |
+| Timestral-28M | 0.413 | 0.487 | 0.613 | 0.717 | 0.823 | 0.921 | 1.058 | 1.235 |
+
+- **The aid does inside the model what the lab promised**: the error at
+  step 1 falls by a quarter (0.618 to 0.458), at step 2 by a fifth, at
+  steps 3 to 4 by a tenth. After 20,000 updates the small Basin is level
+  with Chronos-3 tiny at steps 1 and 2; Timestral-28M stays ahead.
+- From step 17 on nothing changes, and the three headline scores move by
+  0.001 to 0.006 in both directions, as expected (the first 8 steps are
+  7% of the forecast). Whether such a difference is more than chance is
+  not known until the repeat of the look-up screen with another seed has
+  run.
+- The first smoke test had stopped on a table with fewer than 34 steps
+  (the sums of the rule reach 33 steps back). The rule now gives no
+  candidate there.
+
+**How many past changes the rule should read** (lab, `ar_lags_lab.py`;
+the model is the run with the look-up at 89,600 updates; error at step 1):
+
+| History | Cases | Small Basin | Rule on 8 changes | On 16 | On 32 | On 64 |
+|---|---|---|---|---|---|---|
+| under 256 points | 2,569 | 0.558 | 0.500 | 0.515 | 0.598 | 0.640 |
+| 256 to 511 | 1,940 | 0.528 | 0.501 | 0.495 | 0.520 | 0.586 |
+| 512 and more | 3,558 | 0.511 | 0.452 | 0.445 | 0.444 | 0.467 |
+| all | 8,067 | 0.529 | 0.478 | 0.476 | 0.497 | 0.545 |
+
+- On histories under 256 points, a third of the cases, the rule on 32
+  changes is worse than the model itself, and a rule on 8 changes is
+  ahead of it. From 512 points on the long rule is the better one.
+- If the better of the two rules could be picked per case, the median at
+  step 1 would be 0.330. Next version (`copy4`, queued as `scr_ac4`):
+  both rules as candidates, the last value as before. CPU checks pass;
+  0.27 million parameters.
+
+**Exponential smoothing in place of, or beside, the rule** (lab,
+`ema_lab.py`; a question of the user). Per series, on the last 512 points:
+a smoothed level carried forward flat, and smoothing with a damped trend,
+the settings chosen per series by the error one step ahead on the history.
+
+| Median error at step | 1 | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|
+| Small Basin | 0.529 | 0.606 | 0.677 | 0.773 | 0.854 |
+| Last value | 0.660 | 0.912 | 1.137 | 1.356 | 1.562 |
+| Smoothed level | 0.607 | 0.792 | 0.986 | 1.178 | 1.343 |
+| Smoothing with a damped trend | 0.492 | 0.654 | 0.840 | 1.096 | 1.332 |
+| Rule on 32 changes | 0.497 | 0.616 | 0.777 | 0.953 | 1.139 |
+
+- A smoothed level alone is poor. Smoothing with a damped trend is as
+  good as the rule at step 1 and worse from step 2 on.
+- On histories under 512 points it is ahead of the rule on 32 changes
+  (0.507 against 0.557 at step 1), which a rule on 8 changes also is
+  (0.50). In the cases where smoothing chooses heavy averaging (2,829
+  noisy cases) it is no better than the rule (0.633 against 0.601).
+- If the best candidate could be picked per case, adding both smoothings
+  to the rule and the last value would lower the median at step 1 from
+  0.194 to 0.165. Some room, and less than the second rule length gives.
+  Smoothing is kept in reserve.
+
+### A fixed rule in place of the trust network (lab; a question of the user)
+
+Tested on 11 December for the run with the look-up at 89,600 updates,
+nothing trained (`match_rule_lab.py`, `override_lab.py`). The forecast is
+moved onto the copy of the best match, all quantiles alike, where a
+condition holds.
+
+Condition A: the best match is nearly exact (its distance, as the look-up
+scores it, under a limit, for all seven patches of the forecast).
+Condition B: the same copy, made 112 steps earlier, forecast the end of
+the history well (error under a share of naive's).
+
+| | Dev. set v2 | Long part | New sources | Exact repeats 450 / 600 / 750 / 900 / 1050 / 1200 |
+|---|---|---|---|---|
+| The trained model | 0.7282 | 0.6927 | 0.7891 | 0.117 / 0.116 / 0.195 / 0.349 / 0.500 / 0.644 |
+| A, limit 0.003 | 0.7281 | 0.6890 | 0.7866 | 0.037 / 0.048 / 0.068 / 0.186 / 0.490 / 0.639 |
+| A, limit 0.01 | 0.7287 | 0.6928 | 0.7866 | 0.037 / 0.048 / 0.039 / 0.055 / 0.372 / 0.610 |
+| A, limit 0.1 | 0.7300 | 0.7004 | 0.7834 | 0.037 / 0.047 / 0.040 / 0.051 / 0.104 / 0.239 |
+| B, under 0.05 | 0.7284 | 0.6866 | 0.7887 | 0.078 / 0.094 / 0.180 / 0.250 / 0.435 / 0.478 |
+| B, under 0.05, histories of 1,024 and more | 0.7282 | 0.6866 | 0.7889 | |
+| Chronos-3 tiny | 0.7191 | 0.6697 | 0.7710 | 0.099 / 0.076 / 0.085 / 0.140 / 0.408 / 0.202 |
+| Timestral-28M | 0.7170 | 0.6865 | 0.7672 | 0.067 / 0.115 / 0.116 / 0.126 / 0.506 / 0.613 |
+
+- **On exact repeats a fixed rule gives what the trust network withholds**:
+  with condition A at 0.01 the copy is taken at every period up to 900
+  and the error is that of the best match alone, under both published
+  models. Beyond 900 the one earlier occurrence has too little history
+  behind it for a match that close.
+- **On the real sets it moves little**: the development set by 0.000 to
+  +0.002, the new sources by 0.000 to -0.006 (the IGBT source), the long
+  part between -0.006 and +0.008 depending on the limit. Taking the copy without a condition is far worse than
+  the model on real cases (0.85 to 0.98 on the long part).
+- So the trust network is about right for the real cases it was trained
+  towards and too cautious only for exact repeats. A fixed rule beside
+  it (A at 0.003, or B on long histories) is free and can be switched on
+  in the final model; it is worth a few thousandths on long histories.
+- The NASA look of 9 December found that gains from copying long
+  programmes did not carry over to NASA (round 2: 0.019 on the
+  development set, nothing on NASA). The same should be expected here.
+
+**Histories cut to the lengths trained with all seven patches ahead**
+(`keep_run.sh`): cutting a history of 2,048 points to its last 1,952 or
+1,936 does not help (0.7317 uncut, 0.7325 and 0.7358 cut; the published
+models 0.696 and 0.702), and shorter cuts cost more. The small Basin is
+as far behind at 2,048 points as at 1,936, so the positions that training
+never supervised with a full forecast are not a visible weakness.
+
 ## How much of the distance is design
 
 An estimate, not a measurement.
