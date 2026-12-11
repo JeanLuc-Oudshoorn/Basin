@@ -836,7 +836,101 @@ points of history).
   long part), so the gain there comes from the network choosing when to
   use it.
 
-A run of rule 2 at the full 89,600 updates was started on 11 December.
+The outcome of the run of rule 2 at the full 89,600 updates is in the
+next section.
+
+### The look-up at the full training length
+
+Run of 11 December (`small_f`): the control with the look-up of rule 2,
+trained for 89,600 updates as the current design was (`small_a`). One run
+each; the look-up adds 0.23 million parameters to 30.9 million.
+
+| Run | Development set v2 | Long part | New sources | Exact repeats 150 / 300 / 450 / 600 |
+|---|---|---|---|---|
+| Current design, 89,600 updates | 0.7434 | 0.7402 | 0.8253 | 0.237 / 0.377 / 0.601 / 0.632 |
+| With the look-up, 20,000 updates | 0.7420 | 0.7321 | 0.8029 | 0.072 / 0.155 / 0.187 / 0.257 |
+| **With the look-up, 89,600 updates** | **0.7282** | **0.6927** | **0.7891** | 0.025 / 0.076 / 0.117 / 0.116 |
+| Chronos-3 tiny | 0.7191 | 0.6697 | 0.7710 | 0.035 / 0.039 / 0.099 / 0.076 |
+| Timestral-28M | 0.7170 | 0.6865 | 0.7672 | 0.042 / 0.049 / 0.067 / 0.115 |
+
+- **At equal training the look-up gains 0.015 on the development set,
+  0.048 on the long part and 0.036 on the new sources.** The quantile
+  score moves with it (development set 0.5806 to 0.5705; Chronos-3 tiny
+  0.5677, Timestral-28M 0.5580).
+- **Neither small published model is beaten yet, on any of the three
+  sets.** The distance shrank to less than half: on the development set
+  from 0.024 to 0.026 down to 0.009 to 0.011 (1.3 to 1.6%), on the long
+  part from 0.054 to 0.071 down to 0.006 to 0.023, on the new sources from
+  0.054 to 0.058 down to 0.018 to 0.022.
+- On exact repeats the model now copies a period of 150 more exactly than
+  both small published models and a period of 600 as exactly as
+  Timestral-28M. Periods of 750 to 1,200 stay behind (0.20, 0.35, 0.50,
+  0.64 against 0.09, 0.14, 0.41, 0.20 of Chronos-3 tiny), although the
+  untrained copy finds them (0.04 to 0.07): the network that decides how
+  far to trust a match that lies far back is still cautious.
+- With 1,024 points of history in place of 1,936 it is behind both from a
+  period of 300 on (0.094, 0.253, 0.288 against 0.041, 0.126, 0.157 of
+  Chronos-3 tiny at 300, 450, 600).
+
+Error of the median forecast by step (as in the section on the error by
+forecast step below; median over the 8,067 cases).
+
+| Steps | 1 | 2 | 3-4 | 5-8 | 9-16 | 17-32 | 33-64 | 65-112 |
+|---|---|---|---|---|---|---|---|---|
+| Current design, 89,600 | 0.602 | 0.685 | 0.776 | 0.875 | 0.969 | 1.065 | 1.188 | 1.385 |
+| With the look-up, 89,600 | 0.529 | 0.606 | 0.717 | 0.802 | 0.878 | 0.981 | 1.119 | 1.300 |
+| Chronos-3 tiny | 0.467 | 0.540 | 0.648 | 0.742 | 0.845 | 0.956 | 1.081 | 1.250 |
+| Timestral-28M | 0.413 | 0.487 | 0.613 | 0.717 | 0.823 | 0.921 | 1.058 | 1.235 |
+
+- The look-up improved every step, by 6 to 12%; the first steps most.
+- What is left: 13% behind Chronos-3 tiny and 28% behind Timestral-28M at
+  step 1, 4 to 5% behind both at steps 65 to 112. **The first steps remain
+  the largest distance.**
+
+By source (`by_source.py`), the look-up at 89,600 against the current
+design at 89,600: the largest gains are the hydraulic rig (0.993 to
+0.930), NMC pouch cells (0.884 to 0.856), ESA missions (0.608 to 0.582),
+the ferrosilicon furnace (0.374 to 0.352, 722 cases) and the boiler (0.872
+to 0.850). The largest losses are the marine engine (0.719 to 0.744) and
+wind turbine SCADA (0.512 to 0.537). The sources that weigh most in what
+is left against the two published models: the fuel cell air system (468
+cases; 0.877 against 0.793 and 0.815), the hydraulic rig (0.930 against
+0.865 and 0.892), electricity (0.638 against 0.592 and 0.595), building
+meters (0.563 against 0.507), ESA missions (0.582 against 0.499 and
+0.511), the KAIST bearing (0.650 against 0.594 and 0.602) and Penmanshiel
+(1.006 against 0.957 and 0.939).
+
+**What the training made of the matching rule.** The rule has 164 learned
+numbers. They moved a long way:
+
+| | At the start | After 20,000 | After 89,600 |
+|---|---|---|---|
+| Weight on the last 64 steps, one by one | 0.16 | 0.25 | 0.59 |
+| Weight on the 48 means of 4 steps before them | 0.35 | not noted | 0.25 |
+| Weight on the 48 means of 16 steps before those | 0.49 | not noted | 0.16 |
+| Weight of the difference in level (fine, middle, coarse match) | 1.0, 1.0, 1.0 | 0.43, 0.65, 0.90 | 0.09, 0.11, 0.69 |
+| Weight of history a candidate does not have | 0.20 | 0.21 | 0.25 |
+
+- The training wants the shape of the last 64 steps far more than the
+  coarse view of the last 1,024, and it all but stops asking that the
+  level agrees. The start values were set by hand on the exact repeats;
+  real series want a different rule.
+- A later run can start the rule from these values.
+
+**A numerical fault and its repair.** The run stopped at update 38,090
+with a loss that was not finite. The look-up converts between the scale at
+the end of the history and the scale at each forecast origin. Where the
+early part of a series is all but constant, the running spread at an early
+origin is rounding noise (the encoder replaces a spread only if it is
+zero or not finite), the ratio of the two scales overflows, and infinity
+times zero gives a value that is not a number. Reproduced on a made-up
+series (zeros, then tiny values, then huge ones). The repair bounds the
+ratio and the shift, puts a floor under the divisor of the distance, caps
+the score of a candidate and drops gradients that are not finite. Normal
+cases give the same numbers as before. The run was resumed from its last
+checkpoint (update 33,164) and passed the place without a fault. The batch
+that failed was not kept, so that this was the cause is inferred from the
+reproduction, not seen in the run.
 
 ### Attention in place of RWKV-7: what the one trial shows
 
@@ -867,8 +961,8 @@ compared with and a forecast does not become dramatically slower than
 theirs (the scale of TimeH2O, about six passes and 200 ms, is too slow).
 Every candidate is therefore reported with its parameters and its time per
 forecast. For the look-up: 0.23 million parameters on 30.9 million; the
-time per forecast is not measured yet (it is not in the fast forecasting
-path).
+time per forecast is not measured yet (the look-up runs in the fast
+forecasting path, as one pass).
 
 ### The error by forecast step at small size
 
