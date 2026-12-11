@@ -1745,6 +1745,65 @@ step, the small Basin holds the level or drifts.
   history or off the covariates is tested next (the published models
   without covariates, Basin with and without).
 
+### What the covariates are worth on version 4
+
+Measured on 11 December: the two small published models without their
+covariates (`others_run.py ... nocov`), the small Basin with and without
+(`dev_variants.py`, variant `nocov`), and the average with the mirrored
+series.
+
+| | With covariates | Without | Typical case with | Typical case without |
+|---|---|---|---|---|
+| Chronos-3 tiny | 0.8132 | 0.8188 | 0.8145 | 0.8267 |
+| Timestral-28M | 0.8189 | 0.8187 | 0.8155 | 0.8255 |
+| Small Basin with the look-up | 0.8354 | 0.8359 | 0.8430 | 0.8449 |
+| Small Basin, current design | 0.8489 | 0.8496 | 0.8641 | 0.8676 |
+
+- **The published models take 0.010 to 0.012 from the covariates on the
+  typical case; the small Basin takes 0.002 to 0.004.** On the headline
+  score the covariates are worth 0.006 to Chronos-3 tiny and nothing to
+  the other three.
+- So about a third of the small Basin's distance on the typical case
+  (0.028) is that it makes little of its covariates. On version 2 this
+  could not show: a fifth of its cases had none, and the covariates of a
+  case were not matched to those of NASA in any way.
+- **The switches of the test programmes are not read off the covariates.**
+  In the IGBT group the published models stand at 0.703 and 0.702 without
+  covariates (0.672 and 0.669 with), the small Basin at 0.797 without
+  and 0.802 with. They time the next switch from the history.
+- The average with the mirrored series is worth more here than on version
+  2: 0.8354 to 0.8310 (0.7282 to 0.7270 there).
+
+### Fewer tables, seen more often
+
+Screen of 11 December (`scr_cs`): the look-up screen on a fixed eighth of
+the corpus (231,080 tables in place of 1,847,037; the variant
+`share=0.125`). In 20,000 updates the full corpus is passed about half a
+time, the eighth 3.7 times. Nothing else differs.
+
+| Screen of 20,000 updates | Version 4 | Version 2 | Long part | New sources | Own validation loss |
+|---|---|---|---|---|---|
+| Whole corpus (seeds 7 and 8) | 0.8454 / 0.8493 | 0.7420 / 0.7447 | 0.7321 / 0.7270 | 0.8029 / 0.7973 | 0.2129 |
+| An eighth of it | 0.8593 | 0.7521 | 0.7281 | 0.8111 | 0.2174 |
+
+- **An eighth of the tables, seen 3.7 times, is clearly worse than new
+  tables all the way**: +0.014 on version 4 (between +0.010 and +0.020 by
+  resampling; the two seeds differ by 0.004), +0.009 on version 2, +0.011
+  on the new sources, and worse on the model's own validation tables. The
+  long part does not move: copying a history needs no variety.
+- The full runs of 89,600 updates pass the corpus 2.1 times. Whether they
+  already pay for that is not measured; this screen says it is likely.
+- **For a long run the number of different tables is a lever of its own.**
+  Three days of training use about 56 million table windows; the
+  generator makes about 3 million tables a day on this computer.
+- It also bears on how the corpus is steered. A first pair of screens
+  that weighted the tables of the eighth by their nearness to the
+  development cases was stopped: its lists held 104,000 to 149,000
+  different tables against the 231,000 of the control, so a loss from
+  repetition would have been counted against the steering. The screens
+  are run again on lists of equal size, drawn from a quarter of the
+  corpus.
+
 ## How much of the distance is design
 
 An estimate, not a measurement.
