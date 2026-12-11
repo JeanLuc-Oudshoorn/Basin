@@ -838,6 +838,110 @@ points of history).
 
 A run of rule 2 at the full 89,600 updates was started on 11 December.
 
+### Attention in place of RWKV-7: what the one trial shows
+
+One trial replaced the RWKV-7 blocks by attention blocks (the third row of
+the table under "Screens of 20,000 updates"). It was the worst of the
+screens, 0.07 behind the RWKV-7 backbone under the same query decoder, and
+it copied no better than the control. It does not settle the question:
+
+- It changed two things against the control at once, the backbone and the
+  way the future is read.
+- The query decoder was trained on a quarter of the origins.
+- The attention blocks are plain ones written for this trial, and each
+  design had one run of 20,000 updates.
+- Chronos-3 tiny and Timestral-28M are attention models of this size and
+  copy at 0.04 to 0.1, so the kind of layer can do it.
+
+Queued on 11 December: 14 attention blocks with the present head on every
+origin, 20,000 updates (`scr_at`). It differs from the control in the
+backbone only. Agreed with the user: if it does not beat the control, the
+work stays with RWKV-7 and the look-up.
+
+### What counts as a fair design
+
+The rule of the user (11 December): a hand-built aid or a procedure around
+the network is fair, as the mirror pass of Chronos-3 and Timestral is,
+provided that Basin does not become much larger than the models it is
+compared with and a forecast does not become dramatically slower than
+theirs (the scale of TimeH2O, about six passes and 200 ms, is too slow).
+Every candidate is therefore reported with its parameters and its time per
+forecast. For the look-up: 0.23 million parameters on 30.9 million; the
+time per forecast is not measured yet (it is not in the fast forecasting
+path).
+
+### The error by forecast step at small size
+
+Measured on 11 December on development set version 2 (8,067 cases). Error
+of the median forecast in units of the mean step of the history, the
+median over the cases (`first_steps_v2.py`).
+
+| Steps | 1 | 2 | 3-4 | 5-8 | 9-16 | 17-32 | 33-64 | 65-112 |
+|---|---|---|---|---|---|---|---|---|
+| Control, 20,000 updates | 0.703 | 0.762 | 0.868 | 0.952 | 1.027 | 1.159 | 1.270 | 1.538 |
+| With the look-up (rule 2), 20,000 | 0.618 | 0.682 | 0.766 | 0.855 | 0.919 | 1.045 | 1.192 | 1.376 |
+| Current design, 89,600 updates | 0.602 | 0.685 | 0.776 | 0.875 | 0.969 | 1.065 | 1.188 | 1.385 |
+| Chronos-3 tiny | 0.467 | 0.540 | 0.648 | 0.742 | 0.845 | 0.956 | 1.081 | 1.250 |
+| Timestral-28M | 0.413 | 0.487 | 0.613 | 0.717 | 0.823 | 0.921 | 1.058 | 1.235 |
+| The last value | 0.660 | 0.912 | 1.105 | 1.249 | 1.452 | 1.728 | 2.060 | 2.354 |
+
+- **The small Basin trails most at the first steps**: with the look-up it
+  is 32% behind Chronos-3 tiny and 50% behind Timestral-28M at step 1,
+  and 10 to 11% behind both over steps 65 to 112.
+- At step 1 the control is worse than repeating the last value in the
+  typical case, and the last value beats the forecast in 46 to 49% of the
+  cases for the three Basin runs (39 to 41% for the two published models).
+- It is not long histories: at step 1 the distance is the same for
+  histories under 512 points (4,509 cases: 0.611 against 0.457 and 0.420)
+  as for longer ones.
+- It is only in small part the starting point: the best blend with the
+  last value takes the look-up run from 0.618 to 0.591 at step 1 and
+  gains nothing from step 4 on.
+- In units of the step the distance to Chronos-3 tiny is about the same at every step (0.07
+  to 0.15). The error over the 112 steps, which the benchmark averages, is
+  therefore made mostly beyond step 16; the first steps are where Basin is
+  weakest in proportion, and they are what the model is meant for.
+- 6.8% of the cases have the full 2,048 points of history and none has
+  more, so a look-up that reaches further back cannot be judged on this
+  set.
+
+### A rule fitted on the history of each series (lab, nothing trained)
+
+A straight-line rule, fitted per case on its own history and on nothing
+else: the next difference as a weighted sum of the 32 differences before
+it (ridge regression), rolled out step by step (`ar_lab.py`). Median error
+at single steps, same units.
+
+| Step | 1 | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|
+| The rule alone | 0.496 | 0.616 | 0.776 | 0.953 | 1.139 |
+| Basin with the look-up, 20,000 updates | 0.618 | 0.682 | 0.749 | 0.843 | 0.928 |
+| The same blended with the rule (best fixed share) | 0.485 | 0.598 | 0.728 | 0.843 | 0.928 |
+| Chronos-3 tiny | 0.467 | 0.540 | 0.611 | 0.709 | 0.824 |
+| Timestral-28M | 0.413 | 0.487 | 0.568 | 0.679 | 0.784 |
+
+- **At steps 1 and 2 this rule alone is ahead of every small Basin**
+  (0.496 against 0.60 to 0.70 at step 1) and wins against the look-up run
+  in 56% of the cases. Against the two published models it wins in 45 to
+  49% of the cases.
+- A fixed blend closes most of the distance to Chronos-3 tiny at step 1
+  (0.485 against 0.467) and helps up to step 4. From step 8 on the rule
+  adds nothing.
+- Taking per case the better of the rule and the forecast would give 0.304
+  at step 1 (0.27 to 0.29 for the published models with the same choice),
+  so a network that chooses well has more to gain than the fixed blend
+  shows.
+- What the rule knows is how this series moved after stretches like its
+  last 32 points, taken over the whole history at once. It is the faculty
+  of point 9, and attention gives it to the other models.
+- Planned: the rule as one more candidate beside the copies of the
+  look-up, for the first one or two patches, with the same network
+  deciding how far to follow it. It adds almost no parameters and one
+  small regression per forecast.
+- The gain to expect on the benchmark number is small (the first eight
+  steps are 7% of the horizon and carry the smallest errors); the gain is
+  in the short horizon.
+
 ## How much of the distance is design
 
 An estimate, not a measurement.
