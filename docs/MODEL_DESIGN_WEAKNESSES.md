@@ -1557,6 +1557,79 @@ models 0.696 and 0.702), and shorter cuts cost more. The small Basin is
 as far behind at 2,048 points as at 1,936, so the positions that training
 never supervised with a full forecast are not a visible weakness.
 
+### How much a screen of 20,000 updates varies from run to run
+
+The look-up screen was run again with another seed (`scr_ac2s`, seed 8
+in place of 7: other starting weights, another order of the tables,
+other tables held back for validation). Nothing else differs.
+
+| Screen of 20,000 updates | Development set v2 | Long part | New sources | Step 1 |
+|---|---|---|---|---|
+| Look-up, seed 7 | 0.7420 | 0.7321 | 0.8029 | 0.618 |
+| Look-up, seed 8 | 0.7447 | 0.7270 | 0.7973 | 0.613 |
+| Difference | +0.0027 | -0.0051 | -0.0056 | -0.005 |
+
+- **Two runs of the same design differ by about 0.003 on the development
+  set and 0.005 on the long part and the new sources.** One pair is a
+  thin estimate; it says the order of size.
+- The resampling interval over cases says the same for the development
+  set (the difference between the two seeds lies between -0.0003 and
+  +0.0062) and is wider on the long part (-0.020 to +0.011).
+- What this means for the screens so far:
+  - the look-up against the control (0.018, 0.055 and 0.055) is far
+    outside it;
+  - the first-steps candidates against the look-up alone (0.001, 0.006
+    and 0.002 on the three scores) are inside it, while their effect on
+    step 1 (0.618 to 0.458) is thirty times the difference between seeds;
+  - attention against RWKV-7 on the long part (0.040) is outside it, on
+    the development set (0.006) at its edge.
+- **A change to the training data has to move the development set by more
+  than about 0.006 in a single screen to be told from chance.** Smaller
+  effects need repeats or the longer run.
+
+### How the development set differs from the NASA cases in make-up
+
+Measured on 11 December, at the user's request to make the development
+set more like the benchmark before more is tuned on it. Only the make-up
+of the NASA cases and their histories were read, as the selection of the
+development set itself does; no forecast window and no score.
+
+| | NASA (4,985 cases) | Development set v2 (8,067) |
+|---|---|---|
+| Cases without covariates | 0.3% | 19% |
+| Cases with five covariates or more | 40% | 15% |
+| History of 64 points | 6% | 0.4% |
+| History of 128 / 256 / 512 / 1,024 points | 26% / 21% / 18% / 17% | 32% / 24% / 18% / 15% |
+| History of 1,936 or 2,048 points | 12.5% | 10.8% |
+| A history whose end can be copied from its own past almost exactly (copy error under a tenth of naive's; histories of 256 points and more, `copy_share_lab.py`) | 2.4% | 9.7% |
+| The same, under a quarter of naive's | 7.7% | 13.5% |
+
+- **Covariates are the largest difference.** Nearly every NASA case has
+  covariates, two in five have five or more; a fifth of the development
+  cases have none.
+- **Copyable histories are four times as frequent in the development
+  set**, and the excess sits in one place: of the tables matched to the
+  lap-joint cases 40% can be copied (to a quarter of naive's error),
+  against 3% of the NASA cases of that group. Milling (32% against 24%)
+  and the random-walk batteries (15% against 11%) are mildly over; the
+  other eleven groups agree within a few points.
+- Long histories are no longer short of their share since version 2. The
+  shortest histories are: the turbofan cases of 64 points have next to no
+  counterpart.
+- Two faults of the selection itself were found on the way. A real table
+  was described on its latest 512 rows whatever the length of the NASA
+  case it was compared with (the fault of the first corpus analysis
+  above). And those 512 rows include the 112 rows that the development
+  case then asks the models to forecast, while of a NASA case only the
+  history was read.
+
+**Version 3 of the development set** (in work): seven more real sources
+(all CC BY 4.0, checked on 11 December) and the four "new sources" join
+the pool; every candidate case is described on its own history at the
+length of the NASA case it is compared with; a table must have at least
+as many covariates as the NASA case and the case gets exactly that many;
+how well the end of the history can be copied counts in the matching.
+
 ## How much of the distance is design
 
 An estimate, not a measurement.
