@@ -245,8 +245,9 @@ made on 9 December for the third round: 1.87 million tables.
 - Half the tables have 1,969 rows or more, none more than 2,056; one in
   six has fewer than 624.
 - A run of 89,600 updates passes over the corpus about twice and sees
-  about 5.7 million table windows. Published small models report 26 to 128
-  million. No real table is used.
+  about 3.9 million table windows (an update holds 43 tables on average,
+  not the 64 an earlier version of this text assumed). Published small
+  models report 26 to 128 million. No real table is used.
 
 **What earlier tests say about this data.**
 
@@ -281,10 +282,9 @@ First candidates, in order of evidence:
    same ones, to see whether fresh tables are worth more than repeats.
 
 **A constraint for a run of several days.** Three days of training is
-about 100 million table windows, 35 passes over the present corpus. A
-corpus large enough to avoid heavy repetition would be 20 to 40 million
-tables: one to two weeks of generation on this computer and 0.5 to 1 TB
-of disk. So what repetition costs (candidate 4) has to be known before
+about 60 million table windows, 32 passes over the present corpus. A
+corpus large enough to keep it to three passes would be about 20 million
+tables: a week of generation on this computer and 0.5 TB of disk. So what repetition costs (candidate 4) has to be known before
 such a run is planned.
 
 ## The yardsticks

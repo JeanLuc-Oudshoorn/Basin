@@ -739,15 +739,15 @@ windows = steps times batch size).
 
 | Model | Parameters | Training windows |
 |---|---|---|
-| Basin small, full run | 31M | 5.7 million tables (89,600 updates of 64) |
+| Basin small, full run | 31M | 3.9 million tables (89,600 updates of 43 tables on average; corrected on 11 December from 5.7 million) |
 | Basin 221M, round 2 | 221M | up to 48 million tables (6.0 million updates of up to 8) |
 | Moirai 2.0 small | 11M | 26 million |
 | Chronos (T5) mini and small | 20M, 46M | 51 million |
 | TiRex | 35M | 128 million |
 | Kairos | 53M | 154 million |
 
-- The small Basin has seen a fifth of the smallest published budget and
-  a twentieth of TiRex's. Chronos-3 and Timestral do not state theirs.
+- The small Basin has seen a seventh of the smallest published budget
+  and a thirtieth of TiRex's. Chronos-3 and Timestral do not state theirs.
 - In the published record size matters little: small and large versions
   of one model differ by 0 to 3% on the public benchmarks. Basin's small
   and large versions differ by 5% on the development set and 9% on the
