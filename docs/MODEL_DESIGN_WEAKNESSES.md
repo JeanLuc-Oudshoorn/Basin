@@ -1626,12 +1626,124 @@ development set itself does; no forecast window and no score.
   selection is by the process a case comes from, not by its history
   alone.)
 
-**Version 3 of the development set** (in work): seven more real sources
-(all CC BY 4.0, checked on 11 December) and the four "new sources" join
-the pool; a table is described on the rows before its forecast only; a
-table must have at least as many covariates as the NASA case and the
-case gets exactly that many; how well the end of the history can be
-copied counts in the matching.
+Versions 3 and 4 of the development set, in the next section, were built
+to close these differences.
+
+### Development set versions 3 and 4
+
+Built on 11 December (`src/13_dataset_similarity/development_v3.py` and
+`development_v4.py`; cases in `data/05_benchmarks/development_v3` and
+`development_v4`). The pool is the 57 sources of before, the four "new
+sources" (no longer a set of their own, at the user's wish) and six
+sources added that day (four battery tests, two bearing sets; collection
+`real_add_v1`, licence report of 11 December): 78,847 tables.
+
+How a table is chosen, and what changed against version 2:
+
+- **A NASA case gets a table of its own** (no table twice, the total
+  distance as small as it can be) and every unused table at most 5%
+  farther from it than its own, as before.
+- **The history length is that of the NASA case** (1,936 points for most
+  of the cases with 2,048: a table reaches 2,048 only joined to the piece
+  of the recording before it, and the two pieces rarely share covariates).
+- **Covariates.** A table must have at least as many usable covariates as
+  the NASA case, and the development case gets exactly that many. (All
+  models get the same covariates, on NASA and here: a case carries five
+  at most, a setting of the benchmark. Chronos-3 and Timestral are given
+  them; TimeH2O does not take any.)
+- **The rows of the forecast are no longer described**: a table is
+  described on up to 512 rows before its last 112.
+- **A copy measure counts in the distance**: how well the last 112 points
+  of the history are had by copying an earlier stretch of it (histories
+  of 256 points and more).
+- **Version 4 only: the covariates themselves.** The 56 descriptors
+  describe the target alone. Six figures on what the covariates of a case
+  have to do with its target are added to the distance: how closely they
+  follow it (in level, in their changes, and with the covariate ahead by
+  one to eight steps), how rough they are next to it, and how many are
+  settings with a handful of values.
+- **Version 4 only: the NASA cases with 64 points of history**, which the
+  56 descriptors cannot describe, are matched on eleven figures that 64
+  points do give.
+
+| | NASA | Version 2 | Version 3 | Version 4 |
+|---|---|---|---|---|
+| Cases | 4,985 | 8,067 | 7,403 | 7,686 |
+| NASA cases matched | | 4,686 | 4,682 | 4,981 |
+| Sources | | 54 | 65 | 65 |
+| Cases without covariates | 0.3% | 19% | 0.6% | 0.5% |
+| Cases with five covariates | 40% | 15% | 31% | 32% |
+| History of 64 points | 6% | 0.4% | none | 4.7% |
+| History of 1,936 or 2,048 points | 12.5% | 10.8% | 12.5% | 12.8% |
+| Histories whose end can be copied (copy measure under 0.25; 256 points and more) | 16.7% | | 18.2% | 15.8% |
+| The same in the lap-joint group | 14.9% | | 32.1% | 14.9% |
+| Largest correlation of a covariate with the target, mean | 0.58 | | | 0.55 |
+
+The six new sources hold 430 of the 7,403 tables of version 3 (REBELION
+302), the four former "new sources" 460. The total distance of the NASA
+cases to their own tables fell by under 1% through the new sources: near
+tables were there before; what they add is battery tests for the battery
+groups.
+
+**First scores** (error over naive's as on NASA: the mean per group, the
+geometric mean over the fourteen groups; "median" is the typical case).
+
+| | Version 2 | Version 3 | Version 4 | Version 4, quantiles | Version 4, median |
+|---|---|---|---|---|---|
+| Chronos-3 tiny | 0.7191 | 0.7984 | 0.8132 | 0.7474 | 0.8145 |
+| Timestral-28M | 0.7170 | 0.8060 | 0.8189 | 0.7527 | 0.8155 |
+| Small Basin with the look-up, 89,600 updates | 0.7282 | 0.8189 | 0.8354 | 0.7621 | 0.8430 |
+| Small Basin, current design, 89,600 updates | 0.7434 | 0.8305 | 0.8489 | 0.7741 | 0.8641 |
+| Look-up, 20,000 updates, seed 7 / seed 8 | 0.7420 / 0.7447 | 0.8265 / 0.8305 | 0.8454 / 0.8493 | | |
+| Look-up with first-steps candidates, 20,000 | 0.7414 | 0.8291 | 0.8483 | | |
+| The same with two rule lengths, 20,000 | 0.7414 | 0.8276 | 0.8459 | | |
+| Control, 20,000 | 0.7602 | 0.8397 | 0.8618 | | |
+| Attention backbone, 20,000 | 0.7664 | 0.8432 | 0.8677 | | |
+
+- **The new sets are harder for every model** (0.80 to 0.82 where version
+  2 gave 0.72), and Chronos-3 tiny moves ahead of Timestral-28M.
+- **The small Basin is further behind on them**: 2.7% behind Chronos-3
+  tiny and 2.0% behind Timestral-28M on version 4 (version 2: 1.3% and
+  1.6%), 3.5% on the typical case. Against Chronos-3 tiny the difference
+  is +0.022 (between +0.012 and +0.034 by resampling).
+- **The order of the Basin runs is the same on all three versions**, and
+  so is every conclusion drawn so far: the look-up helps (0.8489 to
+  0.8354 at equal training), attention does not beat RWKV-7, the
+  first-steps candidates leave the headline where it was.
+- The two seeds of the look-up screen differ by 0.004 on versions 3 and 4.
+- A second rule length in the first-steps aid (8 changes beside 32) does
+  nothing: step 1 at 0.467 against 0.458, the scores equal. The trust
+  network deals with short histories without it; the aid keeps one rule.
+
+**A few cases decide a group.** On version 3, the five cases with the
+largest error of the naive forecast hold 88% to 99% of that error in four
+of the fourteen groups (capacitor stress, IGBT, MOSFET, satellite power):
+quiet histories followed by a jump that is thousands of times the usual
+step. There every model scores 1.0 and the group says nothing. The
+typical case does not have this weakness; both are reported from here on.
+
+**Where the small Basin trails on version 4: one group, ten cases.** The
+group of the IGBT cases stands at 0.802 against 0.672 and 0.669, which is
+nearly half of the whole distance to Chronos-3 tiny (a group is one
+fourteenth of the score). Its typical case is level (0.90 against 0.89
+and 0.87); ten of its 340 cases hold the difference. They are test
+programmes that switch between two levels (a zinc coin cell between
+charge and discharge, the hydraulic rig between loads) with a history of
+1,024 points: the published models place the next switch at the right
+step, the small Basin holds the level or drifts.
+
+- This is the weakness the exact repeats show at periods of 600 and
+  more, now in real cases that count: the look-up finds the earlier
+  switch and the trust network does not follow it.
+- A fixed rule (the forecast moved onto the best match where the match is
+  close; the lab of "A fixed rule in place of the trust network") gains
+  more here than on version 2: 0.8354 to 0.8339 with the limit at 0.01
+  and to 0.8278 with the limit at 0.1 (IGBT group 0.802 to 0.732, battery
+  ageing 0.885 to 0.856). On version 2 the looser limit cost the long
+  part 0.008.
+- Whether the published models read the timing of the switch off the
+  history or off the covariates is tested next (the published models
+  without covariates, Basin with and without).
 
 ## How much of the distance is design
 
