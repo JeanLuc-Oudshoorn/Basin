@@ -369,6 +369,36 @@ and machine tools.** Stiehl, T., Leibniz University Hannover (2023). Mendeley
 Data, version 3. <https://doi.org/10.17632/zpxs87bjt8.3>. Licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
+**280 Ah prismatic LFP cell: characterisation and aging data.** Gray, R. and
+Vagg, C. (2026). Zenodo. <https://doi.org/10.5281/zenodo.20813753>. Licensed
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Battery Degradation Dataset - Li Plating And SEI Growth.** Yao, J., Gao,
+Q., Gao, T. and Jiang, B. (2024). Mendeley Data, version 2.
+<https://doi.org/10.17632/m8w8sjk3vm.2>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**SCA bearing dataset.** Lundström, A. and O'Nils, M. (2024). Mendeley Data,
+version 2. <https://doi.org/10.17632/tdn96mkkpt.2>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Only figures per
+vibration snapshot are used.
+
+**Bearing Database.** Soto-Ocampo, C.R., Mera, J.M., Cano-Moreno, J.D. and
+Garcia-Bernardo, J.L., Polytechnic University of Madrid (2020). Zenodo,
+version V1. <https://doi.org/10.5281/zenodo.3898942>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**A dataset on aging and characterization of Samsung INR21700-50E
+lithium-ion cells.** Ponce Alcantara, S., Martin Villalba, C., Rubio
+González, M.A., Sanz, V., Sanchez, G. and Urquia, A. (2026). e-cienciaDatos.
+<https://doi.org/10.21950/GT4LKX>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**UConn-ILCC NMC/Gr Battery Aging Dataset.** Nowacki, B., Schmitt, T.,
+Aquino, P. and Hu, C. (2025). REIL Datasets 2, University of Connecticut.
+<https://digitalcommons.lib.uconn.edu/reil_datasets/2>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Not used unless asked for
 
 These sources are on disk and can be read, but are left out of a collection

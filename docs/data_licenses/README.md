@@ -519,6 +519,63 @@ Checked and not taken:
   gj69dy4pcp), and the LCO cell with thickness readings (Zenodo 14914172,
   looked at before).
 
+### Battery and bearing data, checked on 2026-12-11
+
+A list of 23 candidates from the user was checked on the repositories' own
+records (Zenodo, Mendeley Data, DataCite, the Dataverse of e-cienciaDatos,
+UConn's Digital Commons). None is NASA data or made from it. The data are
+for the development set (version 3), not for training.
+
+Read by `real_data_tables.py` since that day (collection `real_add_v1`,
+4,272 tables); the files lie in `data/00_public/<source name>`:
+
+| Dataset | Where from | Licence | What it is | Source name |
+|---|---|---|---|---|
+| 280 Ah prismatic LFP cell, project TEMPEST | Zenodo 20813753 (86 MB) | CC BY 4.0 | one cell cycled 700 times: voltage, current and two surface temperatures, every second | `tempest_lfp` |
+| Li plating and SEI growth | Mendeley Data m8w8sjk3vm, version 2 (1.4 GB) | CC BY 4.0 | 45 NMC coin cells charged at different rates, about 100 cycles each, every second | `li_plating` |
+| SCA bearing dataset | Mendeley Data tdn96mkkpt, version 2 (0.8 GB) | CC BY 4.0 | bearings of a pulp mill: a vibration snapshot once or a few times a day for months, around a change of bearing | `sca_bearing` |
+| Bearing database of the Polytechnic University of Madrid | Zenodo 3898942 (1.1 GB) | CC BY 4.0 | a roller bearing on a test bench, sound and with defects: three accelerometers | `upm_bearing` |
+| Aging of Samsung INR21700-50E cells, project REBELION | e-cienciaDatos, doi:10.21950/GT4LKX (5.2 GB) | CC BY 4.0 | 160 cells aged under different charge and discharge strategies: a row every 30 seconds | `rebelion` |
+| UConn-ILCC NMC/Gr battery aging | UConn Digital Commons, REIL Datasets 2 (7.8 GB) | CC BY 4.0 (LICENSE.txt of the record) | 44 Panasonic 18650 cells cycled until worn out, every second | `uconn_nmc` |
+
+- **None of the battery sets is NASA's.** The benchmark's battery tables
+  are those of NASA Ames (aging, random walk, HIRF). These four are tests
+  of other laboratories on other cells; their records name the authors
+  (ATTRIBUTIONS.md), among them UNED and UPV in Spain and the University
+  of Connecticut with Honda Research.
+- **The bearing sets are not NASA's either.** The benchmark's bearings are
+  the IMS run-to-failure tests and FEMTO; these are the bearings of a pulp
+  mill and a test bench of the Polytechnic University of Madrid.
+- Of the SCA bearings only figures per snapshot are used (how strong and
+  how peaked the vibration was, the shaft speed); the waveforms have one
+  channel and would give tables without covariates.
+- The UPM record is under CC BY 4.0, not CC0 as the list had it.
+
+Checked and not taken:
+
+- **Already in the collection:** the UCI hydraulic rig (`hydraulic`), the
+  Si IGBT set of the UPC (`igbt_power_cycling`; the article in Scientific
+  Data, s41597-026-09034-w, describes the same record), and Zenodo 6405084
+  of Tongji University and KIT, of which `battery_cycling` reads the third
+  part. Its NCA and NCM parts (580 and 737 MB) are not read; the page of
+  Lemonergy holds values per cycle computed from the NCM part.
+- **No series to forecast:** the LiBforSecUse release (Zenodo 6418665:
+  impedance spectra and capacity check-ups, 5 MB), and Zenodo 17978940,
+  which holds the PDF of an article and no data.
+- **Wrong record:** Zenodo 10321771, given as a bearing set, is a 3D model.
+- **Over the 10 GB limit:** the Panasonic NCR18650B ageing set (Zenodo
+  7896429, 27 GB in 117 files, one per cell, so a part could be fetched),
+  the UConn-ISU LFP set (16.3 GB), and the two multimodal CNC milling sets
+  of KIT (doi:10.35097/hvvwn1kfwf7qt48z and doi:10.35097/vnnu3n9z7ndsnhfd,
+  44.6 and 55.2 GB as one archive each, from a repository that asks for a
+  browser).
+- **Not reachable from here:** the MU-TCM face-milling set (doi:10.48764/3hdp-gf23,
+  CC BY 4.0 by its record; the repository of Mondragon University does not
+  answer from this machine) and the CMT#10-3 IGBT power cycling data (IEEE
+  DataPort, doi:10.21227/zx0k-ky08, CC BY 4.0; the page asks for a login).
+- **Still open:** the F-MOC fatigue data of composites (Mendeley Data
+  4zm6jh8jkd, 9.2 GB, CC BY 4.0): acoustic emission, to be opened first.
+
 ### IND-Eval (stage 12)
 
 IND-Eval as a whole is Apache 2.0 (Cognite). Each source keeps its own

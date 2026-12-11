@@ -167,6 +167,19 @@ HANNOVER_RUNS = 40  # per tool, of its runs as the machine control recorded them
 HANNOVER_FORCE_RUNS = 20  # per tool, of its runs as the dynamometer recorded them
 HANNOVER_FORCE_PIECES = 3  # per such run, from the part in which the tool cuts
 MEX_READ = ("@influx", "@ftl")  # sunlight on the sides, pointing flags
+# Datasets added on 2026-12-11.
+TEMPEST_SECONDS = (
+    60  # one row of the 280 Ah cell's recording (at rest it is read once a minute)
+)
+TEMPEST_PIECES = 80  # of its 114 days
+LI_PLATING_SECONDS = 30  # one row of a coin cell's recording
+LI_PLATING_PIECES = 10  # per coin cell, of its month on the rig
+UPM_PIECES = 6  # per run of the bearing test bench (1.2 million values)
+REBELION_SESSIONS = 6  # per cell, of its sessions on the rig
+REBELION_PIECES = 2  # per session
+UCONN_SECONDS = 10  # one row of a cell's recording
+UCONN_PARTS = 2  # files per cell
+UCONN_PIECES = 6  # per file
 # Partial discharge of paper insulation: the features read per window. Left
 # out: the life labels, and features that are another one in different units
 # (energy and rms next to the variance, statistics of a Fourier transform).
@@ -2478,6 +2491,347 @@ def ind_eval(folder, source, prefix=None):
                 )
 
 
+def _grid_means(clock, values, seconds, lasts=()):
+    """Readings on an uneven clock as rows of `seconds`: the mean of a column, or its last value.
+
+    Returns the rows and where a stretch begins (a row that does not follow
+    on the one before it).
+    """
+    frame = pd.DataFrame(values)
+    grouped = frame.groupby((np.asarray(clock) // seconds).astype(np.int64), sort=True)
+    means = [c for c in frame.columns if c not in lasts]
+    grid = pd.concat([grouped[means].mean(), grouped[list(lasts)].last()], axis=1)[
+        list(frame.columns)
+    ]
+    breaks = np.flatnonzero(np.diff(grid.index.to_numpy()) > 1) + 1
+    return grid.to_numpy(dtype=np.float64), [0, *breaks.tolist(), len(grid)]
+
+
+def _spread_over(edges, most):
+    """(start, stop) of at most `most` pieces of the stretches between `edges`, spread evenly."""
+    whole = [
+        (start + a, start + b)
+        for start, stop in zip(edges[:-1], edges[1:])
+        for a, b in pieces(stop - start)
+    ]
+    if len(whole) > most:
+        chosen = np.linspace(0, len(whole) - 1, most).round().astype(int)
+        whole = [whole[i] for i in chosen]
+    return whole
+
+
+def tempest_lfp(public):
+    """One 280 Ah lithium iron phosphate cell cycled 700 times (project TEMPEST).
+
+    Voltage, current and two surface temperatures, recorded every second
+    while something changes and every 10 or 60 seconds at rest. Put on a grid
+    of one minute, so that a table holds a day and a half: a dozen of the
+    two-hour cycles, or a rest with a reference test. `TEMPEST_PIECES` pieces
+    are taken, spread over the 114 days.
+    """
+    channels = ["cell voltage", "current", "temperature, middle", "temperature, edge"]
+    parts = []
+    with zipfile.ZipFile(public / "tempest_lfp" / "aging.zip") as archive:
+        with archive.open("LIC_aging/LIC_aging_data.csv") as stream:
+            for chunk in pd.read_csv(stream, chunksize=2_000_000):
+                chunk = _numeric(chunk).dropna(subset=["time"])
+                row = (chunk["time"] // TEMPEST_SECONDS).astype(np.int64)
+                grouped = chunk.groupby(row, sort=True)[
+                    ["voltage", "current", "midT", "edgeT"]
+                ]
+                parts.append(
+                    pd.concat([grouped.sum(), grouped.count().add_suffix("_n")], axis=1)
+                )
+    whole = pd.concat(parts).groupby(level=0).sum()
+    names = ["voltage", "current", "midT", "edgeT"]
+    counts = whole[[f"{name}_n" for name in names]].to_numpy(dtype=np.float64)
+    values = whole[names].to_numpy(dtype=np.float64) / np.where(
+        counts > 0, counts, np.nan
+    )
+    breaks = np.flatnonzero(np.diff(whole.index.to_numpy()) > 1) + 1
+    for start, stop in _spread_over([0, *breaks.tolist(), len(values)], TEMPEST_PIECES):
+        yield Stretch("tempest_lfp", f"LIC@{start}", channels, values[start:stop])
+
+
+def li_plating(public):
+    """Forty-five NMC coin cells charged at different rates and discharged, about a hundred times each.
+
+    A file is one cycle of a cell (rest, charge, discharge), recorded every
+    second. The cycles of a cell are put end to end on the clock of the test
+    system and on a grid of 30 seconds, so that a table holds about two
+    cycles. `LI_PLATING_PIECES` pieces are taken per cell, spread over its
+    month on the rig. The counters of charge and energy start again at every
+    step of a cycle.
+    """
+    channels = ["cell voltage", "current", "charge counter", "energy counter"]
+    columns = ["Voltage(V)", "Current(mA)", "Capacity(mAh)", "Energy(mWh)"]
+    with zipfile.ZipFile(public / "li_plating" / "Battery Data.zip") as archive:
+        files = {}
+        for name in archive.namelist():
+            found = re.fullmatch(r"Original Bat Data/bat(\d+)/(\d+)\.csv", name)
+            if found:
+                files.setdefault(int(found.group(1)), []).append(
+                    (int(found.group(2)), name)
+                )
+        for cell in sorted(files):
+            frames = []
+            for _, name in sorted(files[cell]):
+                with archive.open(name) as stream:
+                    frames.append(pd.read_csv(stream, usecols=[*columns, "Realtime"]))
+            frame = pd.concat(frames, ignore_index=True)
+            del frames
+            moment = pd.to_datetime(
+                frame["Realtime"], format="%m/%d/%Y %H:%M:%S", errors="coerce"
+            )
+            keep = moment.notna().to_numpy()
+            clock = (moment[keep] - moment[keep].iloc[0]).dt.total_seconds().to_numpy()
+            values, edges = _grid_means(
+                clock,
+                _numeric(frame.loc[keep, columns]).to_numpy(dtype=np.float64),
+                LI_PLATING_SECONDS,
+                lasts=(2, 3),
+            )
+            del frame
+            for start, stop in _spread_over(edges, LI_PLATING_PIECES):
+                yield Stretch(
+                    "li_plating", f"bat{cell}@{start}", channels, values[start:stop]
+                )
+
+
+def _snapshot_features(raw):
+    """Per vibration snapshot: root mean square, largest value, mean size, kurtosis, crest factor."""
+    rows = []
+    for snapshot in raw:
+        x = np.asarray(snapshot, dtype=np.float64).ravel()
+        x = x - x.mean()
+        rms = float(np.sqrt((x**2).mean()))
+        peak = float(np.abs(x).max())
+        if rms > 0:
+            rows.append(
+                [
+                    rms,
+                    peak,
+                    float(np.abs(x).mean()),
+                    float(((x / rms) ** 4).mean()),
+                    peak / rms,
+                ]
+            )
+        else:
+            rows.append([np.nan] * 5)
+    return np.array(rows)
+
+
+def sca_bearing(public):
+    """Bearings of a pulp mill, each watched for some months before and after it was changed.
+
+    The mill takes a vibration snapshot (8,192 or 16,384 values) once or a few
+    times a day, at one or two places on the machine. Here a row is a
+    snapshot, in the order they were taken: per place how strong the
+    vibration was (root mean square, largest value, mean size) and how peaked
+    (kurtosis, crest factor), and how fast the shaft turned. A case is one
+    stretch: the months in which the fault grows and, after the change of
+    the bearing, the months of normal running. The waveforms themselves are
+    not taken.
+    """
+    from scipy.io import loadmat
+
+    features = (
+        "root mean square",
+        "largest value",
+        "mean size",
+        "kurtosis",
+        "crest factor",
+    )
+    # The repository keeps train.mat and test.mat in a folder per case; here they
+    # lie side by side as <folder>_train.mat and <folder>_test.mat.
+    cases = {}
+    for file in sorted((public / "sca_bearing").glob("*_t*.mat")):
+        cases.setdefault(file.name.split("_")[0], []).append(file)
+    for case, files in sorted(cases.items()):
+        parts, places = [], None
+        for file in files:
+            data = loadmat(file, squeeze_me=True, struct_as_record=False)
+            blocks = {
+                key: value
+                for key, value in data.items()
+                if hasattr(value, "_fieldnames") and "rawData" in value._fieldnames
+            }
+            first = next(iter(blocks.values()))
+            count = len(np.atleast_1d(first.time))
+            blocks = {
+                key: value
+                for key, value in blocks.items()
+                if len(np.atleast_1d(value.time)) == count
+            }
+            parts.append((data.get("id", case), blocks, count))
+            places = set(blocks) if places is None else places & set(blocks)
+        if not places:
+            continue
+        places = sorted(places)
+        rows, moments = [], []
+        for _, blocks, count in parts:
+            columns = [
+                _snapshot_features(
+                    np.atleast_1d(blocks[place].rawData)
+                    if np.asarray(blocks[place].rawData).dtype == object
+                    else np.atleast_2d(blocks[place].rawData)
+                )
+                for place in places
+            ]
+            speed = np.broadcast_to(
+                np.atleast_1d(np.asarray(blocks[places[0]].RPM, dtype=np.float64)),
+                (count,),
+            )
+            rows.append(np.column_stack([*columns, speed]))
+            moments.append(
+                pd.to_datetime(
+                    pd.Series(np.atleast_1d(blocks[places[0]].time).astype(str)),
+                    errors="coerce",
+                ).to_numpy()
+            )
+        values, moments = np.concatenate(rows), np.concatenate(moments)
+        order = np.argsort(moments, kind="stable")
+        channels = [
+            f"vibration {place}, {feature}" for place in places for feature in features
+        ] + ["shaft speed"]
+        yield Stretch("sca_bearing", f"case_{parts[0][0]}", channels, values[order])
+
+
+def upm_bearing(public):
+    """A spherical roller bearing on a test bench, sound and with defects cut into its rollers.
+
+    Three accelerometers, 1.2 million values each per run, at one of three
+    shaft speeds. `UPM_PIECES` pieces of a run are taken, spread over it.
+    """
+    from scipy.io import loadmat
+
+    channels = ["acceleration 1", "acceleration 2", "acceleration 3"]
+    for file in sorted((public / "upm_bearing").glob("*.mat")):
+        data = loadmat(file, squeeze_me=True)
+        values = np.column_stack(
+            [np.asarray(data[f"Rod_{n}"], dtype=np.float64) for n in (1, 2, 3)]
+        )
+        yield from spread_pieces("upm_bearing", file.stem, channels, values, UPM_PIECES)
+
+
+def rebelion(public):
+    """Samsung 21700 cells aged by charging and discharging in different ways (project REBELION).
+
+    The test system writes a row every 30 seconds: current, voltage, power
+    and counters of charge and energy that start again at every step. A file
+    is one session on the rig, some hours to a day of cycles. Of a cell's
+    sessions `REBELION_SESSIONS` are taken, spread over its ageing, and its
+    longest slow discharge or charge (a twentieth of an ampere, two days).
+    """
+    channels = ["current", "cell voltage", "charge counter", "energy counter", "power"]
+    columns = ["Current(A)", "Voltage(V)", "Capacity(Ah)", "Energy(Wh)", "Power(W)"]
+    with zipfile.ZipFile(public / "rebelion" / "dataset_REBELION.zip") as archive:
+        sessions = {}
+        for info in archive.infolist():
+            found = re.fullmatch(
+                r"dataset_REBELION/dataset/Aging/([^/]+)/(Cycles|LowRateChgDchg)/([^/]+)_record\.csv",
+                info.filename,
+            )
+            if found:
+                sessions.setdefault((found.group(1), found.group(2)), []).append(
+                    (found.group(3), info)
+                )
+        for (cell, kind), files in sorted(sessions.items()):
+            files = sorted(files, key=lambda item: item[0])
+            if kind == "Cycles":
+                if len(files) > REBELION_SESSIONS:
+                    chosen = (
+                        np.linspace(0, len(files) - 1, REBELION_SESSIONS)
+                        .round()
+                        .astype(int)
+                    )
+                    files = [files[i] for i in chosen]
+            else:
+                files = [max(files, key=lambda item: item[1].file_size)]
+            for name, info in files:
+                with archive.open(info) as stream:
+                    frame = pd.read_csv(stream, usecols=columns)
+                values = _numeric(frame[columns]).to_numpy(dtype=np.float64)
+                label = name.split(".xlsx")[0].rsplit("_", 1)[-1]
+                for start, stop in pieces(len(values))[:REBELION_PIECES]:
+                    yield Stretch(
+                        "rebelion",
+                        f"{cell}/{kind}/{label}@{start}",
+                        channels,
+                        values[start:stop],
+                    )
+
+
+def uconn_nmc(public):
+    """Forty-four NMC cells (Panasonic 18650) cycled at different rates and depths until worn out.
+
+    The cycler writes voltage, current and a charge counter every second,
+    in several files per cell. Of a cell `UCONN_PARTS` files are read, the
+    first and later ones spread over its life, and put on a grid of 10
+    seconds on the clock of the cycler, so that a table holds some six hours:
+    a handful of cycles. `UCONN_PIECES` pieces are taken per file.
+    """
+    channels = ["cell voltage", "current", "charge counter"]
+    columns = ["Voltage (V)", "Current (A)", "Capacity (Ah)"]
+    when = "Date (yyyy.mm.dd hh.mm.ss)"
+    with zipfile.ZipFile(public / "uconn_nmc" / "cycling_data.zip") as archive:
+        parts = {}
+        for name in archive.namelist():
+            found = re.fullmatch(
+                r"cycling_data/cycling_cell_(\d+)_part(\d+)\.csv", name
+            )
+            if found:
+                parts.setdefault(int(found.group(1)), []).append(
+                    (int(found.group(2)), name)
+                )
+        for cell in sorted(parts):
+            files = sorted(parts[cell])
+            if len(files) > UCONN_PARTS:
+                chosen = np.linspace(0, len(files) - 1, UCONN_PARTS).round().astype(int)
+                files = [files[i] for i in chosen]
+            for number, name in files:
+                grids, start = [], None
+                with archive.open(name) as stream:
+                    for chunk in pd.read_csv(
+                        stream, usecols=[when, *columns], chunksize=2_000_000
+                    ):
+                        moment = pd.to_datetime(
+                            chunk[when], format="%Y-%m-%d %H:%M:%S", errors="coerce"
+                        )
+                        chunk = chunk[moment.notna().to_numpy()]
+                        moment = moment.dropna()
+                        if start is None:
+                            start = moment.iloc[0]
+                        row = (
+                            ((moment - start).dt.total_seconds() // UCONN_SECONDS)
+                            .astype(np.int64)
+                            .to_numpy()
+                        )
+                        grouped = _numeric(chunk[columns]).groupby(row, sort=True)
+                        grids.append(
+                            pd.concat(
+                                [
+                                    grouped[columns[:2]].mean(),
+                                    grouped[columns[2:]].last(),
+                                ],
+                                axis=1,
+                            )
+                        )
+                grid = pd.concat(grids)
+                grid = grid[~grid.index.duplicated(keep="last")].sort_index()
+                values = grid.to_numpy(dtype=np.float64)
+                breaks = np.flatnonzero(np.diff(grid.index.to_numpy()) > 1) + 1
+                for a, b in _spread_over(
+                    [0, *breaks.tolist(), len(values)], UCONN_PIECES
+                ):
+                    yield Stretch(
+                        "uconn_nmc",
+                        f"cell{cell:02d}_part{number}@{a}",
+                        channels,
+                        values[a:b],
+                    )
+
+
 def sources(public=None, ind_eval_folder=None, caster_folder=None):
     """Name -> function that yields the stretches of a source."""
     public = Path(public or ROOT / PUBLIC)
@@ -2525,6 +2879,12 @@ def sources(public=None, ind_eval_folder=None, caster_folder=None):
         "cnc_changeovers": lambda: cnc_changeovers(public),
         "paderborn_bearing": lambda: paderborn_bearing(public),
         "hannover_milling": lambda: hannover_milling(public),
+        "tempest_lfp": lambda: tempest_lfp(public),
+        "li_plating": lambda: li_plating(public),
+        "sca_bearing": lambda: sca_bearing(public),
+        "upm_bearing": lambda: upm_bearing(public),
+        "rebelion": lambda: rebelion(public),
+        "uconn_nmc": lambda: uconn_nmc(public),
         "metropt2": lambda: metropt2(public),
         "aventa_turbine": lambda: aventa_turbine(public),
         "refinery_compressor": lambda: refinery_compressor(public),
