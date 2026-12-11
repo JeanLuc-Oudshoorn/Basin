@@ -1616,19 +1616,22 @@ development set itself does; no forecast window and no score.
 - Long histories are no longer short of their share since version 2. The
   shortest histories are: the turbofan cases of 64 points have next to no
   counterpart.
-- Two faults of the selection itself were found on the way. A real table
-  was described on its latest 512 rows whatever the length of the NASA
-  case it was compared with (the fault of the first corpus analysis
-  above). And those 512 rows include the 112 rows that the development
-  case then asks the models to forecast, while of a NASA case only the
-  history was read.
+- One fault of the selection itself was found on the way: a real table
+  was described on its latest 512 rows, which include the 112 rows that
+  the development case then asks the models to forecast, while of a NASA
+  case only rows before the forecast were read. (A second fault was
+  suspected and is not one: a NASA case is described on up to 512 rows of
+  its table before the forecast, also where the history the models get
+  is 128 points, so both sides are described at the same length. The
+  selection is by the process a case comes from, not by its history
+  alone.)
 
 **Version 3 of the development set** (in work): seven more real sources
 (all CC BY 4.0, checked on 11 December) and the four "new sources" join
-the pool; every candidate case is described on its own history at the
-length of the NASA case it is compared with; a table must have at least
-as many covariates as the NASA case and the case gets exactly that many;
-how well the end of the history can be copied counts in the matching.
+the pool; a table is described on the rows before its forecast only; a
+table must have at least as many covariates as the NASA case and the
+case gets exactly that many; how well the end of the history can be
+copied counts in the matching.
 
 ## How much of the distance is design
 
