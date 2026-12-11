@@ -947,10 +947,23 @@ it copied no better than the control. It does not settle the question:
 - Chronos-3 tiny and Timestral-28M are attention models of this size and
   copy at 0.04 to 0.1, so the kind of layer can do it.
 
-Queued on 11 December: 14 attention blocks with the present head on every
-origin, 20,000 updates (`scr_at`). It differs from the control in the
-backbone only. Agreed with the user: if it does not beat the control, the
-work stays with RWKV-7 and the look-up.
+**The clean trial** (11 December, `scr_at`): 14 attention blocks with the
+present head on every origin, 20,000 updates, 31.8 million parameters. It
+differs from the control in the backbone only.
+
+| Screen of 20,000 updates | Development set v2 | Long part | New sources | Exact repeats 150 / 300 / 450 / 600 |
+|---|---|---|---|---|
+| Control: RWKV-7 backbone | 0.7602 | 0.7874 | 0.8574 | 0.410 / 0.557 / 0.792 / 0.878 |
+| Attention backbone | 0.7664 | 0.8276 | 0.8675 | 0.365 / 0.527 / 0.735 / 0.864 |
+
+- **Attention does not beat RWKV-7 here**: 0.006 behind on the development
+  set, 0.040 on the long part, 0.010 on the new sources. It copies a
+  little better at short periods and still hardly at all.
+- An update took less time (about 130 ms against 165 to 200 ms).
+- As agreed with the user, the work stays with RWKV-7 and the look-up.
+  What the trial does not show: how attention blocks of the published
+  kind would do after a long training; one run of 20,000 updates with
+  plain blocks is what was tried.
 
 ### What counts as a fair design
 
@@ -960,9 +973,9 @@ provided that Basin does not become much larger than the models it is
 compared with and a forecast does not become dramatically slower than
 theirs (the scale of TimeH2O, about six passes and 200 ms, is too slow).
 Every candidate is therefore reported with its parameters and its time per
-forecast. For the look-up: 0.23 million parameters on 30.9 million; the
-time per forecast is not measured yet (the look-up runs in the fast
-forecasting path, as one pass).
+forecast. For the look-up: 0.23 million parameters on 30.9 million, and
+1.6 ms on a forecast of 3 to 3.5 ms (the table further down); the two
+small published models take 23 to 32 ms.
 
 ### The error by forecast step at small size
 
@@ -1077,6 +1090,124 @@ checked on all 8,067 cases, and **it does not hold**:
   chosen (correlation 0.39 against 0.42 to 0.43). That is the same small
   distance at every step that the table by forecast step shows, and no
   single kind of case explains it.
+
+### Time per forecast and the mirror average at small size
+
+Measured on 11 December (`time_run.py`): one request at a time on the GPU
+of this computer, 120 requests after 20 to warm up, the median. Each model
+as its package runs it by default: the published models with their mirror
+pass, Basin with its compiled kernels and replayed CUDA graphs.
+
+| Model | History of 256 points | History of 1,024 points |
+|---|---|---|
+| Small Basin, current design | 3.0 ms | 3.5 ms |
+| Small Basin with the look-up | 4.5 ms | 5.2 ms |
+| Chronos-3 tiny | 23.7 ms | 23.4 ms |
+| Timestral-28M | 27.7 ms | 32.4 ms |
+
+- The look-up adds about 1.6 ms to a forecast.
+- Basin with the look-up is about five times faster per forecast than
+  the two small published models. By the rule on fair designs there is
+  room for a second pass and more.
+
+The run with the look-up at 89,600 updates, averaged with its forecast of
+the mirrored series (`mirror_run.sh`; a second pass):
+
+| | Development set v2 | Long part | New sources |
+|---|---|---|---|
+| One pass | 0.7282 | 0.6927 | 0.7891 |
+| With the mirror average | 0.7270 | 0.6897 | 0.7885 |
+| Chronos-3 tiny | 0.7191 | 0.6697 | 0.7710 |
+| Timestral-28M | 0.7170 | 0.6865 | 0.7672 |
+
+- The mirror average gains 0.001 on the development set, 0.003 on the
+  long part and 0.001 on the new sources, as it did for the large Basin.
+  Small, and it comes at no cost in training.
+
+### Is it the matching rule or the trust in it? (cycles of 750 to 1,200 steps)
+
+Tested on 11 December (`rule_drift_lab.py`): the copy of the best match
+alone as the forecast, with the matching rule as set by hand and as the
+training left it. Exact repeats, 1,936 points of history.
+
+| Period | 150 | 300 | 450 | 600 | 750 | 900 | 1050 | 1200 |
+|---|---|---|---|---|---|---|---|---|
+| Best match alone, rule as set by hand | 0.017 | 0.022 | 0.037 | 0.048 | 0.040 | 0.047 | 0.074 | 0.057 |
+| Best match alone, rule after 89,600 updates | 0.017 | 0.022 | 0.037 | 0.047 | 0.040 | 0.051 | 0.071 | 0.056 |
+| The trained model | 0.025 | 0.076 | 0.117 | 0.116 | 0.195 | 0.349 | 0.500 | 0.644 |
+| Chronos-3 tiny | 0.035 | 0.039 | 0.099 | 0.076 | 0.085 | 0.140 | 0.408 | 0.202 |
+| Timestral-28M | 0.042 | 0.049 | 0.067 | 0.115 | 0.116 | 0.126 | 0.506 | 0.613 |
+
+- **The trained rule still finds the right stretch at every period up to
+  1,200**, as exactly as the hand-set rule. The large change in its
+  weights (most weight on the last 64 steps) cost nothing here.
+- **What is lost is lost in the network that decides how far to trust the
+  copy**: 0.20 to 0.64 where the copy alone gives 0.04 to 0.07.
+- A second, fixed matching rule beside the learned one would therefore
+  not help.
+- The corpus has few tables that repeat over such lengths (20,000 plain
+  cycles with a period up to 1,000 rows and 15,000 long cycles, under 2%
+  of 1.87 million tables), and the look-up is trained on a quarter of the
+  origins. Whether more of them opens the trust is tested next: a screen
+  in which the cycle tables count five times, and one with the look-up on
+  half the origins.
+
+### Would a self-check of the look-up pay on real cases? (lab, nothing trained)
+
+Tested on 11 December (`self_check_lab.py`) on the 5,436 development
+cases with at least 256 points of history. The copy of the best match is
+made twice: at the end of the history (scored on the truth) and 112 steps
+earlier (scored on the end of the history, the "self-check"). The trained
+model is the run with the look-up at 89,600 updates. Errors are over
+naive's, per case, cut at 3.
+
+| Self-check (copy error over naive on the end of the history) | Cases | Copy alone, mean | Trained model, mean | Copy better than the model |
+|---|---|---|---|---|
+| under 0.1 | 528 | 0.095 | 0.112 | 31% |
+| 0.1 to 0.2 | 136 | 0.431 | 0.366 | 26% |
+| 0.2 to 0.5 | 490 | 0.81 | 0.59 | 20% |
+| 0.5 and over | 4,282 | 1.25 | 0.89 | 14% |
+
+- The self-check does say when the copy is good (rank correlation 0.49
+  with how good the copy really is).
+- **But where it says so, the trained model is already about as good as
+  the copy** (0.112 against 0.095). Taking the copy whenever the self-check
+  is under 0.1 moves the mean error of all cases from 0.7750 to 0.7733,
+  the long part from 0.8242 to 0.8203 and histories of 1,024 points and
+  more from 0.7858 to 0.7801.
+- **So on real cases the caution of the trust network costs little**: at
+  most 0.002 overall and 0.004 to 0.006 on long histories. The large loss
+  on exact repeats of 750 steps and more has no counterpart of that size
+  in the development set.
+- A self-check built into the look-up is worth at most a few thousandths.
+  It stays on the list as a small item, behind the training data.
+
+### What the small runs are trained on
+
+The corpus of 9 December (`data/01_generated/2026-12-09`), counted from
+the manifest of the processed tables: 1,874,037 tables, all generated.
+
+| Kind | Tables |
+|---|---|
+| Main generator | 1,499,999 |
+| Copies of those: sign inverted | 75,162 |
+| Copies: coarser sampling | 40,414 |
+| Copies: block mean, minimum, maximum | 40,462 |
+| One-way processes | 60,000 |
+| Level shifts | 60,000 |
+| Fast cycles | 60,000 |
+| Basic cycles | 20,000 |
+| Long cycles | 15,000 |
+| Basic steps, slopes, flat lines | 3,000 |
+
+- Rows per table: median 1,969, a quarter under 975, a tenth under 441,
+  none over 2,056.
+- Variables per table: one in 17%, two in 24%, three in 25%, four or more
+  in 34%.
+- The small runner can now leave kinds out, keep a share of the tables or
+  count kinds several times (`drop=`, `share=`, `repeat=` in the variant
+  string), so a change to the corpus can be screened without making new
+  tables.
 
 ## How much of the distance is design
 

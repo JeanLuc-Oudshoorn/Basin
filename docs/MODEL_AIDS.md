@@ -38,11 +38,18 @@ a forecast does not become dramatically slower.
 
 | | Parameters | Added time per training update | Time per forecast |
 |---|---|---|---|
-| Small Basin without aids | 30.9 million | | to be measured (queued) |
-| + look-up of the history | + 0.23 million | + about a fifth | to be measured (queued) |
+| Small Basin without aids | 30.9 million | | 3.0 to 3.5 ms |
+| + look-up of the history | + 0.23 million | + about a fifth | 4.5 to 5.2 ms |
 | + first-steps rule | + 0.02 million | being measured in the screen | to be measured |
-| Timestral-28M | 28 million | | to be measured (queued) |
-| Chronos-3 tiny | about 25 million | | to be measured (queued) |
+| Timestral-28M | 28 million | | 28 to 32 ms |
+| Chronos-3 tiny | about 25 million | | 23 to 24 ms |
+
+Time per forecast: one request at a time on this computer's GPU, histories
+of 256 and 1,024 points, the median of 120 requests, each model as its
+package runs it by default (the published models with their mirror pass,
+Basin with its compiled kernels). Basin with the look-up is about five
+times faster per forecast than the two published models, so there is room
+for a second pass.
 
 ## Aid 1: the look-up of the history
 
@@ -124,6 +131,11 @@ taking the best match alone as the forecast, with no trust network
   caution. This reading fits the numbers but is not proven; the test is to
   train with more such tables.
 - **So the next step is training data, not a change to the mechanism.**
+- **On real cases this caution costs little.** A test on 5,436 real
+  development cases showed that where copying is clearly right, the
+  trained model already forecasts about as well as the copy. The large
+  loss shows on made-up exact repeats, not in the development set, so
+  fixing it is worth a few thousandths there at most.
 
 **Would a longer history help?** For the series themselves, yes: with
 4,096 points a cycle of 1,000 shows four times, and trusting it is easy.
@@ -193,10 +205,10 @@ short.
 
 | Weakness | Possible aid | Evidence | What I expect |
 |---|---|---|---|
-| A long cycle is found and not trusted | Let the look-up check itself: ask "would copying have forecast the last 112 steps of the history correctly?" and give the answer to the trust network | The rule finds the place (table above); the trust is what fails. Not yet tested whether this check separates good matches from coincidences on real cases | Good chance on cycles. Unknown size on real cases. A test without training comes first |
+| A long cycle is found and not trusted | Let the look-up check itself: ask "would copying have forecast the last 112 steps of the history correctly?" and give the answer to the trust network | Tested without training on 5,436 real cases: the check does say when the copy is good, but there the trained model is already about as good as the copy | At most 0.002 on the development set and 0.004 to 0.006 on long histories. A small item |
 | The same | Train the trust network on more examples: run the look-up on half the forecast origins in training instead of a quarter | The trust network is the weak half and sees a quarter of the examples | Modest gain, at the price of more training time |
 | First steps | Aid 2 | Above | Small gain on the score, clear gain at steps 1 to 4 |
-| Forecast noise | Average with the forecast of the mirrored series, as both published models do | On the large Basin it gave 0.001 to 0.002; costs a second pass | Small and nearly certain. Queued for the small model |
+| Forecast noise | Average with the forecast of the mirrored series, as both published models do | Measured on the small model: 0.7282 to 0.7270 on the development set, 0.6927 to 0.6897 on long histories; costs a second pass, which the time budget allows | Small and certain. To be switched on in the final model |
 | Uncertainty bands | Width of the band from how well the two rules fitted the history | The quantile score is 2% behind Timestral-28M where the point score is 1.6% behind, so the bands are slightly worse than the middle | Small. Not started |
 
 Checked and dropped, so that they are not tried again:
@@ -235,8 +247,9 @@ made on 9 December for the third round: 1.87 million tables.
 - Tables in which an irregular stretch longer than the forecast comes
   again ("repeating programmes") were the one kind that improved a
   published model on real cases in a short fine-tune (long histories
-  -0.050, new sources -0.022). The corpus above was made without that
-  kind. Standard tables without it made the copying of programmes worse.
+  -0.050, new sources -0.022). The corpus above has few tables that
+  repeat: 20,000 plain cycles and 15,000 long cycles, under 2% together.
+  Standard tables without them made the copying of programmes worse.
 - No other kind could be told from another on the development set as a
   whole.
 - Real tables improve the sources they come from and hardly carry over to
@@ -252,8 +265,9 @@ told from chance.
 
 First candidates, in order of evidence:
 
-1. Add repeating programmes (5 to 10% of the corpus), with cycles up to
-   about 1,800 steps and repeats that are not exact.
+1. Raise the share of repeating tables from 2% to about 9%. First by
+   counting the present ones five times, which needs no new data. If that
+   helps, by generating new ones with repeats that are not exact.
 2. Run the look-up on more forecast origins in training.
 3. Leave out one kind at a time (the copies first: 8% of the corpus) to
    find what is waste.
