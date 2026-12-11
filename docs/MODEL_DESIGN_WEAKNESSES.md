@@ -654,6 +654,109 @@ four hours and three quarters of training.
   designs differ on it by a factor of ten, on the development set by a few
   percent.
 
+### The small published models on exact repeats
+
+Measured on 11 December (error over naive's, 1,936 points of history).
+
+| Model | Period 150 | 300 | 450 | 600 | 750 | 900 |
+|---|---|---|---|---|---|---|
+| Chronos-3 tiny | 0.035 | 0.039 | 0.099 | 0.076 | 0.085 | 0.140 |
+| Timestral-28M | 0.042 | 0.049 | 0.067 | 0.115 | 0.116 | 0.126 |
+| Basin 221M, round 2 | 0.089 | 0.089 | 0.116 | 0.124 | 0.108 | 0.123 |
+| Basin small, current design | 0.237 | 0.377 | 0.601 | 0.632 | 0.796 | 0.747 |
+
+The small published models copy five to eight times better than the small
+Basin. A width of 384 does not stop them. The 221M Basin stands level with
+them from a period of 450 on and behind them at 150 and 300.
+
+### Where the small Basin trails
+
+Error over naive's per real source of development set version 2, for the
+sources with the largest distance to Chronos-3 tiny (20 cases or more).
+
+| Source | Cases | Basin small | Chronos-3 tiny | Timestral-28M | Basin 221M |
+|---|---|---|---|---|---|
+| Hydraulic rig | 239 | 0.993 | 0.865 | 0.892 | 0.790 |
+| ESA missions | 128 | 0.608 | 0.499 | 0.511 | 0.599 |
+| Fuel cell air system | 468 | 0.890 | 0.793 | 0.815 | 0.840 |
+| Boiler | 73 | 0.872 | 0.777 | 0.807 | 0.796 |
+| Rolling mill | 49 | 0.785 | 0.694 | 0.790 | 0.813 |
+| Gas sensor array | 40 | 0.886 | 0.822 | 0.858 | 0.883 |
+| Building meters | 164 | 0.569 | 0.507 | 0.506 | 0.524 |
+| Arc welding | 138 | 0.730 | 0.675 | 0.754 | 0.659 |
+| Electricity | 310 | 0.645 | 0.592 | 0.595 | 0.559 |
+
+- Of the 45 sources with 20 cases or more, the small Basin is 0.02 or more
+  behind Chronos-3 tiny on 17, within 0.02 on 19 and 0.02 or more ahead on
+  nine (filter clogging 0.53 against 0.68, cryogenics plant 0.81 against
+  0.86).
+- On the hydraulic rig the cases are noisy flows with a fast swing of
+  about eight steps. Chronos-3 tiny continues the swing; the small Basin
+  forecasts a nearly flat line and scores as naive does.
+- The 221M Basin is ahead of Chronos-3 tiny on the hydraulic rig, arc
+  welding and electricity. With more parameters and far more training the
+  same design does continue these patterns.
+
+### Screens of 20,000 updates
+
+A screen is a run of 20,000 updates (a little over an hour, 1.28 million
+tables seen) with the same checks as a full run. Each design had one run.
+
+| Design | Parameters | Development set v2 | Long part | New sources | Exact repeats 150 / 300 / 450 / 600 |
+|---|---|---|---|---|---|
+| Current design (12 RWKV blocks) | 30.9M | 0.7602 | 0.7874 | 0.8574 | 0.410 / 0.557 / 0.792 / 0.878 |
+| 9 RWKV blocks with a query decoder | 28.9M | 0.7844 | 0.8252 | 0.8650 | 0.407 / 0.593 / 0.835 / 0.920 |
+| 11 attention blocks with a query decoder | 29.4M | 0.8566 | 0.8637 | 0.8963 | 0.560 / 0.610 / 0.881 / 0.972 |
+| Current design, 89,600 updates (above) | 30.9M | 0.7434 | 0.7402 | 0.8253 | 0.237 / 0.377 / 0.601 / 0.632 |
+
+The query decoder: after the backbone, one query per future patch (the
+state at the origin plus a learned vector per lead) attends to the history
+up to the origin through three layers, and a head maps each query to its
+patch. It was trained on a random quarter of the origins of each batch,
+because every origin has seven queries.
+
+- **At equal training the current design is ahead of both decoder
+  designs**: by 0.024 on the development set and 0.038 on the long part
+  against the RWKV backbone with the decoder.
+- **The RWKV backbone is ahead of plain attention blocks** under the same
+  decoder, by 0.07 on the development set. One run each, and the attention
+  blocks are mine, not a tuned transformer.
+- The decoder did not copy better after 20,000 updates. On a toy of exact
+  repeats on the CPU (the same model code, width 192) it did: error 0.21 /
+  0.11 / 0.09 by period against 0.43 / 0.18 / 0.14 for the direct head
+  after 3,000 steps.
+- A reason the decoder trails that is not about the idea: it was
+  supervised on a quarter of the origins, the current head on all. A
+  variant that keeps the direct head on every origin and lets the queries
+  add a correction is written and not yet run.
+- **More training helps the current design at this size**: 4.5 times the
+  updates took 0.017 off the development set and 0.047 off the long part.
+
+### The training of these runs next to published ones
+
+From the papers of the models, as read on 11 December (not re-checked;
+windows = steps times batch size).
+
+| Model | Parameters | Training windows |
+|---|---|---|
+| Basin small, full run | 31M | 5.7 million tables (89,600 updates of 64) |
+| Basin 221M, round 2 | 221M | up to 48 million tables (6.0 million updates of up to 8) |
+| Moirai 2.0 small | 11M | 26 million |
+| Chronos (T5) mini and small | 20M, 46M | 51 million |
+| TiRex | 35M | 128 million |
+| Kairos | 53M | 154 million |
+
+- The small Basin has seen a fifth of the smallest published budget and
+  a twentieth of TiRex's. Chronos-3 and Timestral do not state theirs.
+- In the published record size matters little: small and large versions
+  of one model differ by 0 to 3% on the public benchmarks. Basin's small
+  and large versions differ by 5% on the development set and 9% on the
+  long part, and the large one had up to eight times the tables.
+- One training step of the small Basin costs 170 ms for 24,576 patch
+  tokens, and the time grows with the tokens, so a larger batch buys no
+  tables per hour. Gradient checkpointing costs a fifth of the time but
+  without it one batch needs more than the 11 GiB allowed.
+
 ## How much of the distance is design
 
 An estimate, not a measurement.
