@@ -1036,6 +1036,48 @@ at single steps, same units.
   steps are 7% of the horizon and carry the smallest errors); the gain is
   in the short horizon.
 
+### What is left after the look-up: a look at the cases, and a check on trends
+
+Looked at on 11 December, for the run with the look-up at 89,600 updates
+(`plot_source_v2.py`, `trend_lab.py`).
+
+The 20 cases of a source where the model trails Chronos-3 tiny most were
+plotted for the fuel cell air system, electricity and the ESA missions.
+In the fuel cell air system those 20 cases hold the whole distance of the
+source (468 cases). What they show:
+
+- A ramp at the end of the history that the model lets level off, while
+  the truth and the published models go on.
+- A forecast that starts beside the last value after a large excursion
+  earlier in the history (a pulse ten times the present level).
+- Daily load cycles with a history of 128 points, little more than one
+  cycle: the published models draw the coming dip at its full depth, the
+  small Basin draws it shallower.
+- Saw-tooth series: the reset is drawn as a hump.
+
+The first of these looked like a rule ("Basin damps trends"), so it was
+checked on all 8,067 cases, and **it does not hold**:
+
+| | Small Basin with the look-up | Chronos-3 tiny | Timestral-28M |
+|---|---|---|---|
+| Movement from the last value to steps 97-112, median size (truth: 1.95 mean steps) | 1.38 | 1.46 | 1.36 |
+| Same direction as the truth | 78.4% | 79.5% | 79.3% |
+| Correlation of that movement with the truth | 0.39 | 0.43 | 0.42 |
+| On 683 cases whose last 128 steps are a clear ramp: share of the straight line the forecast follows (truth: 0.69) | 0.72 | 0.65 | 0.73 |
+| The same cases, error over the naive forecast | 0.559 | 0.555 | 0.530 |
+
+- The small Basin moves as far from the last value as the published
+  models do, and on clear ramps it follows the line as far as they do.
+- Adding a share of the straight line through the last 64 or 256 steps to
+  a forecast makes every model worse, Basin included (error over naive
+  0.733 to 0.794 at a quarter of the line through 256 steps).
+- **So an aid that continues trends is not worth building.** The cases in
+  the plots are the tail of a distribution, not a habit.
+- What does differ is how well the size and direction of the movement are
+  chosen (correlation 0.39 against 0.42 to 0.43). That is the same small
+  distance at every step that the table by forecast step shows, and no
+  single kind of case explains it.
+
 ## How much of the distance is design
 
 An estimate, not a measurement.
