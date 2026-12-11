@@ -1209,6 +1209,140 @@ the manifest of the processed tables: 1,874,037 tables, all generated.
   string), so a change to the corpus can be screened without making new
   tables.
 
+### Where the training corpus does not reach the development cases
+
+Measured on 11 December (`corpus_describe.py`, `corpus_cover.py`,
+`corpus_far.py`). A random sample of 11,844 corpus tables was described by
+the 56 descriptors (outcome, latest 512 rows) and set against the 7,164
+development cases of version 2 that have descriptors (the long part has
+none), on the scale of `ANNEALING_VS_NASA.md`. The model is the run with
+the look-up at 89,600 updates; "references" is the mean of Chronos-3 tiny
+and Timestral-28M.
+
+Yardstick: a development case lies 2.64 (median) from the nearest case of
+another source, and 90% lie within 4.08. To the corpus sample the nearest
+table lies at 2.73 (median); 47% of the cases have a table within the
+yardstick and 14% have none within 4.08. The sample is 1 in 158 of the
+corpus, so in the whole corpus the nearest table lies closer than this;
+the comparison between cases stands.
+
+| Distance of a case to the corpus (fifth nearest table) | Cases | Small Basin | References | Behind | Share of the whole distance |
+|---|---|---|---|---|---|
+| 0.64 to 2.19 (nearest fifth) | 1,433 | 0.997 | 0.996 | 0.000 | 3% |
+| 2.19 to 3.04 | 1,433 | 0.979 | 0.978 | 0.001 | 12% |
+| 3.04 to 3.69 | 1,432 | 0.760 | 0.755 | 0.006 | 5% |
+| 3.69 to 4.40 | 1,433 | 0.943 | 0.939 | 0.004 | 15% |
+| 4.40 to 5.02 | 716 | 0.975 | 0.970 | 0.005 | 24% |
+| 5.02 to 8.59 (farthest tenth) | 717 | 0.942 | 0.923 | 0.018 | 41% |
+
+- **The tenth of the cases farthest from the corpus holds 41% of the
+  distance to the published models, the farthest fifth 64%.** Where the
+  corpus is near, the small Basin is level with them.
+- The farthest tenth is mostly battery tests (NMC pouch cells, battery
+  cycling, battery packs, grid battery: 237 of 717 cases), with the
+  Polito bearing, MetroPT-2 and 29 fuel cell cases. NMC pouch cells, the
+  fuel cell and MetroPT-2 hold most of the distance within it.
+- What sets these cases apart from their nearest corpus tables: most of
+  the variance sits in cycles of 16 to 128 points (median share 0.88
+  against 0.27 in the corpus) and none in slower movement (0.00 against
+  0.45), more time resting at the highest value, more curvature. That is
+  the picture of a test protocol: charge, rest, discharge, with ramps and
+  settling curves between holds.
+- Over the sources the relation is weak (rank correlation 0.19 between
+  the distance of a source to the corpus and its distance behind the
+  references). The fuel cell air system and the ESA missions lie near the
+  corpus and are the two sources furthest behind. So reach is one cause,
+  not the only one.
+
+The kinds of the corpus, by how near they lie to any development case:
+
+| Kind | Share of the corpus | Within the yardstick of a case | Farther than 4.08 from every case |
+|---|---|---|---|
+| Main generator | 80% | 27% | 29% |
+| One-way processes | 3% | 46% | 23% |
+| Sign-inverted, coarse and block copies | 9% | 25 to 28% | 30 to 31% |
+| Long cycles | 1% | 26% | 41% |
+| Level shifts | 3% | 19% | 37% |
+| Basic cycles | 1% | 9% | 61% |
+| Fast cycles | 3% | 6% | 56% |
+
+- **One-way processes are the kind nearest to the development cases**, and
+  they are 3% of the corpus.
+- Fast cycles and basic cycles lie far from nearly every case. They were
+  added for a faculty (continuing a fast swing, copying a repeat), not for
+  likeness, so this alone does not make them waste; the screens that leave
+  kinds out decide that.
+- The copies lie where the main generator lies.
+
+### The distance by how predictable a case is
+
+All 8,067 cases, grouped by the mean error over naive of the two published
+models (`plot_predictable.py`).
+
+| Error of the published models over naive | Cases | Small Basin | References | Small Basin higher by | Share of the net distance |
+|---|---|---|---|---|---|
+| under 0.1 | 636 | 0.087 | 0.050 | 75% | 18% |
+| 0.1 to 0.25 | 477 | 0.261 | 0.171 | 53% | 39% |
+| 0.25 to 0.5 | 1,073 | 0.431 | 0.366 | 18% | 28% |
+| 0.5 to 0.75 | 1,486 | 0.706 | 0.628 | 12% | 32% |
+| 0.75 to 0.9 | 1,268 | 0.882 | 0.834 | 6% | 22% |
+| 0.9 to 1.1 | 2,116 | 1.000 | 1.000 | 0% | 20% |
+| over 1.1 | 961 | 1.502 | 1.644 | -9% | -59% |
+
+- **The 1,113 cases that the published models forecast almost exactly
+  (14% of the cases) hold 57% of the net distance.** There the error of
+  the small Basin is one and a half to one and three quarters times
+  theirs.
+- The look-up halved the share of the first group (36% without it, 18%
+  with it); the second group did not move (39% both times).
+- Where the published models do worse than naive, the small Basin is
+  ahead of them (its guardrails).
+- In the second group the leading sources are NMC pouch cells (27% of the
+  distance of the group), the 3W wells (20%), grid battery (10%), the
+  hydraulic rig (9%) and MetroPT-2 (8%). Plotted, the cases are settling
+  curves after a switch, a straight ramp that began some tens of steps
+  before the end of a short history, and programmes of steps. The
+  published models continue the curve or the line to the end of the
+  forecast; the small Basin starts right and then wanders, levels off, or
+  draws a noisy line.
+- So the largest single piece of what is left is **smooth, deterministic
+  stretches continued exactly**, on short and long histories alike (a
+  quarter of the distance of the group lies in histories of 128 points).
+
+### The fitted rule over the whole forecast (lab; dropped)
+
+The same cases suggested giving the rule of the first-steps aid the whole
+forecast, since a rule on the last 32 changes continues a straight ramp
+and a settling curve exactly. Tested without training (`ar_long_lab.py`),
+grouped by how much of the changes the rule explains on the history
+(error over naive, mean over cases, cut at 3):
+
+| Rule explains | Cases | Small Basin | Chronos-3 tiny | Timestral-28M | Rule, 112 steps |
+|---|---|---|---|---|---|
+| under 20% | 977 | 0.932 | 0.902 | 0.864 | 1.374 |
+| 20 to 80% | 5,377 | 0.85 | 0.83 | 0.82 | 1.07 |
+| 80 to 95% | 1,109 | 0.57 | 0.55 | 0.54 | 0.71 |
+| 95 to 99% | 367 | 0.555 | 0.530 | 0.495 | 0.770 |
+| 99% and more | 187 | 0.64 | 0.58 | 0.57 | 0.87 |
+
+- **The rule rolled out over 112 steps is worse than the small Basin in
+  every group**, also where it explains nearly everything. A rule fitted
+  to one step ahead drifts when fed its own output.
+- In the cases it explains to 99% the small Basin is far behind at steps
+  1 to 16 (median error 1.17 against 0.72 and 0.74 for the published
+  models; the rule 0.81), which is what the first-steps aid offers the
+  rule for. Beyond that the rule has nothing to give.
+- The rule stays limited to the first 32 steps. Continuing smooth
+  stretches over the whole forecast has to come from the network, that
+  is, from training tables.
+
+**What follows for the training data.** Two screens were added to the
+queue of the night: the one-way processes counted four times (3% to 11%
+of the corpus) and the cycle tables counted five times (2% to 9%). If the
+first helps on the predictable cases, the next step is a generator kind
+for test protocols: holds, ramps and settling curves in a repeating
+programme, the pattern of the battery sources.
+
 ## How much of the distance is design
 
 An estimate, not a measurement.
