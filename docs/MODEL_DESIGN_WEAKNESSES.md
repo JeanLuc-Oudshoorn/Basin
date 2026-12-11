@@ -757,6 +757,87 @@ windows = steps times batch size).
   tables per hour. Gradient checkpointing costs a fifth of the time but
   without it one batch needs more than the 11 GiB allowed.
 
+### A look-up of the history beside the head
+
+Tried on 11 December. The head keeps its forecast, and a second path
+reads the continuation out of the history itself, step by step:
+
+1. The stretch of history that ends at the forecast origin is compared
+   with the stretch that ends at every earlier step.
+2. For each of the seven future patches, the 16 steps that followed the
+   most similar earlier stretches are averaged, at three degrees of
+   strictness (from "the average of everything alike" to "the one best
+   match"), once as they were and once moved to the present level.
+3. A small network sees these copies, how close and how far back the
+   matches were, the head's own median and the state at the origin. It
+   sets per step how far the forecast moves towards each copy and how
+   much the quantiles narrow. It starts nearly shut, so the model starts
+   as the plain head.
+
+It adds 0.23 million parameters and about a fifth to the time of an
+update (197 ms against 163 ms in the model). In training it runs on a random quarter
+of the origins of a batch; in forecasting always.
+
+Two rules for "similar" were screened:
+
+- **Rule 1**: the last 128 steps, each stretch with its own level taken
+  off.
+- **Rule 2**: the last 1,024 steps (the last 64 one by one, then means of
+  4 steps, then means of 16), the difference between the two levels
+  counted as well, and history that an early stretch does not have
+  counted against it with a learned weight.
+
+Screens of 20,000 updates, one run each, with the full run of the current
+design for comparison.
+
+| Run | Development set v2 | Long part | New sources | Exact repeats 150 / 300 / 450 / 600 |
+|---|---|---|---|---|
+| Current design (control) | 0.7602 | 0.7874 | 0.8574 | 0.410 / 0.557 / 0.792 / 0.878 |
+| Current design, learning rate 1e-3 in place of 4e-4 | 0.7665 | 0.8035 | 0.8627 | 0.442 / 0.567 / 0.802 / 0.909 |
+| With the look-up, rule 1 | 0.7473 | 0.7861 | 0.8191 | 0.121 / 0.338 / 0.642 / 0.778 |
+| **With the look-up, rule 2** | **0.7420** | **0.7321** | **0.8029** | 0.072 / 0.155 / 0.187 / 0.257 |
+| Current design, 89,600 updates | 0.7434 | 0.7402 | 0.8253 | 0.237 / 0.377 / 0.601 / 0.632 |
+| Chronos-3 tiny | 0.7191 | 0.6697 | 0.7710 | 0.035 / 0.039 / 0.099 / 0.076 |
+| Timestral-28M | 0.7170 | 0.6865 | 0.7672 | 0.042 / 0.049 / 0.067 / 0.115 |
+
+- **The look-up with rule 2 is the first change that beats the control
+  on every measure**: 0.018 on the development set, 0.055 on the long
+  part, 0.055 on the new sources.
+- **After 20,000 updates it is ahead of the current design after 89,600**
+  on all three sets.
+- The gain is spread over the sources: 0.045 on the ferrosilicon furnace
+  (722 cases) and on the hydraulic rig, 0.03 on end mill wear. Two small
+  sources lose (rolling mill 0.09 on 49 cases, boiler 0.05 on 73).
+- It is still behind both small published models on every measure.
+- A higher learning rate did not help; the runs stay at 4e-4.
+
+What the matching rule itself can do shows without any training: the copy
+of the best match alone as the forecast, on the exact repeats (1,936
+points of history).
+
+| Period | 150 | 300 | 450 | 600 | 750 | 900 | 1050 | 1200 |
+|---|---|---|---|---|---|---|---|---|
+| Rule 1, untrained copy | 0.066 | 0.400 | 0.561 | 0.775 | 0.944 | 1.150 | 1.146 | 1.323 |
+| Rule 2, untrained copy | 0.017 | 0.022 | 0.037 | 0.048 | 0.040 | 0.047 | 0.074 | 0.057 |
+| Copying one period back (the best possible) | 0.022 | 0.026 | 0.038 | 0.045 | 0.039 | 0.043 | 0.056 | 0.052 |
+| Chronos-3 tiny | 0.035 | 0.039 | 0.099 | 0.076 | 0.085 | 0.140 | 0.408 | 0.202 |
+| Timestral-28M | 0.042 | 0.049 | 0.067 | 0.115 | 0.116 | 0.126 | 0.506 | 0.613 |
+
+- Rule 1 could not tell one flat stretch of a programme from another: 128
+  steps are too few and the level, which it threw away, is what tells
+  them apart.
+- **Rule 2 finds the right stretch up to a period of 1,200**, more exactly
+  than both small published models copy.
+- The trained model does not use this fully yet: 0.07 to 0.26 where the
+  copy alone gives 0.02 to 0.05. The network that decides how far to
+  trust the copy starts shut and exact repeats are rare in the training
+  tables; 20,000 updates did not open it all the way.
+- On real cases the copy alone is a poor forecast (0.85 to 0.98 on the
+  long part), so the gain there comes from the network choosing when to
+  use it.
+
+A run of rule 2 at the full 89,600 updates was started on 11 December.
+
 ## How much of the distance is design
 
 An estimate, not a measurement.
