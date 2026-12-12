@@ -138,6 +138,23 @@ Each line names the section that holds the evidence.
 
 ### What is running and queued (12 December, 11:30)
 
+**Paused by the user at 12:46 on 12 December.** The jobs that were
+running were let finish (`scr_cv`, the processing of the two corpora,
+the covariate scan of the corpus: all done by 13:55). The remaining
+queue lines (jobs 2 to 7 below) were moved to `queue2_paused.txt` in the
+scratch folder (copy in `D:\Basin\claude_scratch\handover_2026-12-12`).
+Do not start them until the user says so; then append them to
+`queue2.txt` and start `bash runners/day_queue2.sh now`.
+
+**The forecasts folder.** `dev_trials` in the scratch folder must be a
+link (junction) to `D:\Basin\claude_scratch\dev_trials`, which holds
+all stored forecasts and the probe case files. Between 11:30 and 13:50
+on 12 December the link was replaced by an empty folder (cause unknown);
+new forecasts then land in it and every scorer fails on missing files.
+It was restored at 14:00. Check it with PowerShell
+`(Get-Item <scratch>\dev_trials -Force).LinkType` (must say Junction)
+before scoring.
+
 One queue feeds the GPU: the file `queue2.txt` in the scratch folder,
 read by `runners/day_queue2.sh now`. A line is `NAME SPEC` (train
 `configs/NAME.json` with the variants `SPEC`, then the forecasts on the
@@ -149,7 +166,7 @@ started it), check that the GPU is free and start it again with
 
 | Order | Job | What it answers | How to read it |
 |---|---|---|---|
-| Running | `scr_cv copy2,repeat=process_curve:4` | Do more one-way processes (wear, drift) help? | version 4 against `scr_ac2` and `scr_ac2s` |
+| Done | `scr_cv copy2,repeat=process_curve:4` | Do more one-way processes (wear, drift) help? | no gain (*More one-way processes in the corpus*) |
 | 2 | `scr_v2 copy2` (attention across variables after every second block, not every fourth; about 5M more parameters) | **Is the architecture why Basin ignores covariates?** | `cov_gain.py scr_ac2 scr_v2`: the gain from covariates, not the headline |
 | 3 | `run v4_var.sh scr_v2:copy2 scr_ac2:copy2` | makes the forecasts with and without covariates for job 2 | |
 | 4 | `run wait_two.sh`, then `smoke_2c` | waits for the two corpora to be processed; 600 updates as a check that the trainer reads the new set | the smoke log must show training updates and no error |
@@ -2337,6 +2354,24 @@ random has).
   of a described quarter of the corpus whose covariates follow the
   outcome most closely (as many tables as the random eighth), read by
   how much the model then gains from covariates on version 4.
+
+### More one-way processes in the corpus (no gain)
+
+Screen of 12 December (`scr_cv`): the look-up screen with the one-way
+process tables (wear, drift, ageing curves; source key `process_curve`)
+counted four times. Whole corpus, 20,000 updates.
+
+| Screen of 20,000 updates | Version 4 | Quantiles | Median case | Version 2 | Long part | New sources |
+|---|---|---|---|---|---|---|
+| Look-up (seeds 7 and 8) | 0.8454 / 0.8493 | 0.7739 / 0.7756 | 0.8532 / 0.8514 | 0.7420 / 0.7447 | 0.7321 / 0.7270 | 0.8029 / 0.7973 |
+| One-way processes four times | 0.8469 | 0.7737 | 0.8551 | 0.7407 | 0.7193 | 0.8044 |
+
+- Every score lies within what two seeds differ by (version 4 against
+  seed 7: +0.0015, between -0.0015 and +0.0057). No gain, no loss; the
+  long part is 0.008 better than the better seed, at the edge of noise.
+- The probes on exact repeats and fast cycles did not run: their case
+  files were missing at that moment (see the note on the forecasts folder
+  in the state section). They can be run again on `results/scr_cv`.
 
 ## How much of the distance is design
 
