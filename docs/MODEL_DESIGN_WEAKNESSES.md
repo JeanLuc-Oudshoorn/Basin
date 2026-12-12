@@ -1929,6 +1929,97 @@ their tables (49% would be chance).
   20,000 updates on few tables, so every arm had passed its tables 3.7
   times.
 
+### What is left on version 4, split four ways
+
+Computed on 12 December (`gap_v4.py`) for the run with the look-up at
+89,600 updates against the mean of Chronos-3 tiny and Timestral-28M.
+Every case counts the same (its error over naive's, cut at 3). The
+published models are also taken without their covariates, to see how
+much of the distance the covariates are.
+
+| Mean per case | With covariates | Without |
+|---|---|---|
+| Small Basin with the look-up | 0.8631 | 0.8613 |
+| Chronos-3 tiny | 0.8445 | 0.8506 |
+| Timestral-28M | 0.8265 | 0.8351 |
+
+- **The small Basin takes nothing from its covariates** (it is 0.002
+  better without them); the published models take 0.007 on average. Of
+  the distance of 0.028 that is a quarter: against the published models
+  without covariates the small Basin is still 0.020 behind.
+- What the published models take is spread thin: 0 to 2.5% at every
+  forecast step, a gain of more than 0.05 in 15% of the cases and a loss
+  of more than 0.05 in 11%. It is largest where the covariates describe
+  the state of a test (REBELION 0.09, battery cycling 0.03, the group of
+  the battery ageing cases 0.03) and negative on wind turbines and
+  district heating.
+
+| History | Cases | Behind the published models | Behind them without their covariates |
+|---|---|---|---|
+| 64 points | 364 | -0.020 | -0.017 |
+| 128 | 2,068 | 0.024 | 0.015 |
+| 256 | 1,668 | 0.025 | 0.013 |
+| 512 | 1,297 | 0.029 | 0.017 |
+| 1,024 | 1,242 | 0.033 | 0.030 |
+| 1,936 and 2,048 | 959 | 0.048 | 0.049 |
+
+- **The distance grows with the history: twice as large at 2,000 points
+  as at 128.** From 1,024 points on the covariates explain none of it;
+  up to 512 points they explain about 40%.
+- On the 364 cases of 64 points the small Basin is ahead.
+
+| Covariates of a case | Cases | Behind | Behind the published models without covariates |
+|---|---|---|---|
+| 1 | 2,333 | 0.015 | 0.010 |
+| 2 | 601 | 0.038 | 0.032 |
+| 3 | 991 | 0.037 | 0.030 |
+| 4 | 1,163 | 0.047 | 0.025 |
+| 5 | 2,474 | 0.026 | 0.022 |
+
+By forecast step (median error in mean steps of the history): the small
+Basin 0.527 at step 1 against 0.459 and 0.398, and 1.651 at steps 65 to
+112 against 1.597 and 1.526. The screen with the first-steps candidates
+(20,000 updates) stands at 0.480 at step 1.
+
+By how well the published models forecast a case: the small Basin is
+0.07 behind where their error is under a quarter of naive's (its error
+is 40% to 120% higher there), 0.04 to 0.055 in the middle, 0.025 where
+no model beats naive, and 0.05 ahead where they do worse than naive.
+
+### The covariates of generated tables have less to do with the target
+
+Why does the small Basin not use its covariates? It mixes across
+variables after every fourth layer, as Timestral does, so the number of
+such layers is not the answer. What it was trained on may be
+(`cov_relation_lab.py`, 12 December): the relation figures of
+development set version 4, for the NASA cases (history and covariates
+only), the development cases and 1,849 tables drawn from the corpus (a
+history of 128 to 1,024 rows, as many covariates as a NASA case drawn at
+random has).
+
+| | NASA cases | Development set v4 | Corpus, main generator | Corpus, special kinds |
+|---|---|---|---|---|
+| Largest correlation of a covariate with the target, median | 0.64 | 0.56 | 0.36 | 0.59 |
+| Largest correlation of their step-to-step changes, median | 0.44 | 0.29 | 0.09 | 0.15 |
+| Cases where the changes correlate above 0.5 | 48% | 35% | 17% | 31% |
+| Cases where no covariate follows the target (under 0.2) | 25% | 26% | 38% | 27% |
+| Covariates that are settings with a handful of values | 8% | 9% | 30% | 20% |
+
+- **In the main generator's tables, four fifths of the corpus, the
+  covariates move with the target far less than in the NASA cases**: the
+  step-to-step changes correlate at 0.09 (median) against 0.44, and
+  nearly a third of the covariates are on/off or few-valued settings
+  against one in twelve.
+- A model trained on such tables has little reason to look at its
+  covariates. This fits: Basin takes nothing from them.
+- It is a difference in the data that can be changed: covariates that
+  are other readings of the same hidden state, as a second temperature
+  or the current beside the voltage are. Before the generator is changed
+  the reading is tested on the corpus as it is: a screen on those tables
+  of a described quarter of the corpus whose covariates follow the
+  outcome most closely (as many tables as the random eighth), read by
+  how much the model then gains from covariates on version 4.
+
 ## How much of the distance is design
 
 An estimate, not a measurement.
