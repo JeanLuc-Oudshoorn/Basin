@@ -1804,6 +1804,48 @@ time, the eighth 3.7 times. Nothing else differs.
   are run again on lists of equal size, drawn from a quarter of the
   corpus.
 
+### Two more labs on version 4 (nothing trained)
+
+**The limit of the fixed copy rule.** The forecast of the run with the
+look-up at 89,600 updates is moved onto the copy of the best match where
+the distance of that match is under a limit (`match_rule_any.py`).
+
+| Limit on the distance of the best match | Cases moved | Version 4 | Quantiles | Typical case |
+|---|---|---|---|---|
+| none (the trained model) | | 0.8354 | 0.7621 | 0.8430 |
+| 0.05 | 3% | 0.8326 | 0.7608 | 0.8426 |
+| 0.1 | 5% | 0.8278 | 0.7588 | 0.8420 |
+| 0.2 | 8% | 0.8256 | 0.7595 | 0.8438 |
+| 0.3 | 13% | 0.8606 | 0.7959 | 0.8438 |
+| 0.5 | 22% | 0.8826 | 0.8173 | 0.8581 |
+
+- The rule gains 0.008 to 0.010 with the limit at 0.1 to 0.2 (at 0.2:
+  -0.010, between -0.019 and -0.003 by resampling) and turns into a loss
+  of 0.025 one step further. The gain sits in few cases: the typical case
+  does not move.
+- A limit of 0.1 keeps a distance to the edge. It is a candidate for the
+  final model, as a rule beside the trust network; the better cure is a
+  trust network that follows such matches itself.
+
+**Matching on the covariates as well** (`cov_match_lab.py`). On version 4
+the published models make more of the covariates than Basin, and in a
+test programme a covariate often says in which phase the rig is. So the
+look-up was tried with the covariates in the comparison: the stretch of
+history is chosen by the target and the covariates together (5,159 cases
+with covariates and 256 points or more; the hand-set rule; the copy of
+the best match alone as the forecast).
+
+| | Copy error over naive, mean (cut at 3) | Copies under a quarter of naive |
+|---|---|---|
+| Matched by the target alone | 1.179 | 10.8% |
+| Matched by the target and the covariates | 1.164 | 10.6% |
+
+- The two rules pick the same stretch in half of the cases; where they
+  differ, the covariates give the better copy in 51%.
+- **Comparing the covariates does not find better stretches.** The idea
+  is dropped; what the published models take from the covariates is not
+  this.
+
 ## How much of the distance is design
 
 An estimate, not a measurement.
