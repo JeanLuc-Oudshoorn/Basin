@@ -1922,8 +1922,9 @@ their tables (49% would be chance).
   0.8651 against 0.8593 on version 4 (+0.006, between +0.003 and +0.011),
   0.7573 against 0.7521 on version 2, 0.754 against 0.728 on its long
   part, 0.8157 against 0.8111 on the new sources. Choosing by nearness
-  thins out kinds that the model needs for a faculty (it took a third
-  fewer fast cycles and half the basic cycles), and the long part pays.
+  thins out kinds that the model needs for a faculty (it took about half
+  as many fast cycles and basic cycles as their share), and the long
+  part pays.
 - Limits: one run per list; lists drawn from a quarter of the corpus;
   20,000 updates on few tables, so every arm had passed its tables 3.7
   times.
