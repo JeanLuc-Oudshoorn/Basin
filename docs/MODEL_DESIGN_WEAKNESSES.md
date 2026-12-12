@@ -209,11 +209,10 @@ Also running on the CPU:
    of the trust network, and up to which step the first-steps aid is
    trusted.
 6. **Train on real tables near the development set but not in it** (an
-   idea of the user). The tables are ranked in
-   `results/model/dataset_similarity/development_v4/tables_by_nearness.parquet`
-   (4,407 tables at 1.05 to 1.10 times the distance of the chosen ones,
-   18,514 at 1.10 to 1.25). The plan stated to the user: split by source,
-   so that no source is both trained on and scored.
+   idea of the user). Where those tables are and how they are ranked is
+   under *The real tables outside the development set* below. The plan
+   stated to the user: split by source, so that no source is both
+   trained on and scored.
 7. **Then tell the user the recipe for the long run.** As it stands: the
    look-up and the first-steps aid (`copy3`); cycle tables at about 9%;
    as many fresh tables as `small_g` shows to pay (three days are 56 to
@@ -265,6 +264,58 @@ scripts. Bulky folders of the scratch folder are links to
 | The development set | made by `src/13_dataset_similarity/development_v4.py` (steps `scan`, `select`, `cases`); outputs in `results/model/dataset_similarity/development_v4/` |
 | Outputs of the analyses | `fam/` (text, figures, tables) |
 | The generator | `src/01_data_generation/` (`generate_operational_data.py` is the entry; `process_curves.py`, `basic_shapes.py` and others hold the kinds); the candidate kind for test programmes is `runners/protocol_tables.py` |
+
+### The real tables outside the development set
+
+The development set is drawn from three collections of real tables, the
+pool. Every table is a folder `tables/<table>/data.parquet` inside its
+collection; `tables.parquet` lists the tables of a collection and
+`real_tables.json` holds its make-up and sources.
+
+| Collection | Tables in its list | Ranked | In version 4 | Outside version 4 |
+|---|---|---|---|---|
+| `data/01_real_tables/real_v5` | 71,999 | 63,924 | 6,862 | 57,062 |
+| `data/01_real_tables/real_new_v2` | 2,576 | 2,555 | 529 | 2,026 |
+| `data/01_real_tables/real_add_v1` | 4,272 | 4,152 | 295 | 3,857 |
+| All | 78,847 | 70,631 | 7,686 | **62,945** |
+
+**The ranking** is
+`results/model/dataset_similarity/development_v4/tables_by_nearness.parquet`,
+one row a table, made by the step `select` of
+`src/13_dataset_similarity/development_v4.py`. A table is ranked when
+there is a NASA case it could stand in for (a history of the same length
+class and at least as many usable covariates); the 8,216 tables that
+have none are not in the file. The columns:
+
+- `collection`, `table`, `source`: where the table is
+  (`<collection>/tables/<table>/data.parquet`) and the dataset it comes
+  from (67 sources outside the set).
+- `in_set`: true for the 7,686 tables of version 4. **The tables to train
+  on are the rows where it is false.**
+- `nasa_case`, `nasa_dataset`: the NASA case the table is nearest to,
+  among those it could stand in for.
+- `distance_to_case`: its distance on the descriptors to that case.
+- `ratio_to_own`: that distance divided by the distance of the table
+  chosen for that case. Below 1.05 a table would have been taken as an
+  extra, so every table outside the set lies above it.
+- `length`, `covariates`, `copy_ratio`: history length, usable
+  covariates, and how well a stretch of its own history copies its last
+  112 points (lower is more copyable).
+
+| `ratio_to_own` of the tables outside version 4 | Tables |
+|---|---|
+| 1.05 to 1.10 | 4,147 |
+| 1.10 to 1.25 | 21,157 |
+| 1.25 to 1.50 | 24,566 |
+| over 1.50 | 13,075 |
+
+The sources with most tables outside the set: electricity 3,976, MDS
+3,479, 3W 3,478, arc welding 3,190, battery packs 2,772, Penmanshiel
+2,767. For a training trial, take the rows with `in_set` false below a
+chosen `ratio_to_own`. Split them by `source` so that no source both
+trains the model and scores it: a source of which some tables are in
+version 4 is scored there, and its other tables are then left out of
+training or the source's cases are left out of the score.
 
 A screen of 20,000 updates takes about 70 minutes when nothing else
 loads the machine, a full run of 89,600 updates about 5.5 hours. With a
