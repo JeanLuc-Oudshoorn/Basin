@@ -1917,10 +1917,16 @@ their tables (49% would be chance).
   counts**: the whole corpus is 0.013 to 0.019 ahead of any of the three
   eighths. Leaving tables out costs; choosing which ones to keep by
   nearness does not pay it back.
+- **The list made from all fourteen groups** (`scr_t4`, scored on all
+  cases, so the favourable way round) is worse than the random eighth:
+  0.8651 against 0.8593 on version 4 (+0.006, between +0.003 and +0.011),
+  0.7573 against 0.7521 on version 2, 0.754 against 0.728 on its long
+  part, 0.8157 against 0.8111 on the new sources. Choosing by nearness
+  thins out kinds that the model needs for a faculty (it took a third
+  fewer fast cycles and half the basic cycles), and the long part pays.
 - Limits: one run per list; lists drawn from a quarter of the corpus;
   20,000 updates on few tables, so every arm had passed its tables 3.7
-  times. A third screen with the list made from all fourteen groups is
-  running for completeness.
+  times.
 
 ## How much of the distance is design
 
