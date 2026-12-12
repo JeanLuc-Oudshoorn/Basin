@@ -26,6 +26,273 @@ Each point is graded:
 - **Likely**: the measurements point to it; it was not isolated.
 - **Open**: suspected, no test yet.
 
+## State of the work on 12 December 2026 (start here to continue)
+
+Written at 11:30 on 12 December 2026 for whoever takes the work over.
+It gives the goal and the rules, the scores, what is settled, what is
+running, the next steps in order, and where every script and file is.
+The evidence for each statement is in the sections under
+[Trials at small size](#trials-at-small-size); their titles are named
+here.
+
+### The goal and the rules set by the user
+
+- **Goal (11 December):** a small Basin, about 31 million parameters,
+  that beats Chronos-3 tiny and Timestral-28M on the NASA benchmark. The
+  small model is to be released; it is no longer a test bed for a larger
+  one.
+- **NASA is the hold-out.** Nothing is tuned on it and nothing is trained
+  on it, not on halves either. Copies of the NASA datasets on Kaggle or
+  elsewhere must not be used. The published models are not run on NASA
+  again until Basin beats them on the development set.
+- **Everything is tuned on the development set**: real tables chosen to
+  resemble the NASA cases. Version 4 is the one in use (7,686 cases,
+  `data/05_benchmarks/development_v4`). It was proposed to the user as
+  the development set; the user said to build the most faithful set and
+  move on, but has not confirmed version 4 in so many words.
+- **Fairness:** aids built by hand into the model are allowed, as long as
+  Basin is not much larger than the models it is compared with and a
+  forecast does not take much longer.
+- **Real data:** independent data from the same domains as NASA may be
+  used, with a permissive licence and at most 10 GB per dataset
+  (`docs/data_licenses/README.md`).
+- **The long run:** the user runs a training of several days themselves,
+  and only when told the training data is ready. Until then the work is
+  to make the training data and the recipe as good as screens can show.
+  The user does not want to spend days of training on data with gaps.
+- **The machine:** one GPU job at a time; never more than 12 GB of GPU
+  memory; look at `nvidia-smi` before a GPU job and leave the GPU alone
+  when a run of the user holds it. Never search or list the whole project
+  or the data folders (millions of files). CPU and disk work slows a
+  running GPU job by a third to three times: bound threads and memory.
+  On drive D only `D:\Basin` is touched. The file `.env` holds keys: its
+  values are never printed.
+- **The user** is not a deep-learning specialist and wants advice with
+  evidence, in plain language. Findings are recorded in this document.
+- The user gave permission on 11 December at 21:30 to keep experimenting
+  without asking for at least 24 hours.
+
+### The scores today
+
+Development set version 4, lower is better. The headline (nMASE) sums
+scaled errors and is moved by a few heavy cases per group; the typical
+case is the median case. Report both, always.
+
+| Model | nMASE | Quantiles (nCRPS) | Median case |
+|---|---|---|---|
+| Chronos-3 tiny | 0.8132 | 0.7474 | 0.8145 |
+| Timestral-28M | 0.8189 | 0.7527 | 0.8155 |
+| Small Basin with the look-up, 89,600 updates (`small_f`) | 0.8354 | 0.7621 | 0.8430 |
+| The same, mean with its mirror image | 0.8310 | | |
+| The same, forecast moved onto the best match where its distance is under 0.1 | 0.8278 | 0.7588 | 0.8420 |
+| Small Basin without aids (`small_a`) | 0.8489 | | |
+| Screen of 20,000 updates with the look-up (`scr_ac2`, seed 7 / seed 8) | 0.8454 / 0.8493 | | |
+| Screen with the look-up and the first-steps aid (`scr_ac3`) | 0.8483 | | |
+
+- Basin is 0.017 to 0.022 behind on the headline and 0.028 behind on the
+  typical case.
+- Two screens of 20,000 updates that differ only in the seed differ by
+  about 0.004 on version 4 (0.003 on the old set, 0.005 on its long part
+  and on the new sources). A screen result inside that is not a result.
+- A forecast takes 4.5 to 5.2 ms with Basin and the look-up against 23 to
+  32 ms with the published models, so there is room for aids.
+
+### What is settled
+
+Each line names the section that holds the evidence.
+
+1. **The look-up of the history works** and is in every run now
+   (*A look-up of the history beside the head*, *The look-up at the full
+   training length*). The first-steps aid cuts the error of step 1 from
+   0.62 to between 0.46 and 0.48 and leaves the headline as it is (*The
+   first-steps aid inside the model*). Spec `copy3` holds both.
+2. **The trained matching rule finds far matches but the trust network
+   holds back** (*Is it the matching rule or the trust in it?*). A fixed
+   rule that copies the best match where its distance is under 0.1 gains
+   0.008 on version 4 with no training; beyond 0.2 it turns into a loss
+   (*Two more labs on version 4*).
+3. **More cycle tables teach copying**: counted five times (about 9% of
+   what the model sees) exact repeats are copied a third better and
+   nothing gets worse (*More cycle tables in the corpus*).
+4. **The number of different tables counts**: an eighth of the corpus
+   seen 3.7 times costs 0.014 (*Fewer tables, seen more often*).
+5. **Choosing generated tables by their nearness to the development
+   cases does not help**, and the list made from all groups is worse than
+   a random eighth (*Steering the corpus towards the development cases*).
+   The 56 descriptors say whether a table looks like a case, not whether
+   training on it helps. Do not steer the generator by nearness.
+6. **Basin takes nothing from its covariates; the published models take
+   0.007 per case, a quarter of the distance** (*What is left on version
+   4, split four ways*).
+7. **The distance doubles from histories of 128 points to 2,000**, and
+   from 1,024 points on covariates explain none of it (same section).
+8. **In the tables of the main generator the covariates move with the
+   target far less than in the NASA cases** (*The covariates of generated
+   tables have less to do with the target*). This is the leading
+   explanation of point 6, not yet shown to be the cause.
+9. Tried and dropped: attention in place of RWKV-7, a trend aid, a second
+   fixed matcher, the fitted rule over the whole forecast, two rule
+   lengths (`copy4`), matching on the covariates, cutting histories of
+   2,048, a self-check of the look-up (small gain, kept in reserve), an
+   exponential average for the first steps (kept in reserve).
+
+### What is running and queued (12 December, 11:30)
+
+One queue feeds the GPU: the file `queue2.txt` in the scratch folder,
+read by `runners/day_queue2.sh now`. A line is `NAME SPEC` (train
+`configs/NAME.json` with the variants `SPEC`, then the forecasts on the
+old yardsticks) or `run SCRIPT ARGS`. The file is read again before every
+job, so lines can be added or reordered while it runs; finished lines go
+to `queue2.done`. If the queue has stopped (it ends with the session that
+started it), check that the GPU is free and start it again with
+`bash runners/day_queue2.sh now` from the scratch folder.
+
+| Order | Job | What it answers | How to read it |
+|---|---|---|---|
+| Running | `scr_cv copy2,repeat=process_curve:4` | Do more one-way processes (wear, drift) help? | version 4 against `scr_ac2` and `scr_ac2s` |
+| 2 | `scr_v2 copy2` (attention across variables after every second block, not every fourth; about 5M more parameters) | **Is the architecture why Basin ignores covariates?** | `cov_gain.py scr_ac2 scr_v2`: the gain from covariates, not the headline |
+| 3 | `run v4_var.sh scr_v2:copy2 scr_ac2:copy2` | makes the forecasts with and without covariates for job 2 | |
+| 4 | `run wait_two.sh`, then `smoke_2c` | waits for the two corpora to be processed; 600 updates as a check that the trainer reads the new set | the smoke log must show training updates and no error |
+| 5 | `small_g copy3,drop=process_protocol` (89,600 updates, about 5.5 hours) | **What does a full-length run gain when no table is seen twice?** It sizes the corpus of the long run. | version 4 against `small_f` (0.8354). It also has the first-steps aid, which `small_f` does not; `scr_ac3` against `scr_ac2` showed that aid is neutral on the headline |
+| 6 | `scr_2c copy2,drop=process_protocol` and `scr_2p copy2,repeat=process_protocol:3` | Do the generated test-programme tables (two levels, long holds) help with the cases where the published models time a switch? | `scr_2p` against `scr_2c`, on version 4 and on the group matched to the IGBT cases (`score_groups.py`, `group_look.py`) |
+| 7 | `scr_c50 copy2=0.5` | the look-up trained on half of the forecast origins | against `scr_ac2` |
+
+Also running on the CPU:
+
+- `runners/prepare_two.sh`: transform and patch index of the second
+  corpus (seed 9, 1,873,602 tables, `data/01_generated/2026-12-11`), the
+  first (`2026-12-09`) and 150,000 test-programme tables (`2026-12-12`,
+  source key `process_protocol`) into `data/02_processed/two_corpora` and
+  `data/03_patch_index/two_corpora` (config `configs/two_corpora.json`).
+  The transform is done; the index was at 10% at 11:20 and needs about an
+  hour. Its logs are `round3/two_transform.log` and
+  `round3/two_index_patches.log` in the scratch folder.
+- `runners/corpus_relation.py`: for the described quarter of the first
+  corpus (468,577 tables) how closely the covariates of each table follow
+  its outcome, into `fam/relation/part_NNNN.parquet` (469 parts; a part
+  that exists is skipped, so it can be started again).
+
+### Next steps, in order
+
+1. **Score what the queue finishes** and add each result to this
+   document under *Trials at small size* (before the section *How much
+   of the distance is design*), then tell the user.
+2. **The covariate question, data side.** When `corpus_relation.py` is
+   done, make a list of the 231,080 tables whose covariates follow the
+   outcome most closely (the figures `change_max` and `level_max`), in
+   the format of `runners/lists/top4.json` (source to count, each table
+   once). Train a screen on it (`make_config.py scr_cl scr_ac2`, then
+   the queue line `scr_cl copy2,list=NAME`), make its forecasts with and
+   without covariates (`run v4_var.sh scr_cl:copy2 scr_cs:copy2`) and
+   compare with the random eighth: `cov_gain.py scr_cs scr_cl`. Read the
+   gain from covariates. The headline will also move for other reasons,
+   because such a list changes the mix of table kinds.
+3. **Decide on covariates from queue job 2 and from step 2 above.** If
+   the data screen raises the gain from covariates and the mixing screen
+   does not: change the main generator so that covariates are other
+   readings of the same hidden state (a second temperature, the current
+   beside the voltage), with fewer few-valued settings, and measure the
+   result with `cov_relation_lab.py` against the NASA column of the table
+   in that section before any training. If the mixing screen raises it:
+   weigh the 5M parameters against the fairness rule with the user. If
+   neither: read how the published models feed covariates of the past
+   and of the future (section *How the two leading models produce a
+   forecast*) and look for what Basin lacks.
+4. **Long histories**, the largest piece. Part is the trust in far
+   matches: cures on the table are the fixed copy rule at a limit of 0.1,
+   cycle tables at about 9% and tables like real test programmes (queue
+   job 6). The rest of the distance at 1,024 points and more is not
+   explained. First step: look at those cases one by one
+   (`group_look.py`, `plot_predictable.py`) where the best match is far,
+   and say what the published models do there that Basin does not.
+5. **Tune the aids**, as the user asked on 11 December: the size and form
+   of the trust network, and up to which step the first-steps aid is
+   trusted.
+6. **Train on real tables near the development set but not in it** (an
+   idea of the user). The tables are ranked in
+   `results/model/dataset_similarity/development_v4/tables_by_nearness.parquet`
+   (4,407 tables at 1.05 to 1.10 times the distance of the chosen ones,
+   18,514 at 1.10 to 1.25). The plan stated to the user: split by source,
+   so that no source is both trained on and scored.
+7. **Then tell the user the recipe for the long run.** As it stands: the
+   look-up and the first-steps aid (`copy3`); cycle tables at about 9%;
+   as many fresh tables as `small_g` shows to pay (three days are 56 to
+   60 million table windows; the generator makes 3 to 5 million tables a
+   day); at forecast time the fixed copy rule with a limit of 0.1, and
+   the mean with the mirror image if the time is acceptable. Tell the
+   user only when the covariate question and the corpus size are
+   answered: the user wants no long run on data with known gaps.
+8. Smaller open ends: the F-MOC composites reader is written in
+   `src/01_data_generation/real_data_tables.py` but not committed (that
+   file also carries changes of the user, so commit with care);
+   `development_v3.py` and `development_v4.py` in
+   `src/13_dataset_similarity` are not in git and have no tests;
+   `docs/MODEL_AIDS.md` does not yet know version 4 or the steering
+   result. Questions still open with the user: whether version 4 is the
+   development set; 6.7 GB of pip cache on drive C; three datasets that
+   need a download by hand in a browser (KIT milling, MU-TCM, CMT#10-3).
+
+### Where everything is
+
+**The scratch folder** holds every runner script. It is outside git:
+
+`C:\Users\Stardustnuke\AppData\Local\Temp\claude\db8258c23eb28c7c\adc6cc26-268a-40e1-8350-27ffa4fd0fdf\scratchpad`
+
+(Git Bash: `/c/Users/STARDU~1/AppData/...`; WSL:
+`/mnt/c/Users/Stardustnuke/AppData/...`). The scripts carry this path
+inside them, so they run from there. A copy of `runners` and of the
+queue files as of 11:30 on 12 December is in
+`D:\Basin\claude_scratch\handover_2026-12-12`; if the temporary folder is
+ever cleared, restore from it or change the paths at the top of the
+scripts. Bulky folders of the scratch folder are links to
+`D:\Basin\claude_scratch`.
+
+| What | Where |
+|---|---|
+| Train a small model | `runners/variant_run.sh NAME SPEC` (through the queue); the trainer is `runners/small_train.py configs/NAME.json SPEC`, run in WSL |
+| Variants | `runners/variants.py`: `copy2` (look-up), `copy3` (look-up and first-steps aid), `copy2=F` (share of origins), `attention`, `decoder=`; training data: `drop=A+B`, `share=F`, `repeat=A+B:N`, `list=NAME` (`runners/lists/NAME.json`) |
+| A new config | `runners/make_config.py NAME BASE [key=value]`, run from the project folder; writes `configs/NAME.json` (not in git) |
+| Forecasts on version 4 | `runners/v4_run.sh NAME:SPEC ...` (or `others` for the published models); with and without covariates `runners/v4_var.sh NAME:SPEC ...` |
+| Stored forecasts | `dev_trials/v4_NAME.npz`, `dev_trials/v4var_NAME.npz` |
+| Score on version 4 | from `runners`: `python score_new.py v4 data/05_benchmarks/development_v4 NAME ... --boot NEW OLD` (the last part gives a resampled interval for NEW minus OLD) |
+| Score by matched NASA group | `score_groups.py` with the same arguments and `--groups` followed by the letter of a half (A or B) |
+| The old yardsticks (version 2, its long part, new sources) | from the scratch folder: `bash runners/score_small.sh NAME ...` |
+| The distance split by covariates, history, predictability, step | `python gap_v4.py NAME ...` |
+| The gain from covariates | `python cov_gain.py NAME ...` (needs `v4var_NAME.npz`) |
+| Covariate relation of corpus tables against NASA | `cov_relation_lab.py`, `corpus_relation.py` |
+| Look at single cases | `group_look.py`, `plot_predictable.py`, `match_rule_any.py` |
+| Training logs | `round3/NAME.log`; models in `results/NAME/` of the project |
+| The development set | made by `src/13_dataset_similarity/development_v4.py` (steps `scan`, `select`, `cases`); outputs in `results/model/dataset_similarity/development_v4/` |
+| Outputs of the analyses | `fam/` (text, figures, tables) |
+| The generator | `src/01_data_generation/` (`generate_operational_data.py` is the entry; `process_curves.py`, `basic_shapes.py` and others hold the kinds); the candidate kind for test programmes is `runners/protocol_tables.py` |
+
+A screen of 20,000 updates takes about 70 minutes when nothing else
+loads the machine, a full run of 89,600 updates about 5.5 hours. With a
+transform or another heavy CPU job beside it a screen took over four
+hours.
+
+### Traps met on the way
+
+- **Compare like with like.** A list of tables with repeats has fewer
+  different tables, and fewer tables cost by themselves: a steering
+  screen must be compared with a random list of the same number of
+  different tables (`scr_cs` is the random eighth).
+- **Weigh cases both ways.** A statement that holds by scaled error may
+  not hold per case; the first corpus-coverage analysis went wrong on
+  this and was redone.
+- **Check an edit of a live runner before it replaces the file**
+  (`ast.parse`): a syntax error in `small_train.py` breaks every job the
+  queue starts next.
+- **Killing a job in the middle of the queue** makes the queue run
+  through its next lines as "GPU in use ... not started" and mark them
+  done. Stop the queue first, or take those lines out of `queue2.done`
+  afterwards and start the queue again.
+- **Commits:** always with explicit paths. `configs/config.json` carries
+  a staged change of the user, and many tracked files carry work of the
+  user that is not to be committed or edited.
+- Files downloaded from the web are untrusted: each in its own folder,
+  read with `python -I`.
+
 ## Summary
 
 | # | Weakness | Grade | Where it costs |
