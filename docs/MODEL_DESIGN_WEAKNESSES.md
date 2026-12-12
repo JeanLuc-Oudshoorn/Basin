@@ -1846,6 +1846,82 @@ the best match alone as the forecast).
   is dropped; what the published models take from the covariates is not
   this.
 
+### More cycle tables in the corpus
+
+Screen of 12 December (`scr_cr`): the look-up screen with the basic
+cycles and the long cycles counted five times (35,000 tables; their share
+of what the model sees goes from 2% to about 9%). Whole corpus, 20,000
+updates.
+
+| Screen of 20,000 updates | Version 4 | IGBT group | Version 2 | Long part | New sources | Exact repeats 150 / 300 / 450 / 600 |
+|---|---|---|---|---|---|---|
+| Look-up (seeds 7 and 8) | 0.8454 / 0.8493 | 0.8345 / 0.8389 | 0.7420 / 0.7447 | 0.7321 / 0.7270 | 0.8029 / 0.7973 | 0.072 / 0.155 / 0.187 / 0.257 |
+| Cycle tables five times | 0.8474 | 0.8189 | 0.7381 | 0.7213 | 0.7941 | 0.048 / 0.100 / 0.119 / 0.164 |
+
+- **Exact repeats are copied a third better** at periods up to 600, and
+  better at every period up to 1,500. The trust network does learn to
+  follow far matches when it sees more of them.
+- On real cases the places where copying counts improve by about what two
+  seeds differ by or a little more: the IGBT group of version 4 (the test
+  programmes) by 0.016 to 0.020, the long part by 0.006 to 0.011.
+- The headline scores do not move (version 4: +0.002 against seed 7,
+  between -0.001 and +0.005).
+- Nothing got worse. A share of about 9% cycle tables is a sound setting
+  for a long run; whether tables nearer to real test programmes (two
+  levels, long holds) do more is open.
+
+### Steering the corpus towards the development cases (no gain)
+
+The user's idea of 11 December: leave out generated tables that lie far
+from the development cases and prefer those that lie near. Tested on 12
+December with a safeguard against judging the idea on the cases it was
+tuned to.
+
+How the lists were made (`corpus_describe3.py`, `corpus_lists_top.py`):
+a quarter of the corpus (468,577 tables) was described, three windows a
+table (128, 256 and 512 rows), with the 56 descriptors. Every development
+case of version 4 names its 96 nearest windows of its own length class; a
+case counts 1 over the cases of its NASA group. A list is the 231,080
+tables that collected most, each used once (where fewer were named, the
+nearest of the others fill it). That is as many different tables as the
+control has, a random eighth of the corpus (`scr_cs`): the first attempt
+had lists with fewer different tables and was stopped, because fewer
+tables cost by themselves (the section before last).
+
+Two lists were made from half of the fourteen NASA groups each, so that
+a list can be scored on the cases of the groups it was not made from.
+Half A: battery ageing, IMS bearings, capacitor stress, composites, IGBT,
+milling, turbofan. Half B: the other seven. The two lists share 75% of
+their tables (49% would be chance).
+
+| Screen of 20,000 updates on 228,000 to 231,000 tables | Cases of half A (3,947) | Cases of half B (3,739) |
+|---|---|---|
+| Control: a random eighth | 0.8634 | 0.8552 |
+| List made from half A | 0.8630 (its own cases) | 0.8597 |
+| List made from half B | 0.8675 | 0.8613 (its own cases) |
+| For comparison: the whole corpus | 0.8481 | 0.8427 |
+
+- **Steering does not help.** On the cases a list was not made from it is
+  0.004 to 0.005 worse than the random eighth (between -0.001 and +0.010
+  by resampling, each): no gain, and not a loss that can be told from
+  chance.
+- **It does not even help on the cases the list was made from** (-0.000
+  and +0.006). So the safeguard was not what decided it.
+- The quantile score and the typical case say the same (list from A on
+  the cases of B: quantiles +0.005, typical case +0.001).
+- This agrees with what the similarity work of 8 December found for whole
+  corpora: nearness on the 56 descriptors did not go with better scores.
+  The descriptors say whether a table looks like a development case; they
+  do not say whether training on it helps.
+- **What the same screens do show is that the number of different tables
+  counts**: the whole corpus is 0.013 to 0.019 ahead of any of the three
+  eighths. Leaving tables out costs; choosing which ones to keep by
+  nearness does not pay it back.
+- Limits: one run per list; lists drawn from a quarter of the corpus;
+  20,000 updates on few tables, so every arm had passed its tables 3.7
+  times. A third screen with the list made from all fourteen groups is
+  running for completeness.
+
 ## How much of the distance is design
 
 An estimate, not a measurement.
