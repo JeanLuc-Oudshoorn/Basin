@@ -4,7 +4,7 @@ One list of all data that goes into the model, for anyone who wants to know.
 The licence of each real dataset is explained in [README.md](README.md); the
 credit lines are in [ATTRIBUTIONS.md](ATTRIBUTIONS.md).
 
-State: 2026-12-08.
+State: 2026-12-16.
 
 ## The two phases
 
@@ -38,6 +38,12 @@ real data:
 - **FakeBench-TS** (stage 9) and the holdout tables of stage 6, which come
   from the generators but are kept apart from the training tables.
 - **CATS and the UCR anomaly archive** (stage 11).
+- **The validation sources of BasinNext** (README.md, "Validation sources
+  of BasinNext, added on 2026-12-16"): `kios_m300`, `kios_m300_vo`,
+  `cmu_vtol`, `cmu_m100`, `surge_transistors` and `gan_dpt_s50`, and the
+  SNS converter pulses checked beside them. BasinNext also leaves out the
+  eight sources of its validation set `val_add_v2` (see "BasinNext"
+  below); the collections of the original Basin do contain them.
 
 Three things that were benchmarks are training data now, so results on them
 no longer say anything about unseen data once the model is annealed: the
@@ -141,6 +147,124 @@ collection of 2026-12-07 (71,999 tables in all, from 57 sources).
 
 The SMAP and Curiosity telemetry is not part of NASA's prognostics data.
 
+## Real datasets in the later collections
+
+Four collections were built after `real_v5`, each under its own name in
+`data/01_real_tables` (none of them replaces another). Same rules as above.
+
+### `real_new_v2` (2026-12-09, 2,576 tables)
+
+| Dataset | Name in the collection | From | Licence | Tables |
+|---|---|---|---|---|
+| Five-axis CNC milling with changeovers (THWS) | `cnc_changeovers` | Zenodo 15735480 | CC BY 4.0 | 380 |
+| Milling with varying tool wear (Leibniz University Hannover) | `hannover_milling` | Mendeley zpxs87bjt8 | CC BY 4.0 | 1,925 |
+| Si IGBT under accelerated power cycling (UPC) | `igbt_power_cycling` | CORA, doi:10.34810/DATA3204 | CC BY 4.0 | 212 |
+| Ball bearings run to failure (Paderborn University) | `paderborn_bearing` | Zenodo 10868257 | CC BY 4.0 | 59 |
+
+### `real_add_v1` (2026-12-11, 4,272 tables)
+
+Built for the development set (version 3 and 4) and the training trials
+beside it.
+
+| Dataset | Name in the collection | From | Licence | Tables |
+|---|---|---|---|---|
+| Li plating and SEI growth, 45 coin cells | `li_plating` | Mendeley m8w8sjk3vm | CC BY 4.0 | 626 |
+| Samsung INR21700-50E ageing, project REBELION | `rebelion` | e-cienciaDatos, doi:10.21950/GT4LKX | CC BY 4.0 | 2,607 |
+| SCA bearing dataset (pulp mill) | `sca_bearing` | Mendeley tdn96mkkpt | CC BY 4.0 | 21 |
+| 280 Ah prismatic LFP cell, project TEMPEST | `tempest_lfp` | Zenodo 20813753 | CC BY 4.0 | 106 |
+| UConn-ILCC NMC/Gr battery ageing | `uconn_nmc` | UConn Digital Commons, REIL Datasets 2 | CC BY 4.0 | 600 |
+| Bearing database of the Polytechnic University of Madrid | `upm_bearing` | Zenodo 3898942 | CC BY 4.0 | 312 |
+
+### `real_add_v2` (2026-12-13, 5,995 tables, at most five covariates)
+
+Recordings of cyber-physical systems closest to the domains of the NASA
+benchmark (milling, bearings, fatigue and cracks, capacitors, batteries, a
+fuel cell stack, a turbofan), and some other machines. The raw downloads
+were deleted after the build; see README.md, "Cyber-physical datasets,
+added on 2026-12-13".
+
+| Dataset | Name in the collection | From | Licence | Tables |
+|---|---|---|---|---|
+| Robot-built coin cells, AutoBASS | `autobass_coin` | Zenodo 7299473 | CC BY 4.0 | 327 |
+| Lithium-ion cell ageing, 48 cells (Bayreuth) | `bayreuth_cells` | Zenodo 15755725 | CC BY 4.0 | 235 |
+| Wind turbine blade in a fatigue test (ETH Zurich) | `blade_fatigue` | Zenodo 13692213 | CC BY 4.0 | 161 |
+| DGEN 380 turbofan on a test bench (Safran Tech) | `dgen_turbofan` | Zenodo 13860307 | CC BY 4.0 | 283 |
+| Axial ball bearings with spalls (DLR, Tekniker) | `dlr_axial_bearing` | Mendeley chwhh9n3bf | CC BY 4.0 | 168 |
+| Engine main journal bearings in a climatic chamber | `engine_journal_bearing` | Mendeley 3fcrrdjjvk | CC BY 4.0 | 388 |
+| Fatigue of composite laminates, acoustic emission (F-MOC, TU Delft) | `fmoc_composites` | Mendeley 4zm6jh8jkd | CC BY 4.0 | 126 |
+| Lithium-ion cells under a forklift's load (Aalborg) | `forklift_battery` | Mendeley yz4pttm73n | CC BY 4.0 | 443 |
+| Fuel cell stack, accelerated stress tests (FCLAB) | `fuel_cell_stack` | Mendeley dygg6swnpt | CC BY 4.0 | 278 |
+| HUST bearings, faults of six kinds | `hust_bearing` | Mendeley cbv7jyx4p9 | CC BY 4.0 | 297 |
+| LFP cells cycled to end of life, 77 cells (HUST) | `hust_lfp` | Mendeley nsc7hnsg4s | CC BY 4.0 | 500 |
+| i-CNC milling vibration and chatter | `icnc_milling` | Zenodo 15308467 | CC BY 4.0 | 232 |
+| Large machine tool warming up (UPV/EHU) | `machine_tool_heating` | Zenodo 16579804 | CC BY 4.0 | 40 |
+| Milling forces and tool wear, tools T01-T03 | `milling_force_wear` | Mendeley tczdvdhtvh | CC BY 4.0 | 153 |
+| 300 kW ORC turbogenerator (IMP PAN) | `orc_turbogenerator` | Zenodo 24497285 | CC BY 4.0 | 32 |
+| Bearings at changing speed (University of Ottawa) | `ottawa_bearing` | Mendeley v43hmbwxpm | CC BY 4.0 | 240 |
+| Zero-gap redox flow cells, 59 cells | `redox_flow` | Zenodo 21238174 | CC BY 4.0 | 220 |
+| Milling cutters used until they failed (Rzeszów) | `rzeszow_milling` | figshare 28589216 | CC BY 4.0 | 343 |
+| Industrial screw driving (TU Dortmund) | `screw_driving` | Zenodo 23853641 | CC BY 4.0 | 360 |
+| Steel beams in fatigue, fibre-optic strain (TU Braunschweig) | `steel_fatigue_dfos` | Zenodo 23033202 | CC BY 4.0 | 15 |
+| Supercapacitor discharge curves, 25 F and 50 F (Innsbruck) | `supercap_discharge` | Zenodo 19221698 | CC BY 4.0 | 96 |
+| Synchronous generators with internal faults (São Paulo) | `synchronous_generators` | Zenodo 13685630 | CC BY 4.0 | 348 |
+| Flexible supercapacitors over 10,000 cycles (Tampere) | `tampere_supercapacitor` | Zenodo 22106814 | CC BY 4.0 | 204 |
+| Trochoidal milling forces and spindle power | `trochoidal_milling` | Zenodo 23688554 | CC BY 4.0 | 331 |
+| XJTU-SY bearings, run to failure | `xjtu_sy_bearing` | Zenodo 24373802 | CC BY 4.0 | 175 |
+
+### `real_add_v3` (2026-12-13, 1,443 tables, at most five covariates)
+
+A second batch of the same evening: eight sets near NASA's domains (guided
+waves and fatigue of composites and metal structures, a SiC power
+converter, run-to-failure machines, bearings at varying speed) and four
+battery sets, kept to about 150 tables each so that batteries do not
+dominate the real data. The raw downloads were deleted after the build;
+see README.md, "Second batch, added on 2026-12-13".
+
+| Dataset | Name in the collection | From | Licence | Tables |
+|---|---|---|---|---|
+| Guided waves through a wind turbine blade in fatigue (ETH Zurich) | `blade_guided_waves` | Zenodo 13692213 | CC BY 4.0 | 91 |
+| Lamb waves in a CFRP plate from -50 to 50 °C | `cfrp_lamb_waves` | Zenodo 7018859 | CC BY 4.0 | 162 |
+| CFRP tubes in multiaxial fatigue | `cfrp_tube_fatigue` | Zenodo 17963959 | CC0 | 155 |
+| 3D-printed robotic grippers run to failure (University of Porto) | `gripper_wear` | Zenodo 23900128 | CC BY 4.0 | 131 |
+| ISU-ILCC lithium-polymer cell ageing, reference tests | `isu_ilcc_cells` | figshare 22582234 | CC BY 4.0 | 125 |
+| KAIST bearings at varying speed: vibration, current, speed | `kaist_varying_speed` | Mendeley j8d8pfkvj2 | CC BY 4.0 | 119 |
+| Large-format LFP storage cells, check-ups (Offenburg) | `offenburg_lfp` | Zenodo 22939281 | CC BY 4.0 | 59 |
+| Panasonic NCR18650B cells under car load profiles | `panasonic_ev_cells` | Zenodo 7896429 | CC BY 4.0 | 110 |
+| Retired cells in a second life (Shandong University) | `second_life_cells` | Zenodo 14859405 | CC BY 4.0 | 159 |
+| 3.3 kV SiC MOSFET traction converter test rig | `sic_traction_converter` | Zenodo 20395811 | CC BY 4.0 | 32 |
+| Guided waves through a water tank, 2012-2020 | `water_tank_waves` | Zenodo 18879904 | CC BY 4.0 | 190 |
+| Electromechanical cylinder on the ZeMA test bed | `zema_cylinder` | Zenodo 5185953 | CC BY 4.0 | 110 |
+
+
+## BasinNext (`src/15_basin_tiny`)
+
+BasinNext is a second, smaller model (under 30 million parameters) trained by
+its own scripts (`src/15_basin_tiny/train_v9.py` and the variants beside it),
+not by the pre-training and annealing above. Each training example comes
+from one of these streams, in shares set per run:
+
+| Stream | What | Real recordings? |
+|---|---|---|
+| Real tables | `neon_real_v3_final` (in WSL `~/.cache/basin/neon_real_v3_final`): 65,374 tables of 92 sources, taken from the collections `real_v5`, `real_new_v2`, `real_add_v1`, `real_add_v2` and `real_add_v3` above and filtered by the 56 NASA-likeness descriptors (`experiments/neon/pack_and_merge_real_add_v3.py`); some are mixed with each other or with KernelSynth series (TSMixup) | yes |
+| SCM tables | 60,000 tables packed from the processed tables of Basin's own pre-training corpus (`data/02_processed/two_corpora`, `src/15_basin_tiny/pack_scm_from_shards.py`), so what "The two phases" says about the generators applies here too | no |
+| Coupled KernelSynth | Gaussian-process series whose channels share components (`src/15_basin_tiny/kernelsynth.py`), made during training | no |
+| Coupled physics | hand-built coupled channels: simple dynamic systems, repeating test protocols, degradation ramps (`src/15_basin_tiny/synth_coupled.py`), made during training | no |
+| Shared jitter, periodic switching | hand-built generators (`src/15_basin_tiny/synth_jitter.py`, `synth_switching.py`, 2026-12-16), not fitted to any data; used only in the trial runs `bn_v910_p32_jitter` and `bn_v911_p32_switch` | no |
+
+Sources of the collections above that BasinNext does not train on:
+
+- the eight sources of its validation set `val_add_v2`, kept apart for
+  validation: `icnc_milling`, `machine_tool_heating`, `orc_turbogenerator`,
+  `redox_flow`, `screw_driving`, `steel_fatigue_dfos`, `supercap_discharge`
+  and `xjtu_sy_bearing` (all from `real_add_v2`);
+- four sources of `real_v5` that the likeness filter removed entirely:
+  `solar`, `robot_milling`, `splitting_saw` and `steel_energy`.
+
+Of the 92 sources, 88 are CC BY 4.0 or CC0. The other four, with their
+licences as listed above: `esa_missions` (CC BY 3.0 IGO), `ops_sat` (MIT /
+CC BY 4.0), `spacecraft_telemetry` (SMAP and MSL telemetry: permissive,
+with a doubt; see README.md) and `tennessee_eastman` (public domain).
+
 ## Read by the script but not in the collection
 
 These are left out because of their licence, unless
@@ -162,6 +286,6 @@ the CWRU data.
 Pieces of 112 to 2,056 rows are cut from each recording, a fixed number per
 dataset and evenly spread, so that no dataset gives more than a few thousand
 tables. The channels of a piece are dealt into tables of one value to
-predict and up to six others. Recordings on uneven clocks are put on an even
+predict and up to six others (up to five in `real_add_v2`). Recordings on uneven clocks are put on an even
 grid first. Labels (fault, anomaly, remaining life) are not read. The script
 is `src/01_data_generation/real_data_tables.py`.

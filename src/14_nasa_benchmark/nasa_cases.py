@@ -68,6 +68,18 @@ def case_settings(options):
     return json.loads(json.dumps({key: options[key] for key in CASE_SETTINGS}))
 
 
+def made_with(record, options):
+    """Whether prepared cases (their `record`) fit these settings.
+
+    The datasets may be in another order: `--add` appends a dataset after
+    the others even where the configuration lists it earlier.
+    """
+    made, wanted = dict(record["settings"]), case_settings(options)
+    return sorted(made.pop("datasets")) == sorted(wanted.pop("datasets")) and (
+        made == wanted
+    )
+
+
 def table_generator(seed, dataset, table):
     """A random generator of this table's own: other tables do not change it."""
     digest = hashlib.sha256(f"{seed}:{dataset}:{table}".encode()).digest()

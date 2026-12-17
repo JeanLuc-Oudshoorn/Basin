@@ -9,6 +9,20 @@ in designing its synthetic data, which makes it the test on real data since
 stages 11 and 12 became reference data. How the benchmark is built is
 described in [src/14_nasa_benchmark/README.md](../../src/14_nasa_benchmark/README.md).
 
+> **Since 2026-12-07 the benchmark has fourteen datasets and 4,985 cases.**
+> Two were added: Small satellite power (NASA number 16; two battery packs
+> under a satellite's load profile, voltage and current at 1 Hz, 126 cases)
+> and Lap joint fatigue cracks (number 18; Lamb waves through riveted
+> aluminium joints growing a fatigue crack, 20 MHz, 236 cases). The 4,623
+> cases of the twelve datasets below are unchanged. The results on this page
+> are those of the weights after epoch 3 (training round 1) on the twelve
+> datasets, kept for reference; the weights after training round 2 on all
+> fourteen are in [NASA_PROGNOSTICS_ROUND2.md](NASA_PROGNOSTICS_ROUND2.md). Capacitor Electrical Stress-2 (number 14) was looked at
+> and left out: its download holds only 11 readings per capacitor. The
+> repository page offers none of these three for download (it asks for an
+> e-mail), but NASA's open data portal (data.nasa.gov) has them; the links
+> are in the [stage README](../../src/14_nasa_benchmark/README.md).
+
 | | |
 |---|---|
 | Basin weights | best weights after epoch 3 (step 4,526,436), 221.5 million parameters |

@@ -20,10 +20,13 @@ import nasa_scoring
 import nasa_tables
 from nasa_sources import (
     CONTINUOUS,
+    WAVEFORM,
     Table,
     burst_statistics,
     evenly,
+    lap_joint_cracks,
     regrid,
+    satellite_power,
     turbofan_flights,
 )
 
@@ -63,6 +66,78 @@ class Sources(unittest.TestCase):
         self.assertEqual(evenly(range(2), 5), [0, 1])
 
     @unittest.skipUnless(importlib.util.find_spec("h5py"), "needs h5py")
+    def test_satellite_power_joins_steps_and_cuts_the_log_into_tables(self):
+        from scipy.io import savemat
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "raw"
+            download = root / "16. Small Satellite Power Simulation"
+            download.mkdir(parents=True)
+            # 50 steps of 61 one-second points, 3 s apart: 3,198 s in all.
+            steps = np.empty(
+                50,
+                dtype=[(n, "O") for n in ("time", "voltage", "current", "temperature")],
+            )
+            for number in range(50):
+                time = number * 64.0 + np.arange(61.0)
+                steps[number] = (
+                    time,
+                    8 + time / 1e4,
+                    np.full(61, number % 2),
+                    np.zeros(61),
+                )
+            mat = Path(folder) / "PK31.mat"
+            savemat(mat, {"data": {"name": "PK31", "step": steps}})
+            with zipfile.ZipFile(download / "16.zip", "w") as archive:
+                archive.write(
+                    mat, "16. Small Satellite Power Simulation Data Set/PK31.mat"
+                )
+            tables = list(satellite_power(root, {"satellite_hours_per_table": 0.5}))
+        self.assertEqual([t.name for t in tables], ["PK31_01", "PK31_02"])
+        self.assertEqual([len(t.values) for t in tables], [1800, 3197 - 1800])
+        self.assertEqual(tables[0].columns, ["voltage", "current"])
+        self.assertEqual(tables[0].step, "1 s")
+        # The pause between two steps is filled in on the line between them.
+        np.testing.assert_allclose(
+            tables[0].values[:200, 0], 8 + np.arange(200) / 1e4, atol=1e-9
+        )
+
+    def test_lap_joint_cracks_reads_first_repetitions_of_every_quirk(self):
+        rows = 4000
+        received = np.sin(np.arange(rows) / 7)
+
+        def capture(stamps, ending):
+            lines = ["time,ch1,ch2"] + [
+                f"{t},{0.04 * (k % 3)},{received[k]:.6f}" for k, t in enumerate(stamps)
+            ]
+            return ending.join(lines).encode()
+
+        exact = [f"{k * 5e-8:.2E}" for k in range(rows)]
+        missing = [("NA" if 1500 <= k < 1538 else s) for k, s in enumerate(exact)]
+        rounded = [f"{round(k * 5e-8, 7):.2E}" for k in range(rows)]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "raw"
+            download = root / "18. Fatigue Crack Growth in Aluminum Lap Joint"
+            download.mkdir(parents=True)
+            base = "PHMDC2019_Data/training"
+            with zipfile.ZipFile(download / "PHMDC2019_Data.zip", "w") as archive:
+                archive.writestr(
+                    f"{base}/T3/14000/signal_1.csv", capture(missing, "\r")
+                )
+                archive.writestr(f"{base}/T3/14000/signal_2.csv", capture(exact, "\n"))
+                archive.writestr(
+                    f"{base}/T6/55000/signal_1.csv", capture(rounded, "\r\n")
+                )
+                archive.writestr(f"{base}/T6/Description_T6.xlsx", b"")
+            tables = list(lap_joint_cracks(root, {}))
+        self.assertEqual([t.name for t in tables], ["T3_cycle014000", "T6_cycle055000"])
+        for found in tables:
+            self.assertEqual(found.kind, WAVEFORM)
+            self.assertEqual(found.step, "5e-08 s")
+            self.assertEqual(found.values.shape, (rows, 2))
+            np.testing.assert_allclose(found.values[:, 1], received, atol=1e-6)
+        self.assertEqual([t.unit for t in tables], ["T3", "T6"])
+
     def test_turbofan_flights_reads_measured_sensors_of_chosen_flights(self):
         import h5py
 
@@ -208,6 +283,15 @@ class Cases(unittest.TestCase):
             record = nasa_cases.add_datasets(config(["one", "two"]), quiet, benchmark)
             after = pq.read_table(cases_file)
             cases, loaded = nasa_cases.load_cases(Path(folder))
+            # A run accepts them also where the configuration lists the added
+            # dataset first, but not with a dataset missing or other settings.
+            for datasets, extra, fits in (
+                (["two", "one"], {}, True),
+                (["one"], {}, False),
+                (["one", "two"], {"horizon": 64}, False),
+            ):
+                options = nasa_tables.settings(config(datasets, **extra), benchmark)
+                self.assertEqual(nasa_cases.made_with(loaded, options), fits)
             # With other case settings than the datasets there is no adding.
             with self.assertRaises(ValueError):
                 nasa_cases.add_datasets(
@@ -224,6 +308,87 @@ class Cases(unittest.TestCase):
         # Drawing everything at once gives the same cases.
         self.assertEqual(full["cases"], after.num_rows)
         self.assertTrue(again.equals(after))
+
+    def test_a_run_of_some_models_reuses_the_others(self):
+        import dataclasses
+        import json
+        from argparse import Namespace
+
+        import nasa_benchmark
+
+        def quiet(*_):
+            pass
+
+        def args(**given):
+            return Namespace(
+                **{
+                    "models": None,
+                    "limit": None,
+                    "resume": None,
+                    "extend": None,
+                    "reuse": None,
+                    **given,
+                }
+            )
+
+        with tempfile.TemporaryDirectory() as folder:
+            results = Path(folder) / "results"
+            benchmark = dataclasses.replace(
+                nasa_tables.NASA,
+                section="demo",
+                defaults={
+                    **nasa_tables.DEFAULTS,
+                    "processed": folder,
+                    "results": str(results),
+                    "datasets": ["one"],
+                    "models": ["naive", "holtwinters"],
+                    "max_cases_per_dataset": 12,
+                },
+                readers={"one": (None, None)},
+            )
+            path = nasa_tables.tables_path(nasa_tables.settings({}, benchmark), "one")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with pq.ParquetWriter(path, nasa_tables.SCHEMA) as writer:
+                for number in range(3):
+                    item = table(3000, 3, f"t{number}", seed=number)
+                    item.dataset = "one"
+                    writer.write_table(nasa_tables.as_row(item))
+            (Path(folder) / nasa_tables.CATALOG).write_text(
+                json.dumps({"datasets": {"one": {}}})
+            )
+            nasa_cases.prepare({}, quiet, benchmark)
+
+            first = nasa_benchmark.run({}, args(), quiet, benchmark)
+            # No scored run to take from: a trial does not count.
+            with self.assertRaises(ValueError):
+                nasa_benchmark.run(
+                    {}, args(models=["naive"], reuse="trials"), quiet, benchmark
+                )
+            again = nasa_benchmark.run(
+                {}, args(models=["naive"], reuse="latest"), quiet, benchmark
+            )
+
+            self.assertNotEqual(first, again)
+            record = json.loads((again / "run.json").read_text())
+            self.assertEqual(
+                record["reused"], {"run": first.name, "models": ["holtwinters"]}
+            )
+            self.assertEqual(record["models"]["holtwinters"]["reused_from"], first.name)
+            self.assertNotIn("reused_from", record["models"]["naive"])
+            # The copied forecasts are those of the first run; the scores match.
+            copied, made = (
+                dict(np.load(r / "forecasts/holtwinters.npz")) for r in (again, first)
+            )
+            self.assertTrue(np.array_equal(copied["quantiles"], made["quantiles"]))
+            self.assertTrue(np.array_equal(copied["seconds"], made["seconds"]))
+            scores = [
+                json.loads((r / "results.json").read_text())["overall"]
+                for r in (first, again)
+            ]
+            self.assertEqual(scores[0], scores[1])
+            self.assertIn("copied from run", (again / "leaderboard.md").read_text())
+            # The first run is left as it was.
+            self.assertNotIn("reused", json.loads((first / "run.json").read_text()))
 
     def test_case_holds_past_covariates_only(self):
         source = table(rows=5000, columns=9)

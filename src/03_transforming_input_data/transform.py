@@ -1444,6 +1444,12 @@ def _transform_next_patch_tables(config, paths, selection, checkpoint):
                 raise ValueError("Explicit roles contain excluded lag columns")
             if problem == "infinity":
                 raise ValueError(f"Infinity in {path}")
+            if problem == "overflow":
+                reason = "values beyond the float32 range (magnitude above 3.4e38)"
+                checkpoint.append_excluded({"source": str(path), "reason": reason})
+                logger.warning("Skipping table {}: {}", path, reason)
+                report_progress(index + 1)
+                continue
             excluded, past, columns = column_roles(table["names"], d)
             targets, covariates = table["targets"], table.get("past")
             evaluation_horizon = (

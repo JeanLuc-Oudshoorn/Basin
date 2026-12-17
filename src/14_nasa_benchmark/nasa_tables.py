@@ -45,6 +45,7 @@ DEFAULTS = {
         "autotheta",
         "autoarima",
         "chronos2",
+        "chronos3",
         "timestral",
         "timeh2o",
     ],
@@ -81,6 +82,7 @@ DEFAULTS = {
         "composites_files_per_coupon": 6,
         "composites_paths_per_file": 6,
         "ncmapss_flights_per_engine": 4,
+        "satellite_hours_per_table": 2,
     },
 }
 SCHEMA = pa.schema(

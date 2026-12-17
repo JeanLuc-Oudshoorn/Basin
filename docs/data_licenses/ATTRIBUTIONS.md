@@ -9,6 +9,122 @@ Basin changes all of this data before training: it selects columns, cuts the
 series into windows, resamples and normalises them. Where a licence asks that
 changes be indicated, this sentence is that indication.
 
+## Overview: every dataset in the training collections
+
+All real datasets that tables were cut from for training, by the name of the
+source in the collections (`data/01_real_tables/<collection>`). "Tables" is
+the number of tables of the source in that collection. The credit lines
+follow below, under the dataset's title. Simulated datasets are marked in
+[TRAINING_DATA.md](TRAINING_DATA.md); the licences are explained in
+[README.md](README.md).
+
+| Source | Dataset | From | Licence | Collection | Tables |
+|---|---|---|---|---|---|
+| `3w` | 3W oil wells | Petrobras, through IND-Eval | CC BY 4.0 | `real_v5` | 3,950 |
+| `arc_welding` | Arc welding | Zenodo 15497262 | CC BY 4.0 | `real_v5` | 3,264 |
+| `aventa_turbine` | Aventa research wind turbine | Zenodo 15700928 | CC BY 4.0 | `real_v5` | 1,895 |
+| `batadal` | BATADAL water network (**simulated**) | batadal.net | CC BY 4.0 | `real_v5` | 68 |
+| `battery` | Lithium-ion battery cycle life (Toyota Research Institute data) | Kaggle, "Solitary Seeker" | CC BY 4.0 | `real_v5` | 296 |
+| `battery_calb` | BatteryLife: zinc-ion, sodium-ion, CALB and XJTU cells | Zenodo 19688272 | CC BY 4.0 | `real_v5` | 110 |
+| `battery_cycling` | NCM+NCA battery cycling | Zenodo 6405084 | CC BY 4.0 | `real_v5` | 744 |
+| `battery_drive_cycles` | Battery drive cycles (Panasonic and LG cells) | Mendeley, P. Kollmeyer | CC BY 4.0 | `real_v5` | 348 |
+| `battery_na_ion` | BatteryLife: zinc-ion, sodium-ion, CALB and XJTU cells | Zenodo 19688272 | CC BY 4.0 | `real_v5` | 261 |
+| `battery_packs` | Battery cells and packs | Zenodo 20132842 | CC BY 4.0 | `real_v5` | 3,228 |
+| `battery_xjtu` | BatteryLife: zinc-ion, sodium-ion, CALB and XJTU cells | Zenodo 19688272 | CC BY 4.0 | `real_v5` | 94 |
+| `battery_zn_coin` | BatteryLife: zinc-ion, sodium-ion, CALB and XJTU cells | Zenodo 19688272 | CC BY 4.0 | `real_v5` | 540 |
+| `boiler` | Industrial boiler | Kaggle, N. Manaenkov | CC BY 4.0 | `real_v5` | 315 |
+| `building_meters` | Building Data Genome Project 2 | Zenodo 3887306, release v1.0 | CC BY 4.0 | `real_v5` | 3,218 |
+| `caster` | Micromill continuous caster | Carnegie Mellon University, KiltHub | CC BY 4.0 | `real_v5` | 186 |
+| `cnc_turning` | CNC turning | Kaggle, CETIM | CC BY 4.0 | `real_v5` | 277 |
+| `composite_vessel` | Composite pressure vessels, fatigue tests | Zenodo 20035410 | CC BY 4.0 | `real_v5` | 2,281 |
+| `cryogenics_plant` | Cryogenics plant of an accelerator | Zenodo 10709066 | CC BY 4.0 | `real_v5` | 1,995 |
+| `district_heating` | District heating substations (PreDist) | Zenodo 19496480 | CC BY 4.0 | `real_v5` | 776 |
+| `electricity` | Electricity, 370 meters | UCI 321, through IND-Eval | CC BY 4.0 | `real_v5` | 4,055 |
+| `end_mill_wear` | End-mill wear on a desktop CNC | Zenodo 21845441 | CC BY 4.0 | `real_v5` | 2,438 |
+| `esa_missions` | ESA Anomaly Dataset, three satellites | Zenodo 15237121 | CC BY 3.0 IGO | `real_v5` | 922 |
+| `ferrosilicon` | Ferrosilicon production, sieving machine | Zenodo 7745622 | CC BY 4.0 | `real_v5` | 2,814 |
+| `filter_clogging` | Filter clogging, run to failure | Kaggle, Prognostics @ HSE | CC BY 4.0 | `real_v5` | 104 |
+| `fuel_cell_air_system` | Fuel cell air system, endurance run | Zenodo 3554978 | CC BY 4.0 | `real_v5` | 2,875 |
+| `gas_sensor_array` | Gas sensor array | UCI 322 | CC BY 4.0 | `real_v5` | 173 |
+| `gas_turbine` | Gas turbine of a power plant | UCI 551 | CC BY 4.0 | `real_v5` | 54 |
+| `grid_battery` | Grid battery storage | Zenodo 22947521 | CC BY 4.0 | `real_v5` | 3,023 |
+| `hydraulic` | Hydraulic test rig | UCI 447 | CC BY 4.0 | `real_v5` | 1,693 |
+| `insulation_discharge` | Paper insulation under high voltage | Zenodo 23426113 | CC BY 4.0 | `real_v5` | 639 |
+| `kaist_bearing` | KAIST bearing, run to failure | Mendeley 5hcdd3tdvb (copy on Kaggle) | CC BY 4.0 | `real_v5` | 2,233 |
+| `kelmarsh` | Kelmarsh wind farm | Zenodo, Cubico | CC BY 4.0 | `real_v5` | 931 |
+| `marine_engine` | Marine diesel engine on a test bench | Zenodo 19857425 | CC BY 4.0 | `real_v5` | 931 |
+| `mars_express` | Mars Express, heater power lines | figshare 14350445 | CC0 | `real_v5` | 929 |
+| `mds` | Mesa del Sol microgrid | Dryad, through IND-Eval | CC0 1.0 | `real_v5` | 5,745 |
+| `metropt2` | MetroPT2, air compressor of a metro train | Zenodo 7766691 | CC BY 4.0 | `real_v5` | 1,804 |
+| `metropt3` | MetroPT-3, air compressor of a metro train | UCI 791 | CC BY 4.0 | `real_v5` | 1,761 |
+| `milling` | CNC mill tool wear (University of Michigan) | Kaggle, S. Sun | CC0 | `real_v5` | 160 |
+| `mining_flotation` | Iron ore flotation plant | Kaggle, E. Magalhães Oliveira | CC0 | `real_v5` | 642 |
+| `neats` | NEATS drilling | Australian regulator, through IND-Eval | CC BY 4.0 | `real_v5` | 2,261 |
+| `nmc_pouch_cells` | NMC pouch cells | Zenodo 19387650 | CC BY 4.0 | `real_v5` | 1,988 |
+| `obd_driving` | Car engine (OBD-II), 100 hours of driving | Kaggle, "Pedro" | CC BY 4.0 | `real_v5` | 856 |
+| `ops_sat` | OPSSAT-AD, OPS-SAT satellite | Zenodo 15108715 | MIT / CC BY 4.0 | `real_v5` | 130 |
+| `penmanshiel` | Penmanshiel wind farm | Zenodo 16807304 | CC BY 4.0 | `real_v5` | 3,371 |
+| `polito_bearing` | PoliTO bearing endurance test | Zenodo 3559553 | CC BY 4.0 | `real_v5` | 448 |
+| `pronto` | PRONTO multiphase flow | Zenodo, through IND-Eval | CC BY 4.0 | `real_v5` | 48 |
+| `refinery_compressor` | Refinery compressor | Zenodo 14866092 | CC BY 4.0 | `real_v5` | 116 |
+| `robot_milling` | Milling robot, vibration of the tool tip | Mendeley n7yrzhctrt | CC0 1.0 | `real_v5` | 62 |
+| `rolling_mill` | Rolling mill bearing | Kaggle, L. Duss | CC0 | `real_v5` | 236 |
+| `solar` | Solar plant output (**simulated**, NREL) | NREL, through IND-Eval | US government work | `real_v5` | 959 |
+| `spacecraft_telemetry` | SMAP satellite and Curiosity rover telemetry | telemanom (NASA JPL), copy on Kaggle | BSD-style licence of the repository, with a doubt (see README.md) | `real_v5` | 276 |
+| `splitting_saw` | Splitting saw | Zenodo 6337356 | CC BY 4.0 | `real_v5` | 49 |
+| `steel_energy` | Steel works energy use | UCI 851 | CC BY 4.0 | `real_v5` | 18 |
+| `tablet_compression` | Tablet compression | figshare, through IND-Eval | CC BY 4.0 | `real_v5` | 1,383 |
+| `tennessee_eastman` | Tennessee Eastman process (**simulated**) | Harvard Dataverse (copy on Kaggle) | public domain | `real_v5` | 1,246 |
+| `triaxial_bearing` | Triaxial bearing vibration | Mendeley, Kumar et al. (copy on Kaggle) | CC BY 4.0 | `real_v5` | 136 |
+| `wind_turbine_scada` | Wind turbine SCADA (CAICT) | Zenodo 13284787 | CC BY 4.0 | `real_v5` | 644 |
+| `cnc_changeovers` | Five-axis CNC milling with changeovers (THWS) | Zenodo 15735480 | CC BY 4.0 | `real_new_v2` | 380 |
+| `hannover_milling` | Milling with varying tool wear (Leibniz University Hannover) | Mendeley zpxs87bjt8 | CC BY 4.0 | `real_new_v2` | 1,925 |
+| `igbt_power_cycling` | Si IGBT under accelerated power cycling (UPC) | CORA, doi:10.34810/DATA3204 | CC BY 4.0 | `real_new_v2` | 212 |
+| `paderborn_bearing` | Ball bearings run to failure (Paderborn University) | Zenodo 10868257 | CC BY 4.0 | `real_new_v2` | 59 |
+| `li_plating` | Li plating and SEI growth, 45 coin cells | Mendeley m8w8sjk3vm | CC BY 4.0 | `real_add_v1` | 626 |
+| `rebelion` | Samsung INR21700-50E ageing, project REBELION | e-cienciaDatos, doi:10.21950/GT4LKX | CC BY 4.0 | `real_add_v1` | 2,607 |
+| `sca_bearing` | SCA bearing dataset (pulp mill) | Mendeley tdn96mkkpt | CC BY 4.0 | `real_add_v1` | 21 |
+| `tempest_lfp` | 280 Ah prismatic LFP cell, project TEMPEST | Zenodo 20813753 | CC BY 4.0 | `real_add_v1` | 106 |
+| `uconn_nmc` | UConn-ILCC NMC/Gr battery ageing | UConn Digital Commons, REIL Datasets 2 | CC BY 4.0 | `real_add_v1` | 600 |
+| `upm_bearing` | Bearing database of the Polytechnic University of Madrid | Zenodo 3898942 | CC BY 4.0 | `real_add_v1` | 312 |
+| `autobass_coin` | Robot-built coin cells, AutoBASS | Zenodo 7299473 | CC BY 4.0 | `real_add_v2` | 327 |
+| `bayreuth_cells` | Lithium-ion cell ageing, 48 cells (Bayreuth) | Zenodo 15755725 | CC BY 4.0 | `real_add_v2` | 235 |
+| `blade_fatigue` | Wind turbine blade in a fatigue test (ETH Zurich) | Zenodo 13692213 | CC BY 4.0 | `real_add_v2` | 161 |
+| `dgen_turbofan` | DGEN 380 turbofan on a test bench (Safran Tech) | Zenodo 13860307 | CC BY 4.0 | `real_add_v2` | 283 |
+| `dlr_axial_bearing` | Axial ball bearings with spalls (DLR, Tekniker) | Mendeley chwhh9n3bf | CC BY 4.0 | `real_add_v2` | 168 |
+| `engine_journal_bearing` | Engine main journal bearings in a climatic chamber | Mendeley 3fcrrdjjvk | CC BY 4.0 | `real_add_v2` | 388 |
+| `fmoc_composites` | Fatigue of composite laminates, acoustic emission (F-MOC, TU Delft) | Mendeley 4zm6jh8jkd | CC BY 4.0 | `real_add_v2` | 126 |
+| `forklift_battery` | Lithium-ion cells under a forklift's load (Aalborg) | Mendeley yz4pttm73n | CC BY 4.0 | `real_add_v2` | 443 |
+| `fuel_cell_stack` | Fuel cell stack, accelerated stress tests (FCLAB) | Mendeley dygg6swnpt | CC BY 4.0 | `real_add_v2` | 278 |
+| `hust_bearing` | HUST bearings, faults of six kinds | Mendeley cbv7jyx4p9 | CC BY 4.0 | `real_add_v2` | 297 |
+| `hust_lfp` | LFP cells cycled to end of life, 77 cells (HUST) | Mendeley nsc7hnsg4s | CC BY 4.0 | `real_add_v2` | 500 |
+| `icnc_milling` | i-CNC milling vibration and chatter | Zenodo 15308467 | CC BY 4.0 | `real_add_v2` | 232 |
+| `machine_tool_heating` | Large machine tool warming up (UPV/EHU) | Zenodo 16579804 | CC BY 4.0 | `real_add_v2` | 40 |
+| `milling_force_wear` | Milling forces and tool wear, tools T01-T03 | Mendeley tczdvdhtvh | CC BY 4.0 | `real_add_v2` | 153 |
+| `orc_turbogenerator` | 300 kW ORC turbogenerator (IMP PAN) | Zenodo 24497285 | CC BY 4.0 | `real_add_v2` | 32 |
+| `ottawa_bearing` | Bearings at changing speed (University of Ottawa) | Mendeley v43hmbwxpm | CC BY 4.0 | `real_add_v2` | 240 |
+| `redox_flow` | Zero-gap redox flow cells, 59 cells | Zenodo 21238174 | CC BY 4.0 | `real_add_v2` | 220 |
+| `rzeszow_milling` | Milling cutters used until they failed (Rzeszów) | figshare 28589216 | CC BY 4.0 | `real_add_v2` | 343 |
+| `screw_driving` | Industrial screw driving (TU Dortmund) | Zenodo 23853641 | CC BY 4.0 | `real_add_v2` | 360 |
+| `steel_fatigue_dfos` | Steel beams in fatigue, fibre-optic strain (TU Braunschweig) | Zenodo 23033202 | CC BY 4.0 | `real_add_v2` | 15 |
+| `supercap_discharge` | Supercapacitor discharge curves, 25 F and 50 F (Innsbruck) | Zenodo 19221698 | CC BY 4.0 | `real_add_v2` | 96 |
+| `synchronous_generators` | Synchronous generators with internal faults (São Paulo) | Zenodo 13685630 | CC BY 4.0 | `real_add_v2` | 348 |
+| `tampere_supercapacitor` | Flexible supercapacitors over 10,000 cycles (Tampere) | Zenodo 22106814 | CC BY 4.0 | `real_add_v2` | 204 |
+| `trochoidal_milling` | Trochoidal milling forces and spindle power | Zenodo 23688554 | CC BY 4.0 | `real_add_v2` | 331 |
+| `xjtu_sy_bearing` | XJTU-SY bearings, run to failure | Zenodo 24373802 | CC BY 4.0 | `real_add_v2` | 175 |
+| `blade_guided_waves` | Guided waves through a wind turbine blade in fatigue (ETH Zurich) | Zenodo 13692213 | CC BY 4.0 | `real_add_v3` | 91 |
+| `cfrp_lamb_waves` | Lamb waves in a CFRP plate from -50 to 50 °C | Zenodo 7018859 | CC BY 4.0 | `real_add_v3` | 162 |
+| `cfrp_tube_fatigue` | CFRP tubes in multiaxial fatigue | Zenodo 17963959 | CC0 | `real_add_v3` | 155 |
+| `gripper_wear` | 3D-printed robotic grippers run to failure (University of Porto) | Zenodo 23900128 | CC BY 4.0 | `real_add_v3` | 131 |
+| `isu_ilcc_cells` | ISU-ILCC lithium-polymer cell ageing, reference tests | figshare 22582234 | CC BY 4.0 | `real_add_v3` | 125 |
+| `kaist_varying_speed` | KAIST bearings at varying speed: vibration, current, speed | Mendeley j8d8pfkvj2 | CC BY 4.0 | `real_add_v3` | 119 |
+| `offenburg_lfp` | Large-format LFP storage cells, check-ups (Offenburg) | Zenodo 22939281 | CC BY 4.0 | `real_add_v3` | 59 |
+| `panasonic_ev_cells` | Panasonic NCR18650B cells under car load profiles | Zenodo 7896429 | CC BY 4.0 | `real_add_v3` | 110 |
+| `second_life_cells` | Retired cells in a second life (Shandong University) | Zenodo 14859405 | CC BY 4.0 | `real_add_v3` | 159 |
+| `sic_traction_converter` | 3.3 kV SiC MOSFET traction converter test rig | Zenodo 20395811 | CC BY 4.0 | `real_add_v3` | 32 |
+| `water_tank_waves` | Guided waves through a water tank, 2012-2020 | Zenodo 18879904 | CC BY 4.0 | `real_add_v3` | 190 |
+| `zema_cylinder` | Electromechanical cylinder on the ZeMA test bed | Zenodo 5185953 | CC BY 4.0 | `real_add_v3` | 110 |
+
 ## Credit required by the licence
 
 **MetroPT-3 Dataset.** Davari, N., Veloso, B., Ribeiro, R. and Gama, J.
@@ -19,7 +135,7 @@ Veloso, B., Ribeiro, R.P., Pereira, P.M. and Gama, J., "The MetroPT dataset
 for predictive maintenance", *Scientific Data* 9, 764 (2022),
 <https://doi.org/10.1038/s41597-022-01877-3>.
 
-**Kelmarsh wind farm data** (ERA5 file). Plumley, C. (2022). Zenodo.
+**Kelmarsh wind farm data** (the turbines' SCADA data of 2021; earlier the ERA5 file). Plumley, C. (2022). Zenodo.
 <https://doi.org/10.5281/zenodo.7212475>. Released by Cubico Sustainable
 Investments Ltd under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Contains modified
@@ -310,43 +426,6 @@ Kozitsin, V.O. (2020). Skoltech Anomaly Benchmark (SKAB). Kaggle.
 <https://doi.org/10.34740/KAGGLE/DSV/1693952>. Licensed under
 [GPL 3.0](https://www.gnu.org/licenses/gpl-3.0.html).
 
-## Credit requested, not required
-
-**Mesa del Sol microgrid.** Bashir, A., Leap, C., Blumenthal, A. et al.
-(2023). Power, voltage, frequency and temperature dataset from Mesa Del Sol
-microgrid. Dryad. <https://doi.org/10.5061/dryad.fqz612jzb>. Public domain
-([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).
-
-**Tennessee Eastman Process simulation data.** Rieth, C.A., Amsel, B.D.,
-Tran, R. and Cook, M.B. (2017). Additional Tennessee Eastman Process
-Simulation Data for Anomaly Detection Evaluation. Harvard Dataverse.
-<https://doi.org/10.7910/DVN/6C3JR1>. Dedicated to the public domain. Use of
-the data does not imply endorsement by Pacific Science & Engineering Group,
-Inc. or the authors.
-
-**CNC Mill Tool Wear.** Sun, S. (2018), from the System-level Manufacturing
-and Automation Research Testbed (SMART) at the University of Michigan. Kaggle.
-<https://www.kaggle.com/datasets/shasun/tool-wear-detection-in-cnc-mill>.
-Public domain ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).
-
-**Vibration Data from Rolling Mill.** Duss, L. (2025), sensors by SOMAR SA.
-Kaggle.
-<https://www.kaggle.com/datasets/lukaszduss/vibration-data-from-rolling-mill>.
-Public domain ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).
-
-**Quality Prediction in a Mining Process** (flotation plant). Magalhães
-Oliveira, E. (2017). Kaggle.
-<https://www.kaggle.com/datasets/edumagalhaes/quality-prediction-in-a-mining-process>.
-Public domain ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).
-
-**Solar Power Data for Integration Studies.** National Renewable Energy
-Laboratory (NREL), operated by Alliance for Sustainable Energy, LLC, for the
-U.S. Department of Energy. <https://www.nrel.gov/grid/solar-power-data.html>.
-The data is provided "as is", without warranty. The 137-plant subset is that
-of Lai, G., Chang, W.-C., Yang, Y. and Liu, H., "Modeling Long- and
-Short-Term Temporal Patterns with Deep Neural Networks", *SIGIR* 2018, as
-prepared for GIFT-Eval (Aksu, T. et al., arXiv:2410.10393).
-
 **Dataset of electrical and thermal measurements of Si IGBT under accelerated
 power-cycling aging.** Pérez-Farré, Q., Paredes Camacho, A., López Torres, C.
 and Garcia Espinosa, A., Universitat Politècnica de Catalunya (2026). CORA.
@@ -398,6 +477,327 @@ González, M.A., Sanz, V., Sanchez, G. and Urquia, A. (2026). e-cienciaDatos.
 Aquino, P. and Hu, C. (2025). REIL Datasets 2, University of Connecticut.
 <https://digitalcommons.lib.uconn.edu/reil_datasets/2>. Licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**A new open dataset from a milling process – data for classification and
+estimation of tool life.** Piecuch, G. and Żabiński, T., Rzeszów University
+of Technology (2025). figshare. <https://doi.org/10.6084/m9.figshare.28589216.v1>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Described in *Scientific Data* (2025),
+<https://doi.org/10.1038/s41597-025-04923-y>. Only some of the milling
+cycles are used.
+
+**Measured milling-force and tool-wear data with reproducibility materials
+for monitoring-scheme selection.** Du, Y. (2026). Mendeley Data, version 1.
+<https://doi.org/10.17632/tczdvdhtvh.1>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Only the force
+records of tools T01 to T03 are used.
+
+**XJTU-SY Bearing Datasets.** Wang, B., Lei, Y., Li, N. and Li, N., Xi'an
+Jiaotong University and Changxing Sumyoung Technology (2018); uploaded by
+Wang, B. to Zenodo (2026), <https://zenodo.org/records/24373802>. Licensed
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Described in
+"A Hybrid Prognostics Approach for Estimating Remaining Useful Life of
+Rolling Element Bearings", *IEEE Transactions on Reliability* 69(1), 401-412
+(2020), <https://doi.org/10.1109/TR.2018.2882682>.
+
+**i-CNC Use Case: Vibration data and associated Chatter indication during
+milling process with CNC machines.** CNC Solutions, LMS Lab / University of
+Patras and Fogus Innovations & Services P.C. (2025). Zenodo.
+<https://doi.org/10.5281/zenodo.15308467>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Created in the
+TrialsNet project (Horizon-SNS-JU-2022, GA 101095871).
+
+**Physics-guided machine learning for trochoidal milling: force and power
+prediction and limits of cross-diameter generalisation** (dataset).
+Urbikain Pelayo, G. and Olvera Trejo, D. (2026). Zenodo.
+<https://doi.org/10.5281/zenodo.23688554>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Wind turbine blade structural health monitoring dataset.** Sieber, P.,
+Kudela, P., Soman, R. and Chatzi, E., ETH Zurich and the Institute of Fluid
+Flow Machinery, Polish Academy of Sciences (2024). Zenodo, version 1.0.
+<https://doi.org/10.5281/zenodo.13692213>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The curated strains (`blade_fatigue`) and
+the averaged guided waves (`blade_guided_waves`) are used.
+
+**Distributed Strain-Based Structural Health Monitoring of Steel Structures
+from Fatigue Tests to Operational Bridge Conditions** (dataset). Brenner, C.,
+Technische Universität Braunschweig (2026). Zenodo.
+<https://doi.org/10.5281/zenodo.23033202>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Supercapacitor Discharge Measurements 25F and 50F DUT-Sets.** Hanschek,
+A.J., Dusini, S., Tatschl, G., Horn, A. and Grbović, P., University of
+Innsbruck (2026). Zenodo, version 1.0.
+<https://doi.org/10.5281/zenodo.19221698>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Dataset for publication: "Charge-storage evolution of TiO2 ALD-coated AC
+flexible supercapacitors over long-term cycling".** Vitto, R.I.,
+Pourkheirollah, H., Keskinen, J., Berger, P. and Mäntysalo, M., Tampere
+University (2026). Zenodo. <https://doi.org/10.5281/zenodo.22106814>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**PEMFC system accelerate stress test.** He, Q., Harel, F., Li, Z., Yousfi
+Steiner, N. and Hissel, D., FCLAB, Université Marie et Louis Pasteur and
+Université Gustave Eiffel (2026). Mendeley Data, version 3.
+<https://doi.org/10.17632/dygg6swnpt.3>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Vibroacoustic dataset of DGEN 380 turbofan test bench.** Karkafi, F. and
+El Badaoui, M., Safran Tech (2024). Zenodo.
+<https://doi.org/10.5281/zenodo.13860307>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Fatigue Monitoring of Composites (F-MOC) dataset.** Komninos, P.,
+Kontogiannis, A., Eleftheroglou, N. and Zarouchas, D., Delft University of
+Technology (2024). Mendeley Data, version 1.
+<https://doi.org/10.17632/4zm6jh8jkd.1>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Only the
+acoustic emission databases are used, not the camera images.
+
+**The Dataset for: Real-time personalized health status prediction of
+lithium-ion batteries using deep transfer learning.** Yuan, Y., Ma, G. and
+Xu, S., Huazhong University of Science and Technology (2022). Mendeley Data,
+version 2. <https://doi.org/10.17632/nsc7hnsg4s.2>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Degradation path indicators for lithium-ion batteries.** Röder, F.,
+Plank, C., Danzer, M.A. and Ramasubramanian, S., University of Bayreuth
+(2025). Zenodo, version 1. <https://doi.org/10.5281/zenodo.15755725>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Zero-gap redox flow battery cycling data (KCrPDTA | K4Fe(CN)6, 59 cells).**
+Virk, B.D., Celik, R. and Reber, D. (2026). Zenodo.
+<https://doi.org/10.5281/zenodo.21238174>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Only the
+cycling results in `BatteryData.zip` are used.
+
+**Cycling Data of 64 Cells manufactured by AutoBASS.** Zhang, B., Merker,
+L., Sanin, A. and Stein, H. (2022). Zenodo, version 2.
+<https://doi.org/10.5281/zenodo.7299473>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Described in
+"Robotic cell assembly to accelerate battery research", *Digital Discovery*
+(2022), <https://doi.org/10.1039/D2DD00046F>.
+
+**Lithium-ion battery degradation dataset based on a realistic forklift
+operation profile.** Vilsen, S.B. and Stroe, D.-I., Aalborg University
+(2023). Mendeley Data, version 2. <https://doi.org/10.17632/yz4pttm73n.2>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Only some ageing rounds are used.
+
+**Vibration dataset of main journal bearings in internal combustion engines
+under diverse climatic and varying operating conditions.** Riaz, M.N.,
+Hamza, A., Jabbar, H., Abbas, M. and Tiwana, M.I. (2024). Mendeley Data,
+version 5. <https://doi.org/10.17632/3fcrrdjjvk.5>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Vibration Data for Axial Ball Bearings and Spall Faults.** Ismail, M.,
+Windelberg, J., Bierig, A., Bravo-Imaz, I. and Arnaiz, A., German Aerospace
+Center (DLR) and IK4-Tekniker (2022). Mendeley Data, version 2.
+<https://doi.org/10.17632/chwhh9n3bf.2>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Bearing Vibration Data under Time-varying Rotational Speed Conditions.**
+Huang, H. and Baddour, N., University of Ottawa (2019). Mendeley Data,
+version 2. <https://doi.org/10.17632/v43hmbwxpm.2>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**HUST bearing: a practical dataset for ball bearing fault diagnosis.**
+Hong, H.S. and Thuan, N., Hanoi University of Science and Technology
+(2023). Mendeley Data, version 3. <https://doi.org/10.17632/cbv7jyx4p9.3>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Industrial screw driving dataset collection: Time series data for process
+monitoring and anomaly detection.** West, N. and Deuse, J., TU Dortmund
+University (2026). Zenodo, version 1.2.4.
+<https://doi.org/10.5281/zenodo.23853641>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Electrical signals dataset from fixed-speed and variable-speed synchronous
+generators under healthy and faulty conditions.** Tominaga, R.N. et al.,
+University of São Paulo (2024). Zenodo (release v1.0.2 of
+InnovaPower/MitDev-Eletrica), <https://doi.org/10.5281/zenodo.13685630>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+(LICENSE.txt of the release). Described in *Data in Brief* 57 (2024).
+
+**Measurement data from a 300 kW ORC turbogenerator with tilting-pad journal
+bearings lubricated with siloxane MM (2023 tests).** Bagiński, P., Institute
+of Fluid-Flow Machinery, Polish Academy of Sciences, and Antczak, Ł., Marani
+Sp. z o.o. (2026). Zenodo. <https://doi.org/10.5281/zenodo.24497285>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Large scale machine tool axes heating data: 49 thermocouples, 14 Integral
+Deformation Sensors.** Sáinz de la Maza García, Á., Sastoque Pinilla, L. and
+López de Lacalle, L.N., University of the Basque Country (2025). Zenodo.
+<https://doi.org/10.5281/zenodo.16579804>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Run-to-failure vibration dataset of 3D-printed robotic grippers.** Mota, P.,
+Faculty of Engineering, University of Porto (2026). Zenodo, version 1.0.
+<https://doi.org/10.5281/zenodo.23900128>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Described in an
+article in *Applied Sciences*, <https://doi.org/10.3390/app162110974>. Arms 1
+and 2 are used.
+
+**Sensor data set of one electromechanical cylinder at ZeMA testbed (ZeMA DAQ
+and Smart-Up Unit).** Dorst, T., Gruber, M. and Vedurmudi, A.P., ZeMA and
+PTB (2021). Zenodo. <https://doi.org/10.5281/zenodo.5185953>. Licensed
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Dataset for publication "Test Rig for Investigation of New Generation of
+3.3kV SiC MOSFET Based Traction Converters".** Peroutka, Z., Drábek, P.,
+Molnár, J., Jára, M., Suchý, O., Janouš, Š., Mitsui, Y., Morisaki, S.,
+Horiguchi, T., Mukunoki, Y. and Peroutka, A. (2025). Zenodo.
+<https://zenodo.org/records/20395811>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Only the mission
+profile logs are used.
+
+**Temperature-dependent Lamb wave signals in highly anisotropic CFRP.**
+Kudela, P., Institute of Fluid Flow Machinery, Polish Academy of Sciences
+(2022). Zenodo. <https://doi.org/10.5281/zenodo.7018859>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Guided Wave SHM Data taken from Water Tank 2012-2020.** Croxford, A. and
+Kamath, N.S. (2026). Zenodo. <https://doi.org/10.5281/zenodo.18879904>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Vibration and Motor Current Dataset of Rolling Element Bearing Under Varying
+Speed Conditions for Fault Diagnosis: Subset3.** Jung, W., Kim, S.-H., Yun,
+S., Bae, J. and Park, Y.-H., KAIST and Hyundai Motor Group (2023). Mendeley
+Data, version 7. <https://doi.org/10.17632/j8d8pfkvj2.7>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Only run 5 of
+the four bearing states is used.
+
+**ISU-ILCC Battery Aging Dataset.** Thelen, A., Li, T., Liu, J., Tischer, C.
+and Hu, C., Iowa State University and Iowa Lakes Community College (2023).
+Iowa State University DataShare (figshare), version 2.
+<https://doi.org/10.25380/iastate.22582234.v2>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Only the
+reference tests of 40 cells are used.
+
+**Data for: Deep sorting of reused batteries for enabling long-term
+consistency grouping with unknown prior conditions.** Wang, S., Gao, F. and
+Tian, H., Shandong University (2025). Zenodo.
+<https://doi.org/10.5281/zenodo.14859405>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Only the
+second-life phase is used.
+
+**Research data: Degradation modes of large-format stationary-storage
+LFP-based lithium-ion cells during calendaric and cyclic aging.** Yagci,
+M.C., Richter, O., Behmann, R. and Bessler, W.G., Offenburg University of
+Applied Sciences (2026). Zenodo, version 1.1.
+<https://doi.org/10.5281/zenodo.22939281>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The record asks
+that the journal paper be cited as well: Yagci, M.C. et al., *Journal of
+Energy Storage* 124, 116774 (2025),
+<https://doi.org/10.1016/j.est.2025.116774>. Only the check-up tests are
+used.
+
+**Ageing Data of Lithium-ion "Panasonic NCR18650B" Battery Cells.**
+Galijatovic, E., Rubesa-Zrim, J., Pichler, F. and Scharrer, M.K., VIRTUAL
+VEHICLE Research GmbH (2023). Zenodo, version 1.0.0.
+<https://doi.org/10.5281/zenodo.7896429>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Six of the 116
+cells are used.
+
+## Credit requested, not required
+
+**Mesa del Sol microgrid.** Bashir, A., Leap, C., Blumenthal, A. et al.
+(2023). Power, voltage, frequency and temperature dataset from Mesa Del Sol
+microgrid. Dryad. <https://doi.org/10.5061/dryad.fqz612jzb>. Public domain
+([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).
+
+**Tennessee Eastman Process simulation data.** Rieth, C.A., Amsel, B.D.,
+Tran, R. and Cook, M.B. (2017). Additional Tennessee Eastman Process
+Simulation Data for Anomaly Detection Evaluation. Harvard Dataverse.
+<https://doi.org/10.7910/DVN/6C3JR1>. Dedicated to the public domain. Use of
+the data does not imply endorsement by Pacific Science & Engineering Group,
+Inc. or the authors.
+
+**CNC Mill Tool Wear.** Sun, S. (2018), from the System-level Manufacturing
+and Automation Research Testbed (SMART) at the University of Michigan. Kaggle.
+<https://www.kaggle.com/datasets/shasun/tool-wear-detection-in-cnc-mill>.
+Public domain ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).
+
+**Vibration Data from Rolling Mill.** Duss, L. (2025), sensors by SOMAR SA.
+Kaggle.
+<https://www.kaggle.com/datasets/lukaszduss/vibration-data-from-rolling-mill>.
+Public domain ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).
+
+**Quality Prediction in a Mining Process** (flotation plant). Magalhães
+Oliveira, E. (2017). Kaggle.
+<https://www.kaggle.com/datasets/edumagalhaes/quality-prediction-in-a-mining-process>.
+Public domain ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).
+
+**Solar Power Data for Integration Studies.** National Renewable Energy
+Laboratory (NREL), operated by Alliance for Sustainable Energy, LLC, for the
+U.S. Department of Energy. <https://www.nrel.gov/grid/solar-power-data.html>.
+The data is provided "as is", without warranty. The 137-plant subset is that
+of Lai, G., Chang, W.-C., Yang, Y. and Liu, H., "Modeling Long- and
+Short-Term Temporal Patterns with Deep Neural Networks", *SIGIR* 2018, as
+prepared for GIFT-Eval (Aksu, T. et al., arXiv:2410.10393).
+
+**Out-of-phase fatigue - CFRP with acoustic signals data.** Duda, S. (2025).
+Zenodo. <https://doi.org/10.5281/zenodo.17963959>. Dedicated to the public
+domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/);
+no credit is required, a citation is polite. Funded by the Polish National
+Science Centre, grant 2021/41/N/ST8/03365. The acoustic emission databases
+are not used.
+
+## Validation only, not trained on
+
+These recordings are used only in the validation sets of BasinNext
+(`data/05_benchmarks/val_add_v3` and `val_add_v4`; see README.md,
+"Validation sources of BasinNext, added on 2026-12-16"). No model is
+trained on them, so a model card does not need these lines. They are needed
+when the validation sets, or anything else holding pieces of these
+recordings, is published, and they are good practice in a report that names
+results on them. The validation cases are pieces cut from the recordings,
+some of them resampled; this sentence is the indication of changes.
+
+| Name in the validation sets | Dataset | From | Licence | In |
+|---|---|---|---|---|
+| `kios_m300` | Drone onboard multi-modal sensor dataset (KIOS) | Zenodo 13682870 | CC BY 4.0 | `val_add_v3`, `val_add_v4` |
+| `kios_m300_vo` | Drone sensors with visual odometry (KIOS) | Zenodo 15089283 | CC BY 4.0 | `val_add_v3`, `val_add_v4` |
+| `cmu_vtol` | Package delivery VTOL drone (Carnegie Mellon University) | KiltHub 21997787 | CC BY 4.0 | `val_add_v3`, `val_add_v4` |
+| `cmu_m100` | Package delivery quadcopter (Carnegie Mellon University) | KiltHub 12683453 | CC BY 4.0 | `val_add_v3`, `val_add_v4` |
+| `surge_transistors` | Surge-current tests of modern power transistors | Zenodo 14024651 | CC BY 4.0 | `val_add_v4` |
+| `gan_dpt_s50` | GaN double-pulse calibration captures | Zenodo 23397156 | CC BY 4.0 (data) | `val_add_v4` |
+
+**Drone onboard multi-modal sensor dataset for complex outdoor scenarios.**
+Grigoriou, Y., Souli, N., Kardaras, P. and Kolios, P. (2024). Zenodo,
+version 1. <https://doi.org/10.5281/zenodo.13682870>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Drone onboard multi-modal sensor and feature-based visual odometry dataset
+for complex outdoor scenarios.** Grigoriou, Y., Souli, N. and Kolios, P.
+(2025). Zenodo, version 1. <https://doi.org/10.5281/zenodo.15089283>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Data Collected with Package Delivery VTOL Drone.** Booker, M., Singh, H.,
+Umasankar, N., Patadia, U., Sudhakar, T., Geng, J. and Scherer, S., Carnegie
+Mellon University (2023). KiltHub. <https://doi.org/10.1184/R1/21997787>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Data Collected with Package Delivery Quadcopter Drone.** Rodrigues, T.A.,
+Patrikar, J., Choudhry, A., Feldgoise, J., Arcot, V., Gahlaut, A., Lau, S.,
+Moon, B., Wagner, B., Matthews, H.S., Scherer, S. and Samaras, C., Carnegie
+Mellon University (2021). KiltHub. <https://doi.org/10.1184/R1/12683453>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Datasets of paper titled "A Comparative Evaluation of the Surge Current
+Robustness of Modern Power Transistors".** Kampitsis, G. and Moraitis, T.
+(2024). Zenodo. <https://doi.org/10.5281/zenodo.14024651>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Data and code for Operando Self-Sensing of Charge-Trapping Fatigue in
+Gallium Nitride-Driven Robotic Joints.** Chen, S., Zhang, Q. and Zhang, P.
+(2026). Zenodo. <https://doi.org/10.5281/zenodo.23397156>. The data is
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+(the code, under MIT, is not used). Paper: "Operando Self-Sensing of
+Charge-Trapping Fatigue in Gallium Nitride-Driven Robotic Joints". Only the
+calibration waveforms are used, with every 50th point kept.
 
 ## Not used unless asked for
 

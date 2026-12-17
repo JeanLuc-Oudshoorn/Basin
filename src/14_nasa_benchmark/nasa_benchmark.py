@@ -1,18 +1,19 @@
 """Stage 14: forecasting on the NASA Prognostics Data Repository.
 
-Runs Basin, Timestral, TimeH2O and Chronos-2 and three classical forecasts
-(naive, Holt-Winters, AutoTheta, AutoARIMA) on the cases `nasa_cases.py` cut from eleven
-NASA datasets: batteries, bearings, a milling machine, turbofan engines,
-power electronics, capacitors and composite coupons. Every case is one call
-to the model, which is timed. Scores: nMASE for the point forecast, nCRPS for
-the quantiles, per dataset and overall. Plain forecasting only; nothing here
-touches training data or the holdout.
+Runs Basin, Timestral, TimeH2O, Chronos-2 and Chronos-3 and four classical forecasts
+(naive, Holt-Winters, AutoTheta, AutoARIMA) on the cases `nasa_cases.py` cut from
+fourteen NASA datasets: batteries, bearings, a milling machine, turbofan engines,
+power electronics, capacitors, composite coupons and riveted aluminium joints.
+Every case is one call to the model, which is timed. Scores: nMASE for the
+point forecast, nCRPS for the quantiles, per dataset and overall. Plain
+forecasting only; nothing here touches training data or the holdout.
 """
 # ruff: noqa: E402
 
 import argparse
 import json
 import platform
+import shutil
 import sys
 from pathlib import Path
 from time import perf_counter
@@ -28,7 +29,7 @@ from classical_models import (
     holt_winters,
     naive,
 )
-from nasa_cases import RECORD, case_settings, load_cases
+from nasa_cases import RECORD, load_cases, made_with
 from nasa_plots import write_plots
 from nasa_scoring import leaderboard, score_model, summarise
 from nasa_tables import NASA, processed_directory, settings
@@ -213,6 +214,13 @@ def score_run(output, cases, record, benchmark=NASA):
     facts = {
         "Basin": record.get("basin") or "not run",
         "Cases": f"{len(cases):,} ({record.get('prepared', '')})",
+    }
+    if record.get("reused"):
+        facts["Reused"] = (
+            f"forecasts and times of {', '.join(record['reused']['models'])} "
+            f"copied from run {record['reused']['run']} (same cases)"
+        )
+    facts |= {
         "Inputs": inputs,
         "Machine": record.get("machine", ""),
         "Plots": ", ".join(plots),
@@ -235,7 +243,7 @@ def prepared_cases(options, benchmark=NASA):
             f"No prepared cases in {directory}. Make them with: {prepare}"
         )
     cases, prepared = load_cases(directory)
-    if prepared["settings"] != case_settings(options):
+    if not made_with(prepared, options):
         raise ValueError(
             f"The cases in {directory} were prepared with other settings than "
             f"{benchmark.section} in the configuration now has. Prepare again: "
@@ -286,6 +294,59 @@ def earlier_run(options, name, prepared):
     )
 
 
+def prepared_stamp(prepared):
+    return f"{prepared['created_utc']}, sha256 {prepared['cases_sha256'][:12]}"
+
+
+def reusable_run(options, name, prepared):
+    """(folder, record) of a scored full run on exactly the prepared cases.
+
+    `name` is a run folder, or "latest": the most recently scored such run.
+    """
+    root = results_root(options)
+    stamp = prepared_stamp(prepared)
+
+    def record_of(folder):
+        path = folder / "run.json"
+        if not (path.is_file() and (folder / COMPLETED).is_file()):
+            return None
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    if name != "latest":
+        folder = root / name
+        record = record_of(folder)
+        if record is None:
+            raise ValueError(f"{folder} is not a scored run")
+        if record.get("limit"):
+            raise ValueError(
+                f"{folder} is a trial on a subset; only a full run is reused"
+            )
+        if record["prepared"] != stamp:
+            raise ValueError(f"{folder} was run on other cases than are prepared now")
+        return folder, record
+    found = []
+    for folder in root.iterdir() if root.is_dir() else []:
+        record = record_of(folder) if folder.is_dir() else None
+        if record and not record.get("limit") and record["prepared"] == stamp:
+            found.append(((folder / COMPLETED).stat().st_mtime_ns, folder, record))
+    if not found:
+        raise ValueError(f"No scored full run in {root} on the cases prepared now")
+    _, folder, record = max(found, key=lambda item: item[0])
+    return folder, record
+
+
+def fresh_folder(root, name):
+    """A new folder `root/name` (or `name_2`, ...); an existing one is never used."""
+    for attempt in range(1, 1000):
+        folder = root / (name if attempt == 1 else f"{name}_{attempt}")
+        try:
+            folder.mkdir(parents=True)
+            return folder
+        except FileExistsError:
+            continue
+    raise FileExistsError(f"No free folder name for {root / name}")
+
+
 def extended_forecasts(forecaster, cases, path, earlier, log):
     """Forecasts of every case: those of `earlier` (an .npz), then the rest.
 
@@ -322,6 +383,20 @@ def run(config, args, log=print, benchmark=NASA):
     learned = [name for name in names if name not in CLASSICAL]
     loaded = {}
     earlier = None
+    source, reused = None, []
+    if getattr(args, "reuse", None):
+        if args.resume or getattr(args, "extend", None) or args.limit:
+            raise ValueError(
+                "--reuse makes a new full run: not with --resume, --extend or --limit"
+            )
+        source, before = reusable_run(options, args.reuse, prepared)
+        reused = [
+            m for m in before["models"] if m not in names and m in options["models"]
+        ]
+        missing = [m for m in options["models"] if m not in names and m not in reused]
+        log(f"taking the forecasts of {reused} from {source.name}")
+        if missing:
+            log(f"not in {source.name}, so left out: {missing}")
     if getattr(args, "extend", None):
         earlier, before = earlier_run(options, args.extend, prepared)
         output = results_root(options) / f"{args.extend}_extended"
@@ -357,11 +432,13 @@ def run(config, args, log=print, benchmark=NASA):
     else:
         cases = limited(cases, args.limit)
         record = {
-            "prepared": f"{prepared['created_utc']}, sha256 {prepared['cases_sha256'][:12]}",
+            "prepared": prepared_stamp(prepared),
             "cases": len(cases),
             "limit": args.limit,
             "models": {},
         }
+        if "basin" in reused and before.get("basin"):
+            record["basin"] = before["basin"]
     if learned:
         fakebench, torch, configure_cuda_memory, _ = stage_modules()
         torch.set_num_threads(config["training"].get("cpu_threads", 4))
@@ -378,6 +455,13 @@ def run(config, args, log=print, benchmark=NASA):
         if "basin" in names:
             loaded["basin"] = build("basin", config, options)
             record["basin"] = loaded["basin"].details
+            if source is not None and before.get("basin") == record["basin"]:
+                log(
+                    f"WARNING: Basin's weights are those of {source.name} "
+                    f"({record['basin'].get('checkpoint')}); this run will repeat "
+                    "its forecasts. Give the configuration whose paths.training "
+                    "holds the new weights with --config."
+                )
         root = results_root(options) / "trials" if args.limit else results_root(options)
         if learned:
             output = fakebench.new_run(
@@ -390,10 +474,25 @@ def run(config, args, log=print, benchmark=NASA):
             from datetime import datetime, timezone
 
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            output = root / f"{stamp}_classical"
-            output.mkdir(parents=True)
+            output = fresh_folder(root, f"{stamp}_classical")
     record["machine"] = machine_description()
     (output / "forecasts").mkdir(exist_ok=True)
+    if reused:
+        # Same cases, so the same forecasts: copied, not made again. Their
+        # times are those measured in the earlier run.
+        for name in reused:
+            shutil.copy2(source / "forecasts" / f"{name}.npz", output / "forecasts")
+            record["models"][name] = {
+                **before["models"][name],
+                "reused_from": source.name,
+            }
+        record["reused"] = {"run": source.name, "models": reused}
+        if before.get("machine") != record["machine"]:
+            log(
+                f"{source.name} ran on another machine ({before.get('machine')}): "
+                "the times of the reused models are not comparable"
+            )
+        (output / "run.json").write_text(json.dumps(record, indent=2), "utf-8")
     log(f"{title} {len(cases)} cases, models {names}; output={output}")
     for name in names:
         path = output / "forecasts" / f"{name}.npz"
@@ -476,12 +575,27 @@ def main(benchmark=NASA, script=__file__, description=__doc__):
         help="score the saved forecasts of this run folder again; runs no model",
     )
     parser.add_argument(
+        "--reuse",
+        metavar="RUN",
+        nargs="?",
+        const="latest",
+        help="run only --models in a new folder and copy the forecasts of the "
+        "other models from RUN, a scored full run on the same cases (default: "
+        "the latest such run)",
+    )
+    parser.add_argument(
         "--extend",
         metavar="RUN",
         help="the cases of this run plus datasets added since (nasa_cases.py "
         "--add): forecast only the added cases, into RUN_extended",
     )
     args = parser.parse_args()
+    if args.reuse and (args.resume or args.extend or args.limit):
+        parser.error(
+            "--reuse makes a new full run: not with --resume, --extend or --limit"
+        )
+    if args.reuse and not args.models:
+        parser.error("--reuse needs --models: the models to run again")
     config = json.loads(Path(args.config).read_text(encoding="utf-8"))
     if args.rescore:
         rescore(config, args.rescore, benchmark)
@@ -503,6 +617,7 @@ def main(benchmark=NASA, script=__file__, description=__doc__):
     extra += ["--limit", str(args.limit)] if args.limit else []
     extra += ["--resume", args.resume] if args.resume else []
     extra += ["--extend", args.extend] if args.extend else []
+    extra += ["--reuse", args.reuse] if args.reuse else []
     with run_context(config, benchmark.section):
         if launch_wsl(script, args.config, extra_args=extra):
             return

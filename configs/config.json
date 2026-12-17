@@ -16,8 +16,7 @@
   "data": {
     "validation_policy": "sampled_training_origins",
     "generated_dates": [
-      "2026-11-15",
-      "2026-11-16"
+      "2026-12-03"
     ],
     "context_length": 2048,
     "horizon": 112,
@@ -102,7 +101,10 @@
     "epochs": 3,
     "checkpoint_every": 0,
     "resume": "auto",
-    "start_from": null,
+    "start_from": {
+      "checkpoint": "results/221m_model_epoch3/training/latest_checkpoint.pt",
+      "weights": "best"
+    },
     "cpu_threads": 4,
     "shuffle": true,
     "scheduler": {
@@ -110,7 +112,7 @@
       "warmup_steps": 5000,
       "min_learning_rate": 1e-05
     },
-    "holdout_tables": 50000,
+    "holdout_tables": 25000,
     "batch_size": 8,
     "gradient_accumulation_steps": 1,
     "microbatch_size": 8,
@@ -160,6 +162,7 @@
     "benchmark_models": [
       "naive",
       "chronos",
+      "chronos3",
       "timestral",
       "timeh2o"
     ],
@@ -170,6 +173,11 @@
     "chronos": {
       "model_id": "amazon/chronos-2",
       "revision": "29ec3766d36d6f73f0696f85560a422f50e8498c",
+      "batch_size": 32
+    },
+    "chronos3": {
+      "model_id": "amazon/chronos-3-small",
+      "revision": "807c03969daac1d7048aa2af2b7dadcee11d4747",
       "batch_size": 32
     },
     "timestral": {
@@ -340,7 +348,7 @@
     "raw": "data/05_benchmarks/NASA",
     "processed": "data/05_benchmarks/NASA_processed",
     "results": "results/model/nasa_benchmark",
-    "models": ["basin", "naive", "holtwinters", "autotheta", "autoarima", "chronos2", "timestral", "timeh2o"],
+    "models": ["basin", "naive", "holtwinters", "autotheta", "autoarima", "chronos2", "chronos3", "timestral", "timeh2o"],
     "horizon": 112,
     "context_lengths": [128, 256, 512, 1024, 2048],
     "short_context_length": 64,

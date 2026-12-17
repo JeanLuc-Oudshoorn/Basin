@@ -26,12 +26,14 @@ COLOURS = {
     "timestral": "#eb6834",
     "timeh2o": "#1baf7a",
     "chronos2": "#eda100",
+    "chronos3": "#e34948",
     "holtwinters": "#e87ba4",
     "autotheta": "#008300",
     "autoarima": "#7a5c00",
     "naive": "#6250d6",
 }
-SPARE = "#e34948"
+# For a model that has no colour of its own (Chronos-3 took the red).
+SPARE = "#8a8984"
 
 
 def colour(model):
