@@ -116,9 +116,19 @@ class SwiGLU(nn.Module):
         self.w3 = nn.Linear(d_ff, d_model, bias=False)
         self.drop = nn.Dropout(dropout)
 
+    def prepare(self, ld: torch.dtype):
+        """Weights in the dtype the linear layers run in (autocast casts them on every call otherwise)."""
+        self.ld = ld
+        self.eps = self.norm.eps
+        self.norm_w = self.norm.weight.detach()
+        self.w12_w = self.w12.weight.detach().to(ld)
+        self.w3_w = self.w3.weight.detach().to(ld)
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        gate, up = self.w12(self.norm(x)).chunk(2, dim=-1)
-        return x + self.drop(self.w3(gate * F.silu(up)))
+        # x: float32 residual stream. Same operations as before, without the no-op casts and the dropout.
+        h = x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps) * self.norm_w
+        gate, up = F.linear(h.to(self.ld), self.w12_w).chunk(2, dim=-1)
+        return x + F.linear(gate * F.silu(up), self.w3_w)
 
 
 def _solve_3x3_sym(A: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
@@ -1115,39 +1125,58 @@ class PartialRoPETimeAttention(nn.Module):
             else None
         )
 
+    def prepare(self, ld: torch.dtype):
+        """Constants and weights in the dtype the layer computes in (done once, not on every call)."""
+        self.ld = ld
+        self.eps = self.norm.eps
+        self.norm_w = self.norm.weight.detach()
+        self.qkv_w = self.qkv.weight.detach().to(ld)
+        self.gate_w = self.gate.weight.detach().to(ld)
+        self.out_w = self.out_proj.weight.detach().to(ld)
+        # q and k are normalised in one go: their weights stacked as (2, 1, head_dim)
+        self.qk_w = torch.stack(
+            [self.q_norm.weight.detach(), self.k_norm.weight.detach()]
+        )[:, None, :]
+        if self.v_res_logit is not None:
+            alpha = torch.sigmoid(self.v_res_logit.detach()).to(ld)
+            self.alpha = alpha
+            self.one_minus_alpha = 1.0 - alpha
+
     def forward(
         self,
-        x: torch.Tensor,  # (R, S, D)
+        x: torch.Tensor,  # (R, S, D) float32
         cos: torch.Tensor,  # (1, 1, S, rope_dim)
-        sin: torch.Tensor,  # (1, 1, S, rope_dim)
+        sin: torch.Tensor,  # (1, 1, S, rope_dim), sign of the first half flipped (see _build_two_stream_masks_and_rope)
         attn_mask: torch.Tensor,  # (R, 1, S, S) bool (True = allowed)
         logn_scale: torch.Tensor,  # (R, 1, S, 1)
         v_first: torch.Tensor | None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         r, s, d = x.shape
-        h_in = self.norm(x)
-        qkv = self.qkv(h_in).view(r, s, 3, self.num_heads, self.head_dim)
-        q, k, v = qkv.unbind(dim=2)
-        q = self.q_norm(q).transpose(1, 2)
-        k = self.k_norm(k).transpose(1, 2)
-        v = v.transpose(1, 2)
+        nh, hd, rd = self.num_heads, self.head_dim, self.rope_dim
+        h_in = x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps) * self.norm_w
+        h_lo = h_in.to(self.ld)
+        qkv = F.linear(h_lo, self.qkv_w).view(r, s, 3, nh, hd)
+        # q and k together: RMSNorm per head, rounded to the linear dtype, then scaled by the weights
+        qk = qkv[:, :, :2].float()
+        qk = qk * torch.rsqrt(qk.pow(2).mean(-1, keepdim=True) + self.eps)
+        qk = qk.to(qkv.dtype) * self.qk_w
+        # partial RoPE on both: rotate-half without the minus sign (it sits in `sin`), then the unrotated rest
+        qk = qk.permute(2, 0, 3, 1, 4)  # (2, R, H, S, hd)
+        xr, xu = qk[..., :rd], qk[..., rd:]
+        h = rd // 2
+        xr_rot = torch.cat((xr[..., h:], xr[..., :h]), dim=-1)
+        qk = torch.cat(((xr * cos) + (xr_rot * sin), xu), dim=-1)
+        qk[0].mul_(logn_scale)
+        qk = qk.to(self.ld)
+        v = qkv[:, :, 2].transpose(1, 2)
         if v_first is None:
             v_first = v
         elif self.v_res_logit is not None:
-            alpha = torch.sigmoid(self.v_res_logit).to(v.dtype)
-            v = (1.0 - alpha) * v + alpha * v_first
-        q = _apply_partial_rope(q, cos, sin, self.rope_dim) * logn_scale.to(q.dtype)
-        k = _apply_partial_rope(k, cos, sin, self.rope_dim)
-        attended = F.scaled_dot_product_attention(
-            q,
-            k,
-            v,
-            attn_mask=attn_mask,
-            dropout_p=self.drop.p if self.training else 0.0,
-        )
+            v = self.one_minus_alpha * v + self.alpha * v_first
+        attended = F.scaled_dot_product_attention(qk[0], qk[1], v, attn_mask=attn_mask)
         attended = attended.transpose(1, 2).contiguous().view(r, s, d)
-        gated = attended * torch.sigmoid(self.gate(h_in))
-        return x + self.drop(self.out_proj(gated)), v_first
+        gated = attended * torch.sigmoid(F.linear(h_lo, self.gate_w))
+        return x + F.linear(gated, self.out_w), v_first
 
 
 class CausalSeriesPhaseGroupAttention(nn.Module):
@@ -1628,6 +1657,15 @@ class BasinTiny(nn.Module):
         )
         self._init_weights()
 
+    def prepare(self, device: torch.device, use_bf16: bool = True):
+        """Inference set-up after the weights are loaded: weights and constants in the dtype each layer computes in."""
+        self.ld = (
+            torch.bfloat16 if (use_bf16 and device.type == "cuda") else torch.float32
+        )
+        for blk in self.blocks:
+            blk.time_attn.prepare(self.ld)
+            blk.ffn.prepare(self.ld)
+
     def _init_weights(self):
         scale_res = 0.02 / math.sqrt(2 * self.cfg.num_layers)
         for name, m in self.named_modules():
@@ -1937,7 +1975,10 @@ class BasinTiny(nn.Module):
         freqs = pos[:, None] * self.rope_inv_freq[None, :]
         emb = torch.cat((freqs, freqs), dim=-1)
         cos = emb.cos().to(dtype)[None, None]
-        sin = emb.sin().to(dtype)[None, None]
+        sin = emb.sin().to(dtype)
+        # rotate-half without its minus sign: (-x2) * sin == x2 * (-sin) exactly, so the sign moves into the table
+        half = sin.shape[-1] // 2
+        sin = torch.cat((-sin[..., :half], sin[..., half:]), dim=-1)[None, None]
         return time_mask, logn_scale, cos, sin, dec_origin_idx
 
     def _decode_asinh_quantiles(
@@ -2407,4 +2448,5 @@ def load_model(ckpt_path, device: torch.device) -> BasinTiny:
     model = BasinTiny(BasinTinyConfig(**ckpt["config"])).to(device)
     model.load_state_dict(ckpt.get("ema_state_dict") or ckpt["state_dict"], strict=True)
     model.eval()
+    model.prepare(device)
     return model

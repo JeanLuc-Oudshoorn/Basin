@@ -15,3 +15,13 @@ over all samples; paired A/B against the previous commit where a change is judge
 * Contexts of 128 steps or fewer take three model calls (about 3x the time).
 
 ## Changes
+
+### 1. Time attention and feed-forward layers (kept: GPU -10.0%)
+
+* weights cast to bf16 once (autocast re-cast ~110 of them on every call), the layer input cast once for the qkv and
+  gate projections (it was cast twice), no dropout calls, no no-op casts;
+* q and k normalised in one pass (one stacked weight), and rotated together: the sign of rotate-half moved into the
+  sin table (`(-x) * s == x * (-s)` exactly) which also removes two `neg` per layer;
+* sigmoid and `1 - alpha` of the value-residual gate computed once.
+* GPU, paired A/B against the baseline commit: ratio 0.900 (per-pass 0.890 to 0.903); bit-identical on 260/260 requests and
+  64/64 batched calls on GPU and CPU.
