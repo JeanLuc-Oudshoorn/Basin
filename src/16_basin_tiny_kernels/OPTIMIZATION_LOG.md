@@ -82,3 +82,16 @@ over all samples; paired A/B against the previous commit where a change is judge
   compares every output bit for bit (266/266 calls identical here), which localises a mismatch to one function.
 * GPU, paired A/B against commit 4: ratio 0.939 (per pass 0.934 to 0.941); bit-identical on 260/260 requests and 64/64
   batched calls on GPU and CPU.
+
+### 6. Pattern lookup: pooled windows by gather, shared casts (kept: GPU -3.0%)
+
+* `_log_windows` built the (steps+1, 160) window matrix of the history from three pooling passes (each 10 kernels, the
+  16-step one twice), six pads, unfolds and two concatenations: 65 kernels. The three resolutions are pooled together
+  (one `index_select`, one subtraction, one division of stacked float64 tensors), the 160 columns are one gather from the
+  pooled means (positions before the first step read element 0, which is exactly zero for every resolution), and the
+  window and the mask share the gather: 14 kernels. The 16-step pooling that was computed twice is shared.
+* `_pattern_distances`: every matmul operand is cast to bf16 once (autocast cast key_mask five times, `own @ key_mask`
+  was computed twice), and the sums that repeated (`weighted.sum`, `own.sum`, `g.square`) are shared.
+* Constants that depend on the number of steps (indices, `back`, `lead_end`, masks) cached.
+* GPU, paired A/B against commit 5: ratio 0.970 (per pass 0.963 to 0.974); bit-identical on 260/260 requests and 64/64
+  batched calls on GPU and CPU; unit replay of `_pattern_distances` and `_prep_readout_cache` identical on 266/266 calls.

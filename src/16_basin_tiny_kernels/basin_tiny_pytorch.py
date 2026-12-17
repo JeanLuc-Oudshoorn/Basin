@@ -277,6 +277,11 @@ class SurgicalCopyTrend(nn.Module):
         self.narrow_gate = nn.Linear(hidden, p)
         self.reset_gates()
         self._tc: dict = {}  # trend constants per context length
+        self._wc: dict = {}  # pattern-lookup constants per context length
+        self.ld = torch.float32
+
+    def prepare(self, ld: torch.dtype):
+        self.ld = ld
 
     def reset_gates(self):
         p = self.patch
@@ -293,74 +298,110 @@ class SurgicalCopyTrend(nn.Module):
             self.mix_logits.bias.copy_(init_b)
             self.narrow_gate.bias.fill_(-4.5)
 
-    @staticmethod
-    def _log_windows(y: torch.Tensor, obs_f: torch.Tensor, patch: int):
-        rows, steps = y.shape
-        zero = torch.zeros(rows, 1, dtype=torch.float64, device=y.device)
-        total = torch.cat((zero, y.double().cumsum(1)), 1)
-        number = torch.cat((zero, obs_f.double().cumsum(1)), 1)
-        pos = torch.arange(steps + 1, device=y.device)
-
-        def pooled(span: int):
-            first = (pos - span).clamp_min(0)
-            cnt = number - number[:, first]
-            return ((total - total[:, first]) / cnt.clamp_min(1.0)).float(), cnt.float()
-
-        vals, masks, start = [], [], 0
-        for count, span in LOG_LAYOUT:
-            mean, seen = pooled(span)
-            seen = (seen >= span / 2.0).float()
-            reach, size = start + span * (count - 1), span * (count - 1) + 1
-            vals.append(
-                F.pad(mean, (reach, 0)).unfold(1, size, 1)[:, : steps + 1, ::span]
-            )
-            masks.append(
-                F.pad(seen, (reach, 0)).unfold(1, size, 1)[:, : steps + 1, ::span]
-            )
+    def _wconsts(self, steps: int, device: torch.device) -> SimpleNamespace:
+        """Index tensors and constants of the pattern lookup that depend only on the number of context steps."""
+        key = (steps, device)
+        c = self._wc.get(key)
+        if c is not None:
+            return c
+        s = steps + 1
+        p, leads = self.patch, self.leads
+        pos = torch.arange(s, device=device)
+        spans = [span for _, span in LOG_LAYOUT]
+        # row k of the pooled means starts at k * s; every window element reads one of them, or element 0 (which is
+        # exactly zero for every span) where the window starts before the first step
+        s_idx = pos[:, None]
+        parts, start = [], 0
+        for k, (count, span) in enumerate(LOG_LAYOUT):
+            reach = start + span * (count - 1)
+            raw = s_idx + span * torch.arange(count, device=device)[None, :] - reach
+            parts.append(torch.where(raw >= 0, k * s + raw, torch.zeros_like(raw)))
             start += count * span
-        level, recent = pooled(patch)
-        return torch.cat(vals, -1), torch.cat(masks, -1), level, recent
+        c = SimpleNamespace(
+            s=s,
+            zcol={},
+            pos=pos,
+            first=torch.cat([(pos - span).clamp_min(0) for span in spans]),
+            half=torch.tensor(
+                [span / 2.0 for span in spans], dtype=torch.float32, device=device
+            ).view(1, len(spans), 1),
+            gidx=torch.cat(parts, dim=-1).reshape(-1),
+            pos_ge_p=(pos[None, :] >= p),
+            back=(steps - pos).float(),
+            lead_end=(
+                pos[None, :] + (torch.arange(1, leads + 1, device=device) * p)[:, None]
+            )
+            <= steps,
+        )
+        self._wc[key] = c
+        return c
+
+    def _log_windows(self, y: torch.Tensor, obs_f: torch.Tensor, patch: int):
+        """Log-spaced multi-resolution windows of the history. All three resolutions are pooled at once and the
+        (steps+1, 160) window matrix is one gather from the pooled means (same values as the pad/unfold version)."""
+        rows, steps = y.shape
+        c = self._wconsts(steps, y.device)
+        s = c.s
+        n_sp = len(LOG_LAYOUT)
+        # running sums and counts (float64), with a leading zero column
+        zc = c.zcol.get(rows)
+        if zc is None:
+            zc = c.zcol[rows] = torch.zeros(
+                2, rows, 1, dtype=torch.float64, device=y.device
+            )
+        tn = torch.cat(
+            (zc, torch.stack((y, obs_f)).double().cumsum(dim=-1)), dim=-1
+        )  # (2, R, S)
+        d = tn[:, :, None, :] - tn.index_select(2, c.first).view(2, rows, n_sp, s)
+        cnt = d[1]  # (R, 3, S)
+        mean = (d[0] / cnt.clamp_min(1.0)).float()
+        cnt_f = cnt.float()
+        seen = (cnt_f >= c.half).float()
+        both = torch.stack((mean.view(rows, n_sp * s), seen.view(rows, n_sp * s)))
+        win = both.index_select(2, c.gidx).view(2, rows, s, -1)
+        # the pooling over `patch` steps is the one of the last resolution
+        assert LOG_LAYOUT[-1][1] == patch  # nosec B101
+        return win[0], win[1], mean[:, -1], cnt_f[:, -1]
 
     @torch.no_grad()
     def _pattern_distances(self, y: torch.Tensor, obs_f: torch.Tensor):
         rows, steps = y.shape
         p = self.patch
-        device = y.device
+        c = self._wconsts(steps, y.device)
+        ld = self.ld
         windows, mask, level, recent = self._log_windows(y, obs_f, p)
         f = (windows - level[..., None]) * mask
-        S = steps + 1
 
         g = f[:, -1:, :]
-        q_mask = mask[:, -1:, :]
-        lag_w = self.lag_weights.to(device=device, dtype=torch.float32)
-        weighted = q_mask * lag_w
-
+        weighted = mask[:, -1:, :] * self.lag_weights
         key_mask = mask.transpose(1, 2).contiguous()
         f_t = f.transpose(1, 2).contiguous()
-        shared = weighted @ key_mask
+        # the matmuls run in the linear dtype; every operand is cast once (autocast cast each use again)
+        w_lo, km_lo = weighted.to(ld), key_mask.to(ld)
+        shared = w_lo @ km_lo
 
         fill = self.fill_val
-        own = weighted * g.square()
-        lacking = own.sum(-1, keepdim=True) - own @ key_mask
+        g2 = g.square()
+        own = weighted * g2
+        own_sum = own.sum(-1, keepdim=True)
+        own_km = own.to(ld) @ km_lo
+        lacking = own_sum - own_km
         everything = weighted.sum(-1, keepdim=True)
         dist = (
-            weighted @ f_t.square()
-            - 2.0 * (weighted * g) @ f_t
-            + own @ key_mask
+            w_lo @ f_t.square().to(ld)
+            - (2.0 * (weighted * g)).to(ld) @ f_t.to(ld)
+            + own_km
             + fill * lacking
         ) / (shared + fill * (everything - shared)).clamp_min(1e-6)
-        energy = (weighted * g.square()).sum(-1, keepdim=True) / weighted.sum(
-            -1, keepdim=True
-        ).clamp_min(1e-6)
+        energy = own_sum / everything.clamp_min(1e-6)
         floor = energy + 1e-4
         relative = (dist.clamp_min(0.0) / floor).squeeze(1)
 
-        pos = torch.arange(S, device=device)
-        enough = 0.02 * weighted.sum(-1).squeeze(1)
+        enough = 0.02 * everything.view(rows)
         usable = (
             (shared.squeeze(1) >= enough[:, None])
             & (recent >= 1.0)
-            & (pos[None, :] >= p)
+            & c.pos_ge_p
             & (recent[:, -1:] >= 1.0)
         )
 
@@ -371,19 +412,15 @@ class SurgicalCopyTrend(nn.Module):
     @torch.no_grad()
     def _prep_readout_cache(self, y: torch.Tensor, obs_f: torch.Tensor):
         rows, steps = y.shape
-        S = steps + 1
+        c = self._wconsts(steps, y.device)
         p, leads = self.patch, self.leads
-        device = y.device
-        pos = torch.arange(S, device=device)
-        back = (steps - pos).float()
         ahead = F.pad(y, (0, leads * p)).unfold(1, leads * p, 1)
         ahead_obs = F.pad(obs_f, (0, leads * p)).unfold(1, leads * p, 1)
-        ahead_p = ahead.view(rows, S, leads, p)
-        complete = (ahead_obs.view(rows, S, leads, p).sum(dim=-1) == p).permute(0, 2, 1)
-        lead_end = (
-            pos[None, :] + (torch.arange(1, leads + 1, device=device) * p)[:, None]
-        ) <= steps
-        return ahead, ahead_p, complete, lead_end, back
+        ahead_p = ahead.view(rows, c.s, leads, p)
+        complete = (ahead_obs.view(rows, c.s, leads, p).sum(dim=-1) == p).permute(
+            0, 2, 1
+        )
+        return ahead, ahead_p, complete, c.lead_end, c.back
 
     @torch.no_grad()
     def _readout_analog(self, cache, relative, extra, level, usable, sharp_t, level_w):
@@ -1418,6 +1455,7 @@ class BasinTiny(nn.Module):
         )
         for mlp in (self.patch_embed, self.origin_stats_proj, self.head):
             mlp.prepare(self.ld)
+        self.surgical_copy.prepare(self.ld)
         for blk in self.blocks:
             blk.time_attn.prepare(self.ld)
             if blk.group_attn is not None:
