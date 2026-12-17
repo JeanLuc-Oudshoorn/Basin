@@ -145,3 +145,11 @@ over all samples; paired A/B against the previous commit where a change is judge
 * Measured and rejected: `F.rms_norm` (a fused op that would remove 5 kernels at each of 67 norms) differs from the manual
   RMSNorm chain in 19.3% of the elements; PyTorch allocator setting `expandable_segments` makes no difference; autocast
   dispatch costs under 1% (not worth rewriting every op to explicit dtypes).
+
+### 11. Trend fits of the two windows as one batch (kept: GPU -2.2%)
+
+* The fits of the last window and of the window before the 32-step hold-out (regressions, quadratic moment sums, the 3x3
+  solve) are one function `_fit`. For 160 steps or more both windows have 128 steps and use identical weights, so the two
+  sets run as one batch of twice the rows (about 45 kernels fewer); shorter contexts call it twice, as before.
+* GPU, paired A/B against commit 10, 8 passes: ratio 0.978 (per pass 0.974 to 0.986); unit replay of
+  `_compute_unchoked_trends` identical on 266/266 (GPU) and 156/156 (CPU) calls; parity on GPU and CPU 260/260 and 64/64.

@@ -676,6 +676,43 @@ class SurgicalCopyTrend(nn.Module):
         t = c6.index_select(1, c.ixc).view(rows, 3, 3) * b[:, None, :]
         return ((t[..., 0] + t[..., 1]) + t[..., 2]) * inv[:, None]
 
+    def _fit(self, y, m, win_masks, t_idx, ua, reg, c):
+        """Two linear fits (the last 32 steps and the whole window) and the safe quadratic fit of (n, w) rows.
+
+        Returns (ok2, b2, a2, r2_2, s0, ok_q, wy_s, coef): enough observed points per fit, slope and intercept of both
+        linear fits, their R^2, the observed count, the quadratic's own gate and its three coefficients."""
+        w2 = m[:, None, :] * win_masks[None]  # (n, 2, w)
+        n2 = w2.sum(dim=-1, keepdim=True)
+        ok2 = n2.squeeze(-1) >= 8.0
+        n2c = n2.clamp_min(1.0)
+        t_mu = (w2 * t_idx).sum(dim=-1, keepdim=True) / n2c
+        y_mu = (w2 * y[:, None, :]).sum(dim=-1, keepdim=True) / n2c
+        dt = (t_idx - t_mu) * w2
+        dy = (y[:, None, :] - y_mu) * w2
+        s_p = (torch.stack((dt, dt, dy)) * torch.stack((dt, dy, dy))).sum(
+            dim=-1
+        )  # dt.dt, dt.dy, dy.dy
+        s_c = s_p.clamp_min(1e-12)
+        cty = s_p[1]
+        vt, vy = s_c[0], s_c[2]
+        b2 = cty / vt
+        a2 = y_mu.squeeze(-1) - b2 * t_mu.squeeze(-1)
+        r2_2 = (cty.square() / (vt * vy)).clamp(0.0, 1.0)
+        s0 = m.sum(dim=-1)
+        ok_q = s0 >= 20.0
+        mu12 = m[None] * ua  # m.u1, m.u2
+        s12 = mu12.sum(dim=-1)
+        s34 = (mu12[1][None] * ua).sum(dim=-1)  # (m.u2).u1, (m.u2).u2
+        e0, e1, e2 = reg
+        v6 = torch.stack(
+            (s0 + e0, s12[0], s12[1], s12[1] + e1, s34[0], s34[1] + e2), dim=-1
+        )
+        wy = m * y
+        wy_s = wy.sum(dim=-1)
+        wyu = (wy[None] * ua).sum(dim=-1)
+        rhs = torch.stack((wy_s, wyu[0], wyu[1]), dim=-1)
+        return ok2, b2, a2, r2_2, s0, ok_q, wy_s, self._solve3(v6, rhs, c)
+
     @torch.no_grad()
     def _compute_unchoked_trends(
         self,
@@ -715,24 +752,36 @@ class SurgicalCopyTrend(nn.Module):
         y_u = torch.where(obs, (x - last_raw[:, None]) / sc_eff[:, None], c.zero)
         y_sub, m_sub = y_u[:, -w:], obs_d[:, -w:]
 
-        # linear fits over the last 32 and the last 128 steps, both windows at once
-        w2 = m_sub[:, None, :] * c.win_masks[None]  # (R, 2, w)
-        n2 = w2.sum(dim=-1, keepdim=True)
-        ok2 = n2.squeeze(-1) >= 8.0
-        n2c = n2.clamp_min(1.0)
-        t_mu = (w2 * c.t_idx).sum(dim=-1, keepdim=True) / n2c
-        y_mu = (w2 * y_sub[:, None, :]).sum(dim=-1, keepdim=True) / n2c
-        dt = (c.t_idx - t_mu) * w2
-        dy = (y_sub[:, None, :] - y_mu) * w2
-        s_p = (torch.stack((dt, dt, dy)) * torch.stack((dt, dy, dy))).sum(
-            dim=-1
-        )  # dt.dt, dt.dy, dy.dy
-        s_c = s_p.clamp_min(1e-12)
-        cty = s_p[1]
-        vt, vy = s_c[0], s_c[2]
-        b2 = cty / vt
-        a2 = y_mu.squeeze(-1) - b2 * t_mu.squeeze(-1)
-        r2_2 = (cty.square() / (vt * vy)).clamp(0.0, 1.0)  # (R, 2)
+        # linear and quadratic fits of the last window, and (from 56 steps on) of the window before the 32-step hold-out;
+        # with 160 steps or more both windows have 128 steps and the two sets of fits are one batched computation
+        w_sc = c.w_sc if steps >= 56 else 0
+        fit_main = (c.win_masks, c.t_idx, c.ua, c.reg)
+        if steps >= 160:
+            ys_ = y_u[:, -32 - w_sc : -32]
+            ms_ = obs_d[:, -32 - w_sc : -32]
+            res = self._fit(
+                torch.cat((y_u[:, -w:], ys_)),
+                torch.cat((obs_d[:, -w:], ms_)),
+                *fit_main,
+                c,
+            )
+            res_main = tuple(r[:rows] for r in res)
+            res_sc = tuple(r[rows:] for r in res)
+        else:
+            res_main = self._fit(y_u[:, -w:], obs_d[:, -w:], *fit_main, c)
+            res_sc = None
+            if steps >= 56:
+                res_sc = self._fit(
+                    y_u[:, -32 - w_sc : -32],
+                    obs_d[:, -32 - w_sc : -32],
+                    c.wm_s,
+                    c.ts,
+                    c.uas,
+                    c.reg_s,
+                    c,
+                )
+        ok2, b2, a2, r2_2, s0, ok_q, wy_s, coef = res_main
+        y_sub, m_sub = y_u[:, -w:], obs_d[:, -w:]
 
         # trend paths (linear, damped linear) in raw units
         b2c = b2.clamp(c.lo, c.hi)
@@ -742,21 +791,7 @@ class SurgicalCopyTrend(nn.Module):
             + (anc[:, :, None] + b2c[:, :, None] * c.h_stack) * sc_eff[:, None, None]
         )  # (R, 2, 112)
 
-        # safe quadratic fit over the last 128 steps
-        s0 = m_sub.sum(dim=-1)
-        ok_q = s0 >= 20.0
-        mu12 = m_sub[None] * c.ua  # m.u1, m.u2
-        s12 = mu12.sum(dim=-1)
-        s34 = (mu12[1][None] * c.ua).sum(dim=-1)  # (m.u2).u1, (m.u2).u2
-        e0, e1, e2 = c.reg
-        v6 = torch.stack(
-            (s0 + e0, s12[0], s12[1], s12[1] + e1, s34[0], s34[1] + e2), dim=-1
-        )
-        wy = m_sub * y_sub
-        wy_s = wy.sum(dim=-1)
-        wyu = (wy[None] * c.ua).sum(dim=-1)
-        rhs = torch.stack((wy_s, wyu[0], wyu[1]), dim=-1)
-        coef = self._solve3(v6, rhs, c)  # (R, 3)
+        # safe quadratic fit of the last window: prediction and its R^2
         pred = (coef[:, 0:1] + coef[:, 1:2] * c.ua[0]) + coef[:, 2:3] * c.ua[1]
         ymu_q = wy_s[:, None] / s0.clamp_min(1.0)[:, None]
         dd = (y_sub[None] - torch.stack((pred, ymu_q.expand(rows, w)))).square() * m_sub
@@ -786,19 +821,7 @@ class SurgicalCopyTrend(nn.Module):
             naive_sc = (
                 ((true_sc - y_u[:, -33:-32]).abs() * obs_sc).sum(dim=-1) / n_sc
             ).clamp_min(1e-6)
-            w_sc = c.w_sc
-            ys, ms = y_u[:, -32 - w_sc : -32], obs_d[:, -32 - w_sc : -32]
-            ws2 = ms[:, None, :] * c.wm_s[None]
-            ns2 = ws2.sum(dim=-1, keepdim=True)
-            oks2 = ns2.squeeze(-1) >= 8.0
-            ns2c = ns2.clamp_min(1.0)
-            tmu_s = (ws2 * c.ts).sum(dim=-1, keepdim=True) / ns2c
-            ymu_s = (ws2 * ys[:, None, :]).sum(dim=-1, keepdim=True) / ns2c
-            dts = (c.ts - tmu_s) * ws2
-            dys = (ys[:, None, :] - ymu_s) * ws2
-            s_s = (torch.stack((dts, dts)) * torch.stack((dys, dts))).sum(dim=-1)
-            bs2 = s_s[0] / s_s[1].clamp_min(1e-12)
-            as2 = ymu_s.squeeze(-1) - bs2 * tmu_s.squeeze(-1)
+            oks2, bs2, as2, _, _, ok_qs, _, c_qs = res_sc
             p_s = as2[:, :, None] + bs2.clamp(c.lo, c.hi)[:, :, None] * c.hg_sc
             e_s = ((p_s - true_sc[:, None, :]).abs() * obs_sc[:, None, :]).sum(
                 dim=-1
@@ -807,20 +830,6 @@ class SurgicalCopyTrend(nn.Module):
             ok_s = oks2 & (n_sc >= 8)[:, None]
             sc_ratio = torch.where(ok_s, ratio, c.two)
 
-            # quadratic fit over the window before the hold-out
-            q0 = ms.sum(dim=-1)
-            ok_qs = q0 >= 20.0
-            mq12 = ms[None] * c.uas
-            q12 = mq12.sum(dim=-1)
-            q34 = (mq12[1][None] * c.uas).sum(dim=-1)
-            f0, f1, f2 = c.reg_s
-            v6s = torch.stack(
-                (q0 + f0, q12[0], q12[1], q12[1] + f1, q34[0], q34[1] + f2), dim=-1
-            )
-            wys = ms * ys
-            wys_u = (wys[None] * c.uas).sum(dim=-1)
-            rhs_s = torch.stack((wys.sum(dim=-1), wys_u[0], wys_u[1]), dim=-1)
-            c_qs = self._solve3(v6s, rhs_s, c)
             cqs = c_qs[:, 1:3].clamp(c.lo_q, c.hi_q)
             p_qs = (c_qs[:, 0:1] + cqs[:, 0:1] * c.uf_s) + cqs[:, 1:2] * c.uf_s2
             e_qs = ((p_qs - true_sc).abs() * obs_sc).sum(dim=-1) / n_sc
