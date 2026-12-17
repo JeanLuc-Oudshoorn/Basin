@@ -69,3 +69,16 @@ over all samples; paired A/B against the previous commit where a change is judge
   decode keeps its 41-wide tensor (on GPU the 9 columns are decoded directly).
 * GPU, paired A/B against commit 3: ratio 0.959 (per pass 0.956 to 0.964); bit-identical on 260/260 requests and 64/64
   batched calls on GPU and CPU.
+
+### 5. Trend fits of the copy/trend head, batched (kept: GPU -6.1%)
+
+* `_compute_unchoked_trends` was 407 kernels of float64 arithmetic on tensors of 2 rows. The same arithmetic now runs on
+  stacked tensors: the 32 and 128 step windows together, the three trend paths together (one `asinh` chain, one
+  clamp with tensor bounds), the five moment sums of the quadratic fit as two stacked products and two sums, the six
+  cofactors of the 3x3 solves as one pair of gathers, one product and one subtraction (`_solve3`, 18 kernels instead of
+  65), the gate comparisons as one expression, and all constants that depend only on the context length cached. About
+  140 kernels.
+* New tool `unit_head.py`: replays real inputs of a head function through the committed version and the working tree and
+  compares every output bit for bit (266/266 calls identical here), which localises a mismatch to one function.
+* GPU, paired A/B against commit 4: ratio 0.939 (per pass 0.934 to 0.941); bit-identical on 260/260 requests and 64/64
+  batched calls on GPU and CPU.

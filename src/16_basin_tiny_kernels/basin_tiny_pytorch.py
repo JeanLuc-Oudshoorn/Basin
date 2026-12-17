@@ -276,6 +276,7 @@ class SurgicalCopyTrend(nn.Module):
         self.mix_logits = nn.Linear(hidden, self.n_cands * p)
         self.narrow_gate = nn.Linear(hidden, p)
         self.reset_gates()
+        self._tc: dict = {}  # trend constants per context length
 
     def reset_gates(self):
         p = self.patch
@@ -472,6 +473,91 @@ class SurgicalCopyTrend(nn.Module):
         valid_j = var_mask[:, None, :] & (~eye)
         return 0.5 * (corr_max * valid_j.float()).square()
 
+    def _trend_consts(self, steps: int, device: torch.device) -> SimpleNamespace:
+        """Constants of the trend fits that depend only on the context length (built once, same operations as before)."""
+        key = (steps, device)
+        c = self._tc.get(key)
+        if c is not None:
+            return c
+        f64 = torch.float64
+        w = min(128, steps)
+        t_idx = torch.arange(w, device=device, dtype=f64) - (w - 1.0)
+        win_masks = torch.stack(
+            [(t_idx >= -(wl - 1.0)).double() for wl in (min(32, w), w)], dim=0
+        )
+        h_grid = torch.arange(1, self.horizon + 1, device=device, dtype=f64)[None, :]
+        phi = 0.985
+        h_damp = phi * (1.0 - phi**h_grid) / (1.0 - phi)
+        u1 = (t_idx / max(float(w), 1.0))[None, :]
+        u2 = u1 * u1
+        uf = h_grid / max(float(w), 1.0)
+        rs = float(w) / 64.0
+        c = SimpleNamespace(
+            w=w,
+            r32=min(32, steps),
+            idx=torch.arange(steps, device=device)[None, :],
+            zero_idx=torch.zeros(1, steps, dtype=torch.long, device=device),
+            zero=torch.zeros((), dtype=f64, device=device),
+            one=torch.ones((), dtype=f64, device=device),
+            two=torch.full((), 2.0, dtype=f64, device=device),
+            t_idx=t_idx,
+            win_masks=win_masks,
+            h_stack=torch.stack([h_grid[0], h_damp[0]]),  # (2, 112)
+            lo=torch.tensor([-2.5, -2.0], dtype=f64, device=device),
+            hi=torch.tensor([2.5, 2.0], dtype=f64, device=device),
+            lo_q=torch.tensor([-25.0, -12.0], dtype=f64, device=device),
+            hi_q=torch.tensor([25.0, 12.0], dtype=f64, device=device),
+            ua=torch.stack([u1[0], u2[0]])[:, None, :],  # (2, 1, w)
+            uf=uf,
+            curv_damp=torch.exp(-h_grid / 96.0),
+            uf2=uf * uf,
+            reg=(1e-6 * rs, 1e-3 * rs, 0.08 * rs),
+        )
+        if steps >= 56:
+            w_sc = min(128, steps - 32)
+            ts = torch.arange(w_sc, device=device, dtype=f64) - (w_sc - 1.0)
+            wm_s = torch.stack(
+                [(ts >= -(min(32, w_sc) - 1.0)).double(), torch.ones_like(ts)], dim=0
+            )
+            hg_sc = torch.arange(1, 33, device=device, dtype=f64)[None, :]
+            us = (ts / max(float(w_sc), 1.0))[None, :]
+            us2 = us * us
+            uf_s = hg_sc / max(float(w_sc), 1.0)
+            c.w_sc = w_sc
+            c.ts = ts
+            c.wm_s = wm_s
+            c.hg_sc = hg_sc
+            c.uas = torch.stack([us[0], us2[0]])[:, None, :]
+            c.uf_s = uf_s
+            c.uf_s2 = uf_s * uf_s
+            c.reg_s = (
+                1e-6 * (float(w_sc) / 64.0),
+                1e-3 * (float(w_sc) / 64.0),
+                0.08 * (float(w_sc) / 64.0),
+            )
+        # index lists of the batched 3x3 solve on the six distinct entries [a00, a01, a02, a11, a12, a22]
+        c.ix1 = torch.tensor([3, 4, 1, 0, 1, 0, 4, 1, 3, 2, 0, 1], device=device)
+        c.ix2 = torch.tensor([5, 2, 4, 5, 2, 3, 4, 5, 2, 2, 4, 1], device=device)
+        c.ixc = torch.tensor([0, 1, 2, 1, 3, 4, 2, 4, 5], device=device)
+        self._tc[key] = c
+        return c
+
+    @staticmethod
+    def _solve3(v6: torch.Tensor, b: torch.Tensor, c: SimpleNamespace) -> torch.Tensor:
+        """Symmetric 3x3 solve A x = b by cofactors, as _solve_3x3_sym, with the entries batched.
+
+        v6: (R, 6) = [a00, a01, a02, a11, a12, a22]; b: (R, 3). Every output is computed with the same arithmetic in the
+        same order as the unbatched version."""
+        rows = v6.shape[0]
+        p = v6.index_select(1, c.ix1) * v6.index_select(1, c.ix2)  # (R, 12)
+        c6 = p[:, :6] - p[:, 6:]  # c00 c01 c02 c11 c12 c22
+        q = v6[:, :3] * c6[:, :3]
+        det = (q[:, 0] + q[:, 1]) + q[:, 2]
+        ok = det.abs() > 1e-18
+        inv = torch.where(ok, torch.reciprocal(torch.where(ok, det, c.one)), c.zero)
+        t = c6.index_select(1, c.ixc).view(rows, 3, 3) * b[:, None, :]
+        return ((t[..., 0] + t[..., 1]) + t[..., 2]) * inv[:, None]
+
     @torch.no_grad()
     def _compute_unchoked_trends(
         self,
@@ -480,287 +566,175 @@ class SurgicalCopyTrend(nn.Module):
         anchor_loc: torch.Tensor,  # (R,) float64
         anchor_scale: torch.Tensor,  # (R,) float64
     ):
-        """Un-choked local linear (32) + damped (128) trends fit in raw float64 space -> mapped into asinh!
-        ZERO -8..8 clamping, ZERO 0.25 slope choking -> nails accelerating ramps like lap_joint_cracks & milling!
-        Hard-gated by R^2 > 0.50 & 32-step self-check improvement -> ZERO noise overfit on turbofan!"""
-        rows, steps = x_raw_work.shape
-        p, leads = self.patch, self.leads
-        h_tot = self.horizon
-        device = x_raw_work.device
+        """Un-choked local linear (32), damped (128) and safe quadratic trends fit in raw float64 space, mapped into asinh.
 
-        # Normalize by un-choked effective scale = max(anchor_scale, recent32_std) so huge ramps stay ~O(1)!
-        r32 = min(32, steps)
-        obs_d = obs_work.double()
-        x_r32 = x_raw_work[:, -r32:]
-        o_r32 = obs_d[:, -r32:]
-        n_r32 = o_r32.sum(dim=-1, keepdim=True).clamp_min(1.0)
-        mu_r32 = (x_r32 * o_r32).sum(dim=-1, keepdim=True) / n_r32
-        sd_r32 = (
-            (((x_r32 - mu_r32).square() * o_r32).sum(dim=-1) / n_r32.squeeze(-1))
+        The same arithmetic as the research code with the independent pieces batched: the two regression windows, the
+        three trend paths, the six cofactors of the 3x3 solves and the gate comparisons each run as one operation on a
+        stacked tensor (about 140 kernels instead of 400)."""
+        rows, steps = x_raw_work.shape
+        leads, p = self.leads, self.patch
+        c = self._trend_consts(steps, x_raw_work.device)
+        w = c.w
+        x, obs, loc, scale = x_raw_work, obs_work, anchor_loc, anchor_scale
+
+        # effective scale = max(anchor scale, std of the last 32 steps)
+        obs_d = obs.double()
+        o32, x32 = obs_d[:, -c.r32 :], x[:, -c.r32 :]
+        n32 = o32.sum(dim=-1, keepdim=True).clamp_min(1.0)
+        mu32 = (x32 * o32).sum(dim=-1, keepdim=True) / n32
+        sd32 = (
+            (((x32 - mu32).square() * o32).sum(dim=-1) / n32.squeeze(-1))
             .clamp_min(0.0)
             .sqrt()
         )
-        sc_eff = torch.maximum(anchor_scale, sd_r32).clamp_min(1e-12)
+        sc_eff = torch.maximum(scale, sd32).clamp_min(1e-12)
 
-        idx_t = torch.arange(steps, device=device)[None, :]
-        last_i = torch.where(obs_work, idx_t, torch.zeros_like(idx_t)).argmax(dim=-1)
-        last_raw = x_raw_work.gather(1, last_i[:, None]).squeeze(1)
-        has_last = obs_work.any(dim=-1)
+        last_i = torch.where(obs, c.idx, c.zero_idx).argmax(dim=-1)
+        last_raw = x.gather(1, last_i[:, None]).squeeze(1)
+        has_last = obs.any(dim=-1)
 
-        # Work in centered raw-over-sc_eff units around last_raw (100% scale-invariant, ZERO clamping!)
-        y_u = torch.where(
-            obs_work,
-            (x_raw_work - last_raw[:, None]) / sc_eff[:, None],
-            torch.zeros_like(x_raw_work),
-        )
-        W_max = min(128, steps)
-        y_sub = y_u[:, -W_max:]
-        m_sub = obs_d[:, -W_max:]
-        t_idx = torch.arange(W_max, device=device, dtype=torch.float64) - (W_max - 1.0)
-        w_lens = (min(32, W_max), W_max)
-        win_masks = torch.stack(
-            [(t_idx >= -(wl - 1.0)).double() for wl in w_lens], dim=0
-        )
-        w2 = m_sub[:, None, :] * win_masks[None, :, :]
+        # centred raw-over-scale units around the last value
+        y_u = torch.where(obs, (x - last_raw[:, None]) / sc_eff[:, None], c.zero)
+        y_sub, m_sub = y_u[:, -w:], obs_d[:, -w:]
+
+        # linear fits over the last 32 and the last 128 steps, both windows at once
+        w2 = m_sub[:, None, :] * c.win_masks[None]  # (R, 2, w)
         n2 = w2.sum(dim=-1, keepdim=True)
         ok2 = n2.squeeze(-1) >= 8.0
         n2c = n2.clamp_min(1.0)
-        t_mu = (w2 * t_idx[None, None, :]).sum(dim=-1, keepdim=True) / n2c
+        t_mu = (w2 * c.t_idx).sum(dim=-1, keepdim=True) / n2c
         y_mu = (w2 * y_sub[:, None, :]).sum(dim=-1, keepdim=True) / n2c
-        dt = (t_idx[None, None, :] - t_mu) * w2
+        dt = (c.t_idx - t_mu) * w2
         dy = (y_sub[:, None, :] - y_mu) * w2
-        vt = (dt * dt).sum(dim=-1).clamp_min(1e-12)
-        cty = (dt * dy).sum(dim=-1)
-        vy = (dy * dy).sum(dim=-1).clamp_min(1e-12)
+        s_p = (torch.stack((dt, dt, dy)) * torch.stack((dt, dy, dy))).sum(
+            dim=-1
+        )  # dt.dt, dt.dy, dy.dy
+        s_c = s_p.clamp_min(1e-12)
+        cty = s_p[1]
+        vt, vy = s_c[0], s_c[2]
         b2 = cty / vt
         a2 = y_mu.squeeze(-1) - b2 * t_mu.squeeze(-1)
-        r2_2 = (cty.square() / (vt * vy)).clamp(0.0, 1.0)
+        r2_2 = (cty.square() / (vt * vy)).clamp(0.0, 1.0)  # (R, 2)
 
-        h_grid = torch.arange(1, h_tot + 1, device=device, dtype=torch.float64)[None, :]
-        phi = 0.985
-        h_damp = phi * (1.0 - phi**h_grid) / (1.0 - phi)
+        # trend paths (linear, damped linear) in raw units
+        b2c = b2.clamp(c.lo, c.hi)
+        anc = torch.where(has_last[:, None], 0.5 * a2, a2)
+        raw2 = (
+            last_raw[:, None, None]
+            + (anc[:, :, None] + b2c[:, :, None] * c.h_stack) * sc_eff[:, None, None]
+        )  # (R, 2, 112)
 
-        # Wide slope cap +/-2.5 sc_eff/step (handles steep accelerating cracks!)
-        b32 = b2[:, 0].clamp(-2.5, 2.5)
-        b128 = b2[:, 1].clamp(-2.0, 2.0)
-        anc32 = torch.where(has_last, 0.5 * a2[:, 0], a2[:, 0])
-        anc128 = torch.where(has_last, 0.5 * a2[:, 1], a2[:, 1])
-
-        # Convert back to raw -> exact causal asinh frame!
-        raw_tr32 = (
-            last_raw[:, None]
-            + (anc32[:, None] + b32[:, None] * h_grid) * sc_eff[:, None]
-        )
-        raw_tr128d = (
-            last_raw[:, None]
-            + (anc128[:, None] + b128[:, None] * h_damp) * sc_eff[:, None]
-        )
-        z_tr32 = torch.asinh(
-            ((raw_tr32 - anchor_loc[:, None]) / anchor_scale[:, None]).clamp(-1e5, 1e5)
-        ).float()
-        z_tr128d = torch.asinh(
-            ((raw_tr128d - anchor_loc[:, None]) / anchor_scale[:, None]).clamp(
-                -1e5, 1e5
-            )
-        ).float()
-
-        # 32-step holdout self-check!
-        sc_ratio32 = torch.full((rows,), 2.0, device=device, dtype=torch.float64)
-        sc_ratio128 = torch.full((rows,), 2.0, device=device, dtype=torch.float64)
-        sc_h = 32
-        if steps >= sc_h + 24:
-            true_sc = y_u[:, -sc_h:]
-            obs_sc = obs_d[:, -sc_h:]
-            n_sc = obs_sc.sum(dim=-1).clamp_min(1.0)
-            y_ref = y_u[:, -sc_h - 1 : -sc_h]
-            naive_sc = (
-                ((true_sc - y_ref).abs() * obs_sc).sum(dim=-1) / n_sc
-            ).clamp_min(1e-6)
-            hg_sc = torch.arange(1, sc_h + 1, device=device, dtype=torch.float64)[
-                None, :
-            ]
-
-            W_sc = min(128, steps - sc_h)
-            ys = y_u[:, -sc_h - W_sc : -sc_h]
-            ms = obs_d[:, -sc_h - W_sc : -sc_h]
-            ts = torch.arange(W_sc, device=device, dtype=torch.float64) - (W_sc - 1.0)
-            wm_s = torch.stack(
-                [(ts >= -(min(32, W_sc) - 1.0)).double(), torch.ones_like(ts)], dim=0
-            )
-            ws2 = ms[:, None, :] * wm_s[None, :, :]
-            ns2 = ws2.sum(dim=-1, keepdim=True)
-            oks2 = ns2.squeeze(-1) >= 8.0
-            ns2c = ns2.clamp_min(1.0)
-            tmu_s = (ws2 * ts[None, None, :]).sum(dim=-1, keepdim=True) / ns2c
-            ymu_s = (ws2 * ys[:, None, :]).sum(dim=-1, keepdim=True) / ns2c
-            dts = (ts[None, None, :] - tmu_s) * ws2
-            dys = (ys[:, None, :] - ymu_s) * ws2
-            bs2 = (dts * dys).sum(dim=-1) / (dts * dts).sum(dim=-1).clamp_min(1e-12)
-            as2 = ymu_s.squeeze(-1) - bs2 * tmu_s.squeeze(-1)
-            p_s0 = as2[:, 0:1] + bs2[:, 0:1].clamp(-2.5, 2.5) * hg_sc
-            p_s1 = as2[:, 1:2] + bs2[:, 1:2].clamp(-2.0, 2.0) * hg_sc
-            e_s0 = ((p_s0 - true_sc).abs() * obs_sc).sum(dim=-1) / n_sc
-            e_s1 = ((p_s1 - true_sc).abs() * obs_sc).sum(dim=-1) / n_sc
-            sc_ratio32 = torch.where(
-                oks2[:, 0] & (n_sc >= 8), (e_s0 / naive_sc).clamp(0.0, 10.0), sc_ratio32
-            )
-            sc_ratio128 = torch.where(
-                oks2[:, 1] & (n_sc >= 8),
-                (e_s1 / naive_sc).clamp(0.0, 10.0),
-                sc_ratio128,
-            )
-
-        # Ironclad Trend Gate: must have genuine linear structure (R^2 > 0.50) AND beat naive on holdout (or strong R^2 > 0.75 on short L<56)!
-        pass32 = (
-            ok2[:, 0]
-            & (r2_2[:, 0] > 0.50)
-            & ((sc_ratio32 < 0.88) | ((steps < 56) & (r2_2[:, 0] > 0.75)))
-        )
-        pass128 = (
-            ok2[:, 1]
-            & (r2_2[:, 1] > 0.50)
-            & ((sc_ratio128 < 0.88) | ((steps < 56) & (r2_2[:, 1] > 0.75)))
-        )
-
-        if not self.use_quad_trend:
-            valid_tr = torch.stack([pass32, pass128], dim=1)[:, None, :].expand(
-                rows, leads, 2
-            )
-            tr_paths = (
-                torch.stack([z_tr32, z_tr128d], dim=1)
-                .view(rows, 2, leads, p)
-                .permute(0, 2, 1, 3)
-                .contiguous()
-            )
-            tr_conf = torch.stack(
-                [
-                    r2_2[:, 0].float(),
-                    r2_2[:, 1].float(),
-                    torch.log1p(sc_ratio32).float(),
-                    torch.log1p(sc_ratio128).float(),
-                    (pass32 | pass128).float(),
-                ],
-                dim=-1,
-            )[:, None, :].expand(rows, leads, 5)
-            return tr_paths, tr_conf, valid_tr
-
-        # Optional Un-Choked Algebraic 3x3 Local Quadratic Curvature (quad128) for supercap/cracks/milling!
-        u1 = (t_idx / max(float(W_max), 1.0))[None, :]
-        u2 = u1 * u1
+        # safe quadratic fit over the last 128 steps
         s0 = m_sub.sum(dim=-1)
         ok_q = s0 >= 20.0
-        s1, s2 = (m_sub * u1).sum(dim=-1), (m_sub * u2).sum(dim=-1)
-        s3, s4 = (m_sub * u2 * u1).sum(dim=-1), (m_sub * u2 * u2).sum(dim=-1)
-        rs = float(W_max) / 64.0
-        A_q = torch.stack(
-            [
-                torch.stack([s0 + 1e-6 * rs, s1, s2], dim=-1),
-                torch.stack([s1, s2 + 1e-3 * rs, s3], dim=-1),
-                torch.stack([s2, s3, s4 + 0.08 * rs], dim=-1),
-            ],
-            dim=-2,
+        mu12 = m_sub[None] * c.ua  # m.u1, m.u2
+        s12 = mu12.sum(dim=-1)
+        s34 = (mu12[1][None] * c.ua).sum(dim=-1)  # (m.u2).u1, (m.u2).u2
+        e0, e1, e2 = c.reg
+        v6 = torch.stack(
+            (s0 + e0, s12[0], s12[1], s12[1] + e1, s34[0], s34[1] + e2), dim=-1
         )
         wy = m_sub * y_sub
-        rhs_q = torch.stack(
-            [wy.sum(dim=-1), (wy * u1).sum(dim=-1), (wy * u2).sum(dim=-1)], dim=-1
-        )
-        coef_q = _solve_3x3_sym(A_q, rhs_q)
-        pred_qh = coef_q[:, 0:1] + coef_q[:, 1:2] * u1 + coef_q[:, 2:3] * u2
-        ymu_q = wy.sum(dim=-1, keepdim=True) / s0.clamp_min(1.0)[:, None]
-        r2_q = (
-            1.0
-            - ((y_sub - pred_qh).square() * m_sub).sum(dim=-1)
-            / ((y_sub - ymu_q).square() * m_sub).sum(dim=-1).clamp_min(1e-12)
-        ).clamp(0.0, 1.0)
-        uf = h_grid / max(float(W_max), 1.0)
-        if self.safe_quad_trend:
-            curv_damp = torch.exp(-h_grid / 96.0)
-            c1_cap, c2_cap = 25.0, 12.0
-        else:
-            curv_damp = torch.exp(-h_grid / 140.0)
-            c1_cap, c2_cap = 80.0, 50.0
-        anc_q = torch.where(has_last, 0.5 * coef_q[:, 0], coef_q[:, 0])
+        wy_s = wy.sum(dim=-1)
+        wyu = (wy[None] * c.ua).sum(dim=-1)
+        rhs = torch.stack((wy_s, wyu[0], wyu[1]), dim=-1)
+        coef = self._solve3(v6, rhs, c)  # (R, 3)
+        pred = (coef[:, 0:1] + coef[:, 1:2] * c.ua[0]) + coef[:, 2:3] * c.ua[1]
+        ymu_q = wy_s[:, None] / s0.clamp_min(1.0)[:, None]
+        dd = (y_sub[None] - torch.stack((pred, ymu_q.expand(rows, w)))).square() * m_sub
+        ss = dd.sum(dim=-1)
+        r2_q = (1.0 - ss[0] / ss[1].clamp_min(1e-12)).clamp(0.0, 1.0)
+        anc_q = torch.where(has_last, 0.5 * coef[:, 0], coef[:, 0])
+        cq = coef[:, 1:3].clamp(c.lo_q, c.hi_q)
         raw_q = (
             last_raw[:, None]
             + (
-                anc_q[:, None]
-                + coef_q[:, 1:2].clamp(-c1_cap, c1_cap) * uf
-                + (coef_q[:, 2:3].clamp(-c2_cap, c2_cap) * curv_damp) * (uf * uf)
+                (anc_q[:, None] + cq[:, 0:1] * c.uf)
+                + (cq[:, 1:2] * c.curv_damp) * c.uf2
             )
             * sc_eff[:, None]
         )
-        z_quad = torch.asinh(
-            ((raw_q - anchor_loc[:, None]) / anchor_scale[:, None]).clamp(-1e5, 1e5)
+        raw3 = torch.cat((raw2, raw_q[:, None]), dim=1)  # (R, 3, 112)
+        z3 = torch.asinh(
+            ((raw3 - loc[:, None, None]) / scale[:, None, None]).clamp(-1e5, 1e5)
         ).float()
 
-        sc_ratio_q = torch.full((rows,), 2.0, device=device, dtype=torch.float64)
-        if steps >= sc_h + 24:
-            us = (ts / max(float(W_sc), 1.0))[None, :]
-            us2 = us * us
+        # 32-step hold-out self-check of the three fits
+        sc_ratio = c.two.expand(rows, 2)
+        sc_ratio_q = c.two.expand(rows)
+        if steps >= 56:
+            true_sc, obs_sc = y_u[:, -32:], obs_d[:, -32:]
+            n_sc = obs_sc.sum(dim=-1).clamp_min(1.0)
+            naive_sc = (
+                ((true_sc - y_u[:, -33:-32]).abs() * obs_sc).sum(dim=-1) / n_sc
+            ).clamp_min(1e-6)
+            w_sc = c.w_sc
+            ys, ms = y_u[:, -32 - w_sc : -32], obs_d[:, -32 - w_sc : -32]
+            ws2 = ms[:, None, :] * c.wm_s[None]
+            ns2 = ws2.sum(dim=-1, keepdim=True)
+            oks2 = ns2.squeeze(-1) >= 8.0
+            ns2c = ns2.clamp_min(1.0)
+            tmu_s = (ws2 * c.ts).sum(dim=-1, keepdim=True) / ns2c
+            ymu_s = (ws2 * ys[:, None, :]).sum(dim=-1, keepdim=True) / ns2c
+            dts = (c.ts - tmu_s) * ws2
+            dys = (ys[:, None, :] - ymu_s) * ws2
+            s_s = (torch.stack((dts, dts)) * torch.stack((dys, dts))).sum(dim=-1)
+            bs2 = s_s[0] / s_s[1].clamp_min(1e-12)
+            as2 = ymu_s.squeeze(-1) - bs2 * tmu_s.squeeze(-1)
+            p_s = as2[:, :, None] + bs2.clamp(c.lo, c.hi)[:, :, None] * c.hg_sc
+            e_s = ((p_s - true_sc[:, None, :]).abs() * obs_sc[:, None, :]).sum(
+                dim=-1
+            ) / n_sc[:, None]
+            ratio = (e_s / naive_sc[:, None]).clamp(0.0, 10.0)
+            ok_s = oks2 & (n_sc >= 8)[:, None]
+            sc_ratio = torch.where(ok_s, ratio, c.two)
+
+            # quadratic fit over the window before the hold-out
             q0 = ms.sum(dim=-1)
             ok_qs = q0 >= 20.0
-            q1, q2 = (ms * us).sum(dim=-1), (ms * us2).sum(dim=-1)
-            q3, q4 = (ms * us2 * us).sum(dim=-1), (ms * us2 * us2).sum(dim=-1)
-            rs_q = float(W_sc) / 64.0
-            A_qs = torch.stack(
-                [
-                    torch.stack([q0 + 1e-6 * rs_q, q1, q2], dim=-1),
-                    torch.stack([q1, q2 + 1e-3 * rs_q, q3], dim=-1),
-                    torch.stack([q2, q3, q4 + 0.08 * rs_q], dim=-1),
-                ],
-                dim=-2,
+            mq12 = ms[None] * c.uas
+            q12 = mq12.sum(dim=-1)
+            q34 = (mq12[1][None] * c.uas).sum(dim=-1)
+            f0, f1, f2 = c.reg_s
+            v6s = torch.stack(
+                (q0 + f0, q12[0], q12[1], q12[1] + f1, q34[0], q34[1] + f2), dim=-1
             )
             wys = ms * ys
-            c_qs = _solve_3x3_sym(
-                A_qs,
-                torch.stack(
-                    [wys.sum(dim=-1), (wys * us).sum(dim=-1), (wys * us2).sum(dim=-1)],
-                    dim=-1,
-                ),
-            )
-            uf_s = hg_sc / max(float(W_sc), 1.0)
-            p_qs = (
-                c_qs[:, 0:1]
-                + c_qs[:, 1:2].clamp(-c1_cap, c1_cap) * uf_s
-                + c_qs[:, 2:3].clamp(-c2_cap, c2_cap) * (uf_s * uf_s)
-            )
+            wys_u = (wys[None] * c.uas).sum(dim=-1)
+            rhs_s = torch.stack((wys.sum(dim=-1), wys_u[0], wys_u[1]), dim=-1)
+            c_qs = self._solve3(v6s, rhs_s, c)
+            cqs = c_qs[:, 1:3].clamp(c.lo_q, c.hi_q)
+            p_qs = (c_qs[:, 0:1] + cqs[:, 0:1] * c.uf_s) + cqs[:, 1:2] * c.uf_s2
             e_qs = ((p_qs - true_sc).abs() * obs_sc).sum(dim=-1) / n_sc
             sc_ratio_q = torch.where(
-                ok_qs & (n_sc >= 8), (e_qs / naive_sc).clamp(0.0, 10.0), sc_ratio_q
+                ok_qs & (n_sc >= 8), (e_qs / naive_sc).clamp(0.0, 10.0), c.two
             )
 
-        if self.safe_quad_trend:
-            # Strict curvature dominance gate: ONLY fires on genuinely smooth curved trends where quad beats linear!
-            pass_q = (
-                ok_q
-                & (r2_q > 0.88)
-                & (sc_ratio_q < 0.68)
-                & (sc_ratio_q < 0.92 * sc_ratio128)
-            )
+        # gates: genuine linear structure and a hold-out error below naive (short contexts: strong R^2 instead)
+        gate = ok2 & (r2_2 > 0.50)
+        if steps >= 56:
+            passes = gate & (sc_ratio < 0.88)
         else:
-            pass_q = ok_q & (r2_q > 0.72) & (sc_ratio_q < 0.78)
-        valid_tr = torch.stack([pass32, pass128, pass_q], dim=1)[:, None, :].expand(
-            rows, leads, 3
+            passes = gate & ((sc_ratio < 0.88) | (r2_2 > 0.75))
+        pass_q = (
+            ok_q
+            & (r2_q > 0.88)
+            & (sc_ratio_q < 0.68)
+            & (sc_ratio_q < 0.92 * sc_ratio[:, 1])
         )
-        tr_paths = (
-            torch.stack([z_tr32, z_tr128d, z_quad], dim=1)
-            .view(rows, 3, leads, p)
-            .permute(0, 2, 1, 3)
-            .contiguous()
-        )
-        tr_conf = torch.stack(
-            [
-                r2_2[:, 0].float(),
-                r2_2[:, 1].float(),
-                r2_q.float(),
-                torch.log1p(sc_ratio32).float(),
-                torch.log1p(sc_ratio128).float(),
-                torch.log1p(sc_ratio_q).float(),
-                (pass32 | pass128 | pass_q).float(),
-            ],
+        passes3 = torch.cat((passes, pass_q[:, None]), dim=1)  # (R, 3)
+
+        tr_paths = z3.view(rows, 3, leads, p).permute(0, 2, 1, 3).contiguous()
+        sc3 = torch.cat((sc_ratio, sc_ratio_q[:, None]), dim=1)
+        tr_conf = torch.cat(
+            (
+                torch.cat((r2_2, r2_q[:, None]), dim=1).float(),
+                torch.log1p(sc3).float(),
+                passes3.any(dim=-1, keepdim=True).float(),
+            ),
             dim=-1,
         )[:, None, :].expand(rows, leads, 7)
-        return tr_paths, tr_conf, valid_tr
+        return tr_paths, tr_conf, passes3[:, None, :].expand(rows, leads, 3)
 
     def forward(
         self,

@@ -102,11 +102,7 @@ def instrument(model, mod, hook):
     wrap_module(model, "model.forward")
 
     cls = type(model)
-    for meth in (
-        "_compute_causal_patch_features",
-        "_build_two_stream_masks_and_rope",
-        "_decode_asinh_quantiles",
-    ):
+    for meth in ("_compute_causal_patch_features", "_decode_asinh_quantiles"):
         orig = getattr(cls, meth)
 
         def make(orig, meth):
