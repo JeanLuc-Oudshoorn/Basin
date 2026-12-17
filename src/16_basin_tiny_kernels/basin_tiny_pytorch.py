@@ -9,6 +9,7 @@ The rule for every change to this file: the forecasts stay bit-identical to the 
 
 import math
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import numpy as np
 import torch
@@ -1180,11 +1181,11 @@ class PartialRoPETimeAttention(nn.Module):
 
 
 class CausalSeriesPhaseGroupAttention(nn.Module):
-    """100% Strictly Causal Cross-Variate Attention with Causal Prefix-Scan SeriesPhase Alignment!
+    """Causal cross-variate attention with causal prefix-scan SeriesPhase alignment.
 
-    Encoder patch `i` uses SeriesPhase computed ONLY from encoder patches `0..i`;
-    Decoder token `(m, k)` for origin `s_m` gathers SeriesPhase at `s_m - 1` -> ZERO future leakage across origins!
-    """
+    Encoder patch `i` uses a SeriesPhase computed only from encoder patches `0..i`; a decoder token gathers the
+    SeriesPhase of its origin's last context patch. Only the configuration of the released checkpoint is kept
+    (no self bias, not encoder-only, `apply_v1_self`)."""
 
     def __init__(self, cfg: BasinTinyConfig):
         super().__init__()
@@ -1196,309 +1197,94 @@ class CausalSeriesPhaseGroupAttention(nn.Module):
         self.k_norm = RMSNorm(self.head_dim, cfg.norm_eps)
         self.gate = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
         self.out_proj = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
-        self.drop = nn.Dropout(cfg.dropout)
-
-        # Causal SeriesPhase params (rotate half the dim pairs, leave half unrotated for level matching)
         self.signal = nn.Parameter(torch.zeros(cfg.num_heads, cfg.d_model))
-        self.use_logv_self_bias = cfg.use_logv_self_bias
-        self.self_bias_floor = float(cfg.self_bias_floor)
-        if cfg.use_logv_self_bias:
-            # Non-negative softplus(self_bias) + log(V_valid - 1) -> scale-invariant across V=2..32, zero dilution!
-            self.self_bias = nn.Parameter(torch.full((1, cfg.num_heads, 1, 1), 1.0))
-        elif cfg.use_self_bias:
-            self.self_bias = nn.Parameter(torch.full((1, cfg.num_heads, 1, 1), 2.0))
-        else:
-            self.self_bias = None
-        self.enc_only = cfg.use_enc_only_group
-        self.dec_cov_iso = cfg.use_dec_cov_iso
-        self.apply_v1_self = cfg.apply_v1_self
-        self.use_calm_cov_gate = cfg.use_calm_cov_gate
         self.eps = cfg.norm_eps
         half = self.head_dim // 2
-        speeds = 1.0 / (
-            cfg.rope_theta
-            ** (torch.arange(0, self.head_dim, 2, dtype=torch.float32) / self.head_dim)
-        )
         turned = torch.ones(half, dtype=torch.bool)
         turned[0::2] = False
-        self.register_buffer("speeds", speeds, persistent=False)
         self.register_buffer("turned", turned, persistent=False)
 
-    def _causal_phase(
-        self,
-        x_enc: torch.Tensor,  # (B, V, N, D)
-        ctx_mask: torch.Tensor,  # (B, V, N) bool
-        dec_origin_idx: torch.Tensor,  # (N_dec,) long in [0..N-1] (last context patch index of each dec token!)
-        clock_cos: torch.Tensor,  # (N, Dh/2)
-        clock_sin: torch.Tensor,  # (N, Dh/2)
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Returns causal (cos, sin) of shape (B, S, H, V, Dh) with ZERO future leakage!"""
-        with torch.autocast(device_type=x_enc.device.type, enabled=False):
-            xf = x_enc.float()
-            rms = torch.rsqrt(xf.pow(2).mean(-1, keepdim=True) + self.eps)
-            u = torch.einsum(
-                "bvnd,hd->bvnh", xf * rms, self.signal.float()
-            )  # (B, V, N, H)
-            m = ctx_mask.float()[..., None]
-            u = u * m
-            cnt_cum = m.cumsum(dim=2).clamp_min(1.0)[..., None]  # (B, V, N, 1, 1)
-            re_cum = (u[..., None] * clock_cos[None, None, :, None, :]).cumsum(
-                dim=2
-            )  # (B, V, N, H, Dh/2)
-            im_cum = -(u[..., None] * clock_sin[None, None, :, None, :]).cumsum(dim=2)
-            re = 1.0 + re_cum / cnt_cum
-            im = im_cum / cnt_cum
-            r2 = re * re + im * im
-            inv = torch.rsqrt(r2.clamp_min(1e-12))
-            cos_e = torch.where(r2 > 0, re * inv, torch.ones_like(re))
-            sin_e = im * inv
-            cos_e = torch.where(self.turned, cos_e, torch.ones_like(cos_e))
-            sin_e = torch.where(self.turned, sin_e, torch.zeros_like(sin_e))
-            # Gather for decoder tokens at their exact origin's last context patch s_m - 1!
-            cos_d = cos_e.index_select(2, dec_origin_idx)
-            sin_d = sin_e.index_select(2, dec_origin_idx)
-            cos_all = torch.cat([cos_e, cos_d], dim=2)  # (B, V, S, H, Dh/2)
-            sin_all = torch.cat([sin_e, sin_d], dim=2)
-            cos_full = (
-                torch.cat([cos_all, cos_all], dim=-1)
-                .permute(0, 2, 3, 1, 4)
-                .contiguous()
-            )  # (B, S, H, V, Dh)
-            sin_full = (
-                torch.cat([sin_all, sin_all], dim=-1)
-                .permute(0, 2, 3, 1, 4)
-                .contiguous()
-            )
-            return cos_full.to(x_enc.dtype), sin_full.to(x_enc.dtype)
-
-    def forward(
-        self,
-        x: torch.Tensor,  # (B, V, S, D)
-        ctx_mask: torch.Tensor,  # (B, V, N) bool
-        var_mask: torch.Tensor,  # (B, V) bool
-        n_enc: int,
-        dec_origin_idx: torch.Tensor,
-        clock_cos: torch.Tensor,
-        clock_sin: torch.Tensor,
-        calm_patch: torch.Tensor | None = None,  # (B, V, N) causal calm_patch scalar
-        precomp: dict | None = None,
-    ) -> torch.Tensor:
-        b, v, s, d = x.shape
-        if v == 1:
-            if not self.apply_v1_self:
-                return x
-            if self.enc_only:
-                x_enc = x[:, :, :n_enc, :]
-                xs = x_enc.permute(0, 2, 1, 3).contiguous()
-                h_in = self.norm(xs)
-                val = self.qkv(h_in).view(b, n_enc, 1, 3, d)[..., 2, :]
-                gated = val * torch.sigmoid(self.gate(h_in))
-                enc_out = (
-                    (xs + self.drop(self.out_proj(gated)))
-                    .permute(0, 2, 1, 3)
-                    .contiguous()
-                )
-                return torch.cat([enc_out, x[:, :, n_enc:, :]], dim=2)
-            xs = x.permute(0, 2, 1, 3).contiguous()
-            h_in = self.norm(xs)
-            val = self.qkv(h_in).view(b, s, 1, 3, d)[..., 2, :]
-            gated = val * torch.sigmoid(self.gate(h_in))
-            return (
-                (xs + self.drop(self.out_proj(gated))).permute(0, 2, 1, 3).contiguous()
-            )
-        if self.enc_only:
-            # Encoder-Only Cross-Variate Attention (Timestral's exact past-only covariate isolation!):
-            # Context encoder patches exchange real observed multi-sensor dynamics; future decoder tokens
-            # are NEVER polluted by speculative future guesses of past-only covariates!
-            x_enc = x[:, :, :n_enc, :]
-            cos, sin = self._causal_phase(
-                x_enc, ctx_mask, dec_origin_idx[:0], clock_cos, clock_sin
-            )
-            xs = x_enc.permute(0, 2, 1, 3).contiguous()  # (B, N, V, D)
-            h_in = self.norm(xs)
-            qkv = self.qkv(h_in).view(b, n_enc, v, 3, self.num_heads, self.head_dim)
-            q, k, val = qkv.unbind(dim=3)
-            q = self.q_norm(q).permute(0, 1, 3, 2, 4)
-            k = self.k_norm(k).permute(0, 1, 3, 2, 4)
-            val = val.permute(0, 1, 3, 2, 4)
-            half = self.head_dim // 2
-            q = (q * cos) + (torch.cat((-q[..., half:], q[..., :half]), dim=-1) * sin)
-            k = (k * cos) + (torch.cat((-k[..., half:], k[..., :half]), dim=-1) * sin)
-            q = q.reshape(b * n_enc, self.num_heads, v, self.head_dim)
-            k = k.reshape(b * n_enc, self.num_heads, v, self.head_dim)
-            val = val.reshape(b * n_enc, self.num_heads, v, self.head_dim)
-            if self.self_bias is not None:
-                if precomp is not None:
-                    base_mask = precomp["base_mask"]
-                    eye_f = precomp["eye_f"]
-                    log_v = precomp["log_v"]
-                else:
-                    vmask_b = (
-                        var_mask[:, None, None, None, :]
-                        .expand(b, n_enc, 1, v, v)
-                        .reshape(b * n_enc, 1, v, v)
-                    )
-                    eye = torch.eye(v, dtype=torch.bool, device=x.device)[
-                        None, None, :, :
-                    ]
-                    base_mask = torch.zeros(
-                        b * n_enc, 1, v, v, dtype=q.dtype, device=x.device
-                    ).masked_fill(~(vmask_b | eye), torch.finfo(q.dtype).min)
-                    if self.use_calm_cov_gate and calm_patch is not None:
-                        g_calm = torch.sigmoid((calm_patch.float() + 0.85) * 10.0)
-                        pen = -10.0 * (
-                            1.0 - g_calm.permute(0, 2, 1).reshape(b * n_enc, 1, v, 1)
-                        )
-                        base_mask = base_mask + (~eye).to(q.dtype) * pen.to(q.dtype)
-                    eye_f = eye.to(q.dtype)
-                    n_other = (var_mask.float().sum(dim=-1) - 1.0).clamp_min(1.0)
-                    log_v = (
-                        torch.log(n_other)[:, None, None, None, None]
-                        .expand(b, n_enc, 1, 1, 1)
-                        .reshape(b * n_enc, 1, 1, 1)
-                    )
-                if self.use_logv_self_bias:
-                    sb_eff = (
-                        F.softplus(self.self_bias.float())
-                        + self.self_bias_floor
-                        + log_v
-                    )
-                    bias_mask = base_mask + eye_f * sb_eff.to(q.dtype)
-                else:
-                    bias_mask = base_mask + eye_f * self.self_bias.to(q.dtype)
-                attended = F.scaled_dot_product_attention(
-                    q,
-                    k,
-                    val,
-                    attn_mask=bias_mask,
-                    dropout_p=self.drop.p if self.training else 0.0,
-                )
-            else:
-                vmask = (
-                    var_mask[:, None, None, None, :]
-                    .expand(b, n_enc, 1, 1, v)
-                    .reshape(b * n_enc, 1, 1, v)
-                )
-                attended = F.scaled_dot_product_attention(
-                    q,
-                    k,
-                    val,
-                    attn_mask=vmask,
-                    dropout_p=self.drop.p if self.training else 0.0,
-                )
-            attended = (
-                attended.reshape(b, n_enc, self.num_heads, v, self.head_dim)
-                .permute(0, 1, 3, 2, 4)
-                .contiguous()
-                .view(b, n_enc, v, d)
-            )
-            gated = attended * torch.sigmoid(self.gate(h_in))
-            enc_out = (
-                (xs + self.drop(self.out_proj(gated))).permute(0, 2, 1, 3).contiguous()
-            )
-            return torch.cat([enc_out, x[:, :, n_enc:, :]], dim=2)
-        cos, sin = self._causal_phase(
-            x[:, :, :n_enc, :], ctx_mask, dec_origin_idx, clock_cos, clock_sin
+    def prepare(self, ld: torch.dtype):
+        """Weights and constants in the dtype the layer computes in (done once, not on every call)."""
+        self.ld = ld
+        self.norm_w = self.norm.weight.detach()
+        self.qkv_w = self.qkv.weight.detach().to(ld)
+        self.gate_w = self.gate.weight.detach().to(ld)
+        self.out_w = self.out_proj.weight.detach().to(ld)
+        self.qk_w = torch.stack(
+            [self.q_norm.weight.detach(), self.k_norm.weight.detach()]
+        )[:, None, :]
+        self.signal32 = self.signal.detach().float()
+        # pairs that are not turned keep cos = 1, sin = 0
+        self.fill = torch.tensor([1.0, 0.0], device=self.turned.device).view(
+            2, 1, 1, 1, 1, 1
         )
-        xs = x.permute(0, 2, 1, 3).contiguous()  # (B, S, V, D)
-        h_in = self.norm(xs)
-        qkv = self.qkv(h_in).view(b, s, v, 3, self.num_heads, self.head_dim)
-        q, k, val = qkv.unbind(dim=3)
-        q = self.q_norm(q).permute(0, 1, 3, 2, 4)  # (B, S, H, V, Dh)
-        k = self.k_norm(k).permute(0, 1, 3, 2, 4)
-        val = val.permute(0, 1, 3, 2, 4)
-        # Rotate Q & K with causal SeriesPhase angles
-        half = self.head_dim // 2
-        q = (q * cos) + (torch.cat((-q[..., half:], q[..., :half]), dim=-1) * sin)
-        k = (k * cos) + (torch.cat((-k[..., half:], k[..., :half]), dim=-1) * sin)
 
-        q = q.reshape(b * s, self.num_heads, v, self.head_dim)
-        k = k.reshape(b * s, self.num_heads, v, self.head_dim)
-        val = val.reshape(b * s, self.num_heads, v, self.head_dim)
-        if self.self_bias is not None:
-            if precomp is not None and "base_mask" in precomp:
-                base_mask = precomp["base_mask"]
-                eye_f = precomp["eye_f"]
-                log_v = precomp["log_v"]
-            else:
-                eye = torch.eye(v, dtype=torch.bool, device=x.device)
-                vm_enc = (
-                    var_mask[:, None, None, :].expand(b, n_enc, v, v) | eye[None, None]
-                )
-                vm_dec = (
-                    eye[None, None, :, :].expand(b, s - n_enc, v, v)
-                    if self.dec_cov_iso
-                    else (
-                        var_mask[:, None, None, :].expand(b, s - n_enc, v, v)
-                        | eye[None, None]
-                    )
-                )
-                vm_full = torch.cat([vm_enc, vm_dec], dim=1).reshape(b * s, 1, v, v)
-                base_mask = torch.zeros(
-                    b * s, 1, v, v, dtype=q.dtype, device=x.device
-                ).masked_fill(~vm_full, torch.finfo(q.dtype).min)
-                if self.use_calm_cov_gate and calm_patch is not None:
-                    g_calm = torch.sigmoid((calm_patch.float() + 0.85) * 10.0)
-                    pen_e = -10.0 * (1.0 - g_calm.permute(0, 2, 1))  # (B, N, V)
-                    pen_d = torch.zeros(
-                        b, s - n_enc, v, dtype=pen_e.dtype, device=x.device
-                    )
-                    pen = torch.cat([pen_e, pen_d], dim=1).reshape(b * s, 1, v, 1)
-                    base_mask = base_mask + (~eye[None, None]).to(q.dtype) * pen.to(
-                        q.dtype
-                    )
-                eye_f = eye[None, None].to(q.dtype)
-                n_other = (var_mask.float().sum(dim=-1) - 1.0).clamp_min(1.0)
-                log_v = (
-                    torch.log(n_other)[:, None, None, None, None]
-                    .expand(b, s, 1, 1, 1)
-                    .reshape(b * s, 1, 1, 1)
-                )
-            if self.use_logv_self_bias:
-                sb_eff = (
-                    F.softplus(self.self_bias.float()) + self.self_bias_floor + log_v
-                )
-                bias_mask = base_mask + eye_f * sb_eff.to(q.dtype)
-            else:
-                bias_mask = base_mask + eye_f * self.self_bias.to(q.dtype)
-            attended = F.scaled_dot_product_attention(
-                q,
-                k,
-                val,
-                attn_mask=bias_mask,
-                dropout_p=self.drop.p if self.training else 0.0,
-            )
-        else:
-            if precomp is not None and "vm_bool" in precomp:
-                vmask = precomp["vm_bool"]
-            elif self.dec_cov_iso:
-                eye = torch.eye(v, dtype=torch.bool, device=x.device)
-                vm_enc = (
-                    var_mask[:, None, None, :].expand(b, n_enc, v, v) | eye[None, None]
-                )
-                vm_dec = eye[None, None, :, :].expand(b, s - n_enc, v, v)
-                vmask = torch.cat([vm_enc, vm_dec], dim=1).reshape(b * s, 1, v, v)
-            else:
-                vmask = (
-                    var_mask[:, None, None, None, :]
-                    .expand(b, s, 1, 1, v)
-                    .reshape(b * s, 1, 1, v)
-                )
-            attended = F.scaled_dot_product_attention(
-                q,
-                k,
-                val,
-                attn_mask=vmask,
-                dropout_p=self.drop.p if self.training else 0.0,
-            )
+    def _phase(self, x: torch.Tensor, grp) -> tuple[torch.Tensor, torch.Tensor]:
+        """Causal (cos, sin) of shape (B, S, H, V, head_dim), float32, with no future leakage.
+
+        The real and the imaginary part are carried in one stacked tensor (sin with its sign flipped: negation is
+        exact through products and running sums)."""
+        x_enc = x[:, :, : grp.n_enc, :]
+        rms = torch.rsqrt(x_enc.pow(2).mean(-1, keepdim=True) + self.eps)
+        with torch.autocast(device_type=x.device.type, enabled=False):  # float32 einsum
+            u = torch.einsum(
+                "bvnd,hd->bvnh", x_enc * rms, self.signal32
+            )  # (B, V, N, H)
+        u = u * grp.m
+        ri = (u[None, ..., None] * grp.cs).cumsum(
+            dim=3
+        ) / grp.cnt  # (2, B, V, N, H, 32)
+        ri[0] += 1.0
+        sq = ri * ri
+        r2 = sq[0] + sq[1]
+        inv = torch.rsqrt(r2.clamp_min(1e-12))
+        ci = ri * inv
+        cond = torch.stack(((r2 > 0) & self.turned, self.turned.expand_as(r2)))
+        ci = torch.where(cond, ci, self.fill)
+        full = ci.index_select(3, grp.full_idx).permute(0, 1, 3, 4, 2, 5)
+        full = torch.cat((full, full), dim=-1)  # (2, B, S, H, V, head_dim)
+        return full[0], full[1]
+
+    def forward_v1(self, x: torch.Tensor) -> torch.Tensor:
+        """A single variate: only the gated value projection (`apply_v1_self`)."""
+        b, v, s, d = x.shape
+        xs = x.permute(0, 2, 1, 3).contiguous()
+        h_in = self.norm(xs)
+        val = self.qkv(h_in).view(b, s, 1, 3, d)[..., 2, :]
+        gated = val * torch.sigmoid(self.gate(h_in))
+        return (xs + self.out_proj(gated)).permute(0, 2, 1, 3).contiguous()
+
+    def forward(self, x: torch.Tensor, grp) -> torch.Tensor:
+        b, v, s, d = x.shape  # x: (B, V, S, D) float32, V > 1
+        nh, hd = self.num_heads, self.head_dim
+        cos, sin = self._phase(x, grp)
+        xs = x.permute(0, 2, 1, 3).contiguous()  # (B, S, V, D)
+        h_in = (
+            xs * torch.rsqrt(xs.pow(2).mean(-1, keepdim=True) + self.eps) * self.norm_w
+        )
+        h_lo = h_in.to(self.ld)
+        qkv = F.linear(h_lo, self.qkv_w).view(b, s, v, 3, nh, hd)
+        qk = qkv[:, :, :, :2].float()  # q and k together
+        qk = qk * torch.rsqrt(qk.pow(2).mean(-1, keepdim=True) + self.eps)
+        qk = (qk.to(qkv.dtype) * self.qk_w).permute(
+            3, 0, 1, 4, 2, 5
+        )  # (2, B, S, H, V, hd)
+        half = hd // 2
+        qk = (qk * cos) + (torch.cat((-qk[..., half:], qk[..., :half]), dim=-1) * sin)
+        qk = qk.reshape(2, b * s, nh, v, hd).to(self.ld)
+        val = qkv[:, :, :, 2].permute(0, 1, 3, 2, 4).reshape(b * s, nh, v, hd)
+        attended = F.scaled_dot_product_attention(
+            qk[0], qk[1], val, attn_mask=grp.vmask
+        )
         attended = (
-            attended.reshape(b, s, self.num_heads, v, self.head_dim)
+            attended.reshape(b, s, nh, v, hd)
             .permute(0, 1, 3, 2, 4)
             .contiguous()
             .view(b, s, v, d)
         )
-        gated = attended * torch.sigmoid(self.gate(h_in))
-        return (xs + self.drop(self.out_proj(gated))).permute(0, 2, 1, 3).contiguous()
+        gated = attended * torch.sigmoid(F.linear(h_lo, self.gate_w))
+        return (xs + F.linear(gated, self.out_w)).permute(0, 2, 1, 3).contiguous()
 
 
 class BasinTinyBlock(nn.Module):
@@ -1518,42 +1304,15 @@ class BasinTinyBlock(nn.Module):
         )
         self.ffn = SwiGLU(cfg.d_model, cfg.d_ff, cfg.dropout)
 
-    def forward(
-        self,
-        x,
-        cos,
-        sin,
-        time_mask,
-        logn_scale,
-        ctx_mask,
-        var_mask,
-        n_enc,
-        dec_origin_idx,
-        v_first,
-        clock_cos,
-        clock_sin,
-        calm_patch=None,
-        precomp=None,
-    ):
+    def forward(self, x, cos, sin, time_mask, logn_scale, v_first, grp):
         b, v, s, d = x.shape
         flat, v_first = self.time_attn(
             x.view(b * v, s, d), cos, sin, time_mask, logn_scale, v_first
         )
         x = flat.view(b, v, s, d)
         if self.group_attn is not None:
-            x = self.group_attn(
-                x,
-                ctx_mask,
-                var_mask,
-                n_enc,
-                dec_origin_idx,
-                clock_cos,
-                clock_sin,
-                calm_patch=calm_patch,
-                precomp=precomp,
-            )
-        x = self.ffn(x)
-        return x, v_first
+            x = self.group_attn(x, grp) if v > 1 else self.group_attn.forward_v1(x)
+        return self.ffn(x), v_first
 
 
 class BasinTiny(nn.Module):
@@ -1664,6 +1423,8 @@ class BasinTiny(nn.Module):
         )
         for blk in self.blocks:
             blk.time_attn.prepare(self.ld)
+            if blk.group_attn is not None:
+                blk.group_attn.prepare(self.ld)
             blk.ffn.prepare(self.ld)
 
     def _init_weights(self):
@@ -2043,34 +1804,16 @@ class BasinTiny(nn.Module):
 
         embed_dtype = self.patch_embed.fc1.weight.dtype
         role_emb = self.role_embed(roles)  # (B, V, D)
-        patch_in = st["patches"].to(embed_dtype)
-        if self.conv_stem is not None:
-            # Strictly causal left-padded Conv1d over [val_causal, diff_causal, val_local] -> 0.00e+00 leakage!
-            p = cfg.patch_size
-            raw3 = st["val_3ch"].to(embed_dtype).reshape(b * v, 3, n_enc * p)
-            c3 = F.silu(self.conv_stem["k3"](F.pad(raw3, (2, 0))))
-            c7 = F.silu(self.conv_stem["k7"](F.pad(raw3, (6, 0))))
-            cf = self.conv_stem["proj"](torch.cat([c3, c7], dim=1))
-            conv_patches = (
-                cf.view(b, v, 3, n_enc, p)
-                .permute(0, 1, 3, 2, 4)
-                .reshape(b, v, n_enc, 3 * p)
-            )
-            patch_in = torch.cat([patch_in, conv_patches], dim=-1)
-        x_enc = self.patch_embed(patch_in) + role_emb[:, :, None, :]  # (B, V, N, D)
+        x_enc = (
+            self.patch_embed(st["patches"].to(embed_dtype)) + role_emb[:, :, None, :]
+        )  # (B, V, N, D)
 
-        # Build decoder query tokens for all M origins (conditioned on exact causal origin frame_stats!)
+        # Decoder query tokens for all M origins (conditioned on the exact causal origin frame_stats)
         ori_idx = torch.tensor(
             [s_m - 1 for s_m in origins], dtype=torch.long, device=device
         )  # (M,)
-        ori_stats = (
-            st["frame_stats"].index_select(2, ori_idx).to(embed_dtype)
-        )  # (B, V, M, n_frame)
+        ori_stats = st["frame_stats"].index_select(2, ori_idx).to(embed_dtype)
         ori_summary = self.origin_stats_proj(ori_stats)  # (B, V, M, D)
-        if self.last_patch_proj is not None:
-            ori_summary = ori_summary + 0.35 * self.last_patch_proj(
-                x_enc.index_select(2, ori_idx)
-            )
         # (B, V, M, hp, D) -> (B, V, M*hp, D)
         x_dec = (
             self.future_queries.to(embed_dtype)[None, None, None, :, :]
@@ -2078,145 +1821,41 @@ class BasinTiny(nn.Module):
             + 0.25 * ori_summary[:, :, :, None, :]
         ).reshape(b, v, m_cnt * hp, cfg.d_model)
 
-        if self.sink_token is not None:
-            # Strictly causal learnable [SINK] attention sink token at position 0 (all encoder & decoder queries attend to it!)
-            x_sink = (
-                self.sink_token.to(embed_dtype).expand(b, v, 1, cfg.d_model)
-                + role_emb[:, :, None, :]
-            )
-            x = torch.cat([x_sink, x_enc, x_dec], dim=2)  # (B, V, 1 + N + M*hp, D)
-            ctx_valid_s = torch.cat(
-                [torch.ones(b, v, 1, dtype=torch.bool, device=device), st["ctx_valid"]],
-                dim=-1,
-            )
-            calm_s = torch.cat(
-                [
-                    torch.zeros(b, v, 1, dtype=torch.float32, device=device),
-                    st["frame_stats"][..., 3],
-                ],
-                dim=-1,
-            )
-            origins_s = [s_m + 1 for s_m in origins]
-            n_enc_s = n_enc + 1
-        else:
-            x = torch.cat([x_enc, x_dec], dim=2)  # (B, V, N + M*hp, D)
-            ctx_valid_s = st["ctx_valid"]
-            calm_s = st["frame_stats"][..., 3]
-            origins_s = origins
-            n_enc_s = n_enc
+        x = torch.cat([x_enc, x_dec], dim=2)  # (B, V, N + M*hp, D)
+        ctx_valid_s = st["ctx_valid"]
+        origins_s = origins
+        n_enc_s = n_enc
         time_mask, logn_scale, cos, sin, dec_origin_idx = (
             self._build_two_stream_masks_and_rope(ctx_valid_s, origins_s, x.dtype)
         )
-        clock = (
-            torch.arange(n_enc_s, device=device, dtype=torch.float32)[:, None]
-            * self.phase_speeds[None, :]
-        )
-        clock_cos, clock_sin = clock.cos(), clock.sin()
-
-        # Precompute shared group attention masks ONCE across all 6 group layers (saves ~5 ms ungraphed!)
-        grp_precomp = None
-        if (
-            cfg.use_enc_only_group
-            and v > 1
-            and (cfg.use_self_bias or cfg.use_logv_self_bias)
-        ):
-            with torch.no_grad():
-                vmask_b = (
-                    var_mask[:, None, None, None, :]
-                    .expand(b, n_enc_s, 1, v, v)
-                    .reshape(b * n_enc_s, 1, v, v)
-                )
-                eye = torch.eye(v, dtype=torch.bool, device=device)[None, None, :, :]
-                base_mask = torch.zeros(
-                    b * n_enc_s, 1, v, v, dtype=x.dtype, device=device
-                ).masked_fill(~(vmask_b | eye), torch.finfo(x.dtype).min)
-                if cfg.use_calm_cov_gate:
-                    g_calm = torch.sigmoid((calm_s.float() + 0.85) * 10.0)
-                    pen = -10.0 * (
-                        1.0 - g_calm.permute(0, 2, 1).reshape(b * n_enc_s, 1, v, 1)
-                    )
-                    base_mask = base_mask + (~eye).to(x.dtype) * pen.to(x.dtype)
-                n_other = (var_mask.float().sum(dim=-1) - 1.0).clamp_min(1.0)
-                log_v = (
-                    torch.log(n_other)[:, None, None, None, None]
-                    .expand(b, n_enc_s, 1, 1, 1)
-                    .reshape(b * n_enc_s, 1, 1, 1)
-                )
-                grp_precomp = {
-                    "base_mask": base_mask,
-                    "eye_f": eye.to(x.dtype),
-                    "log_v": log_v,
-                }
-        elif (
-            (not cfg.use_enc_only_group)
-            and v > 1
-            and (cfg.use_dec_cov_iso or cfg.use_self_bias or cfg.use_logv_self_bias)
-        ):
-            with torch.no_grad():
-                s_tot = x.shape[2]
-                eye = torch.eye(v, dtype=torch.bool, device=device)
-                vm_enc = (
-                    var_mask[:, None, None, :].expand(b, n_enc_s, v, v)
-                    | eye[None, None]
-                )
-                vm_dec = (
-                    eye[None, None, :, :].expand(b, s_tot - n_enc_s, v, v)
-                    if cfg.use_dec_cov_iso
-                    else (
-                        var_mask[:, None, None, :].expand(b, s_tot - n_enc_s, v, v)
-                        | eye[None, None]
-                    )
-                )
-                vm_full = torch.cat([vm_enc, vm_dec], dim=1).reshape(b * s_tot, 1, v, v)
-                if cfg.use_self_bias or cfg.use_logv_self_bias:
-                    base_mask = torch.zeros(
-                        b * s_tot, 1, v, v, dtype=x.dtype, device=device
-                    ).masked_fill(~vm_full, torch.finfo(x.dtype).min)
-                    if cfg.use_calm_cov_gate:
-                        g_calm = torch.sigmoid((calm_s.float() + 0.85) * 10.0)
-                        pen_e = -10.0 * (1.0 - g_calm.permute(0, 2, 1))
-                        pen_d = torch.zeros(
-                            b, s_tot - n_enc_s, v, dtype=pen_e.dtype, device=device
-                        )
-                        pen = torch.cat([pen_e, pen_d], dim=1).reshape(
-                            b * s_tot, 1, v, 1
-                        )
-                        base_mask = base_mask + (~eye[None, None]).to(x.dtype) * pen.to(
-                            x.dtype
-                        )
-                    n_other = (var_mask.float().sum(dim=-1) - 1.0).clamp_min(1.0)
-                    log_v = (
-                        torch.log(n_other)[:, None, None, None, None]
-                        .expand(b, s_tot, 1, 1, 1)
-                        .reshape(b * s_tot, 1, 1, 1)
-                    )
-                    grp_precomp = {
-                        "base_mask": base_mask,
-                        "eye_f": eye[None, None].to(x.dtype),
-                        "log_v": log_v,
-                        "vm_bool": vm_full,
-                    }
-                else:
-                    grp_precomp = {"vm_bool": vm_full}
+        grp = None
+        if v > 1:
+            clock = (
+                torch.arange(n_enc_s, device=device, dtype=torch.float32)[:, None]
+                * self.phase_speeds[None, :]
+            )
+            m_ctx = ctx_valid_s.float()[..., None]  # (B, V, N, 1)
+            n_tok = x.shape[2]
+            grp = SimpleNamespace(
+                n_enc=n_enc_s,
+                m=m_ctx,
+                cnt=m_ctx.cumsum(dim=2).clamp_min(1.0)[
+                    None, ..., None
+                ],  # (1, B, V, N, 1, 1)
+                cs=torch.stack((clock.cos(), -clock.sin())).view(
+                    2, 1, 1, n_enc_s, 1, -1
+                ),
+                full_idx=torch.cat(
+                    (torch.arange(n_enc_s, device=device), dec_origin_idx)
+                ),
+                vmask=var_mask[:, None, None, None, :]
+                .expand(b, n_tok, 1, 1, v)
+                .reshape(b * n_tok, 1, 1, v),
+            )
 
         v_first = None
         for block in self.blocks:
-            x, v_first = block(
-                x,
-                cos,
-                sin,
-                time_mask,
-                logn_scale,
-                ctx_valid_s,
-                var_mask,
-                n_enc_s,
-                dec_origin_idx,
-                v_first,
-                clock_cos,
-                clock_sin,
-                calm_patch=calm_s,
-                precomp=grp_precomp,
-            )
+            x, v_first = block(x, cos, sin, time_mask, logn_scale, v_first, grp)
 
         h_dec = self.final_norm(x[:, :, n_enc_s:, :]).view(
             b, v, m_cnt, hp, cfg.d_model

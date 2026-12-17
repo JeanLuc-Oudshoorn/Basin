@@ -25,3 +25,16 @@ over all samples; paired A/B against the previous commit where a change is judge
 * sigmoid and `1 - alpha` of the value-residual gate computed once.
 * GPU, paired A/B against the baseline commit: ratio 0.900 (per-pass 0.890 to 0.903); bit-identical on 260/260 requests and
   64/64 batched calls on GPU and CPU.
+
+### 2. Cross-variate group attention (kept: GPU -8.4%)
+
+* the SeriesPhase (cos, sin) is built from one stacked tensor (real part and sign-flipped imaginary part), so one product,
+  one running sum and one division serve both; the two `where` with ones/zeros became one with a stacked condition and a
+  constant fill; the decoder gather and the duplication of the two halves are one `index_select` and one `cat`;
+* the pieces that do not depend on the layer (valid-patch mask, its running count, the stacked clock table, the gather
+  index, the variate mask for attention) are built once per forward instead of once per layer;
+* q and k normalised, rotated and cast together; the layer input cast once; dead branches of the research code removed.
+* Found on the way: the phase computation must stay out of autocast (the research code disables it there); inside
+  autocast its einsum ran in bf16 and the parity check caught it immediately.
+* GPU, paired A/B against commit 1: ratio 0.916 (per pass 0.909 to 0.921); bit-identical on 260/260 requests and
+  64/64 batched calls on GPU and CPU.
