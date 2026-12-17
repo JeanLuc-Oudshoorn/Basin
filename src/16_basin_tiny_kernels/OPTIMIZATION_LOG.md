@@ -50,3 +50,22 @@ over all samples; paired A/B against the previous commit where a change is judge
   5.9 us), 11.6 us for a linear, 0.8 to 1.6 us for a view, and `torch.where(cond, tensor, python_scalar)` costs 14.5 us
   (it uploads the scalar) against 8 us with a tensor: scalar `where` is to be avoided. Two Python threads launching on two
   streams do not overlap their launches here (0.83x with two threads, 0.5x with three), so concurrency is not an option.
+
+### 4. Shape-only constants cached, single-origin forward, one upload per call (kept: GPU -4.1%)
+
+* Everything that depends only on the number of context patches is built once and cached: structural mask, rotary
+  tables, the group-attention clock table, gather indices, the 0 / -inf bias template. What depends on the batch layout
+  and the variate mask (role embeddings, decoder-query base, the cross-variate attention bias, `ones`) is cached per
+  (rows, variates, patches, mask). The per-call time-attention bias is one `where` writing into an aligned buffer.
+* The forward handles the single forecast origin the pipeline uses (views instead of `index_select` + index tensors
+  uploaded from Python), returns only the 9 reported quantiles of the fused forecast (the base forecast decode, its
+  `index_select` and `cummax` were computed and thrown away), picks the 9 of 41 columns before the float64 decode, and
+  the final RMSNorm and the three MLPs use pre-cast weights and one input cast.
+* `predict_batch` uploads `[+x, -x]` as one array (the covariates are concatenated and negated in numpy, exactly) and
+  upsamples in numpy for the first upsampled call, instead of 9 small kernels and 3 uploads.
+* CPU lessons (both caught by the parity check): `F.linear` fuses the bias only for a contiguous input and otherwise does
+  matmul + add, which rounds differently, so a view must be made contiguous before it enters an MLP; and `sinh` on CPU
+  gives last-bit different values for elements in the vectorised body and in the scalar tail of an array, so on CPU the
+  decode keeps its 41-wide tensor (on GPU the 9 columns are decoded directly).
+* GPU, paired A/B against commit 3: ratio 0.959 (per pass 0.956 to 0.964); bit-identical on 260/260 requests and 64/64
+  batched calls on GPU and CPU.

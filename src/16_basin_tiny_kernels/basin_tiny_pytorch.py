@@ -105,8 +105,29 @@ class ResidualMLP(nn.Module):
         self.skip = nn.Linear(in_dim, out_dim)
         self.drop = nn.Dropout(dropout)
 
+    def prepare(self, ld: torch.dtype):
+        """Weights and biases in the dtype the linear layers run in (autocast casts them on every call otherwise)."""
+        self.ld = ld
+        self.w1, self.b1 = (
+            self.fc1.weight.detach().to(ld),
+            self.fc1.bias.detach().to(ld),
+        )
+        self.w2, self.b2 = (
+            self.fc2.weight.detach().to(ld),
+            self.fc2.bias.detach().to(ld),
+        )
+        self.ws, self.bs = (
+            self.skip.weight.detach().to(ld),
+            self.skip.bias.detach().to(ld),
+        )
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.fc2(self.drop(F.silu(self.fc1(x)))) + self.skip(x)
+        # once for both linear layers that read it; contiguous because F.linear fuses the bias into one addmm only for
+        # a contiguous input (otherwise matmul + add, which rounds differently on CPU)
+        x = x.to(self.ld).contiguous()
+        return F.linear(
+            F.silu(F.linear(x, self.w1, self.b1)), self.w2, self.b2
+        ) + F.linear(x, self.ws, self.bs)
 
 
 class SwiGLU(nn.Module):
@@ -1421,11 +1442,101 @@ class BasinTiny(nn.Module):
         self.ld = (
             torch.bfloat16 if (use_bf16 and device.type == "cuda") else torch.float32
         )
+        for mlp in (self.patch_embed, self.origin_stats_proj, self.head):
+            mlp.prepare(self.ld)
         for blk in self.blocks:
             blk.time_attn.prepare(self.ld)
             if blk.group_attn is not None:
                 blk.group_attn.prepare(self.ld)
             blk.ffn.prepare(self.ld)
+        self.final_w = self.final_norm.weight.detach()
+        self.ninf = torch.tensor(float("-inf"), dtype=self.ld, device=device)
+        self._plans: dict = {}  # shape-only constants per number of context patches
+        self._statics: dict = {}  # constants per (rows, variates, patches, variate mask)
+
+    def _plan_for(self, n_enc: int, device: torch.device) -> SimpleNamespace:
+        """Everything that depends only on the number of context patches (single forecast origin at the context end)."""
+        plan = self._plans.get(n_enc)
+        if plan is not None:
+            return plan
+        hp = self.n_out_patches
+        s = n_enc + hp
+        struct = torch.zeros(s, s, dtype=torch.bool, device=device)
+        enc_idx = torch.arange(n_enc, device=device)
+        struct[:n_enc, :n_enc] = enc_idx[:, None] >= enc_idx[None, :]
+        struct[n_enc:, :n_enc] = True  # decoder tokens attend to every context patch
+        struct[n_enc:, n_enc:] = True  # and bidirectionally to each other
+        diag = torch.eye(s, dtype=torch.bool, device=device)[None, None]
+        dec_origin_idx = torch.full((hp,), n_enc - 1, device=device, dtype=torch.long)
+        full_idx = torch.cat((torch.arange(n_enc, device=device), dec_origin_idx))
+        pos = torch.cat(
+            [
+                torch.arange(n_enc, device=device, dtype=torch.float32),
+                torch.arange(n_enc, n_enc + hp, device=device, dtype=torch.float32),
+            ]
+        )
+        freqs = pos[:, None] * self.rope_inv_freq[None, :]
+        emb = torch.cat((freqs, freqs), dim=-1)
+        cos = emb.cos()[None, None]
+        sin = emb.sin()
+        # rotate-half without its minus sign: (-x2) * sin == x2 * (-sin) exactly, so the sign moves into the table
+        half = sin.shape[-1] // 2
+        sin = torch.cat((-sin[..., :half], sin[..., half:]), dim=-1)[None, None]
+        clock = (
+            torch.arange(n_enc, device=device, dtype=torch.float32)[:, None]
+            * self.phase_speeds[None, :]
+        )
+        plan = SimpleNamespace(
+            n_enc=n_enc,
+            s=s,
+            struct=struct[None, None],
+            diag=diag,
+            full_idx=full_idx,
+            cos=cos,
+            sin=sin,
+            cs=torch.stack((clock.cos(), -clock.sin())).view(2, 1, 1, n_enc, 1, -1),
+        )
+        if self.ld != torch.float32:
+            plan.static_bias = torch.zeros(
+                1, 1, s, s, dtype=self.ld, device=device
+            ).masked_fill_(~(plan.struct | diag), float("-inf"))
+        self._plans[n_enc] = plan
+        return plan
+
+    def _static_for(self, b, v, n_enc, vm_np, device) -> SimpleNamespace:
+        """Constants that depend on the batch layout and the variate mask, built once and reused."""
+        key = (b, v, n_enc, None if vm_np is None else vm_np.tobytes())
+        st = self._statics.get(key)
+        if st is not None:
+            return st
+        plan = self._plan_for(n_enc, device)
+        hp = self.n_out_patches
+        s = plan.s
+        roles = torch.zeros(b, v, dtype=torch.long, device=device)
+        if v > 1:
+            roles[:, 1:] = 1
+        var_mask = (
+            torch.ones(b, v, dtype=torch.bool, device=device)
+            if vm_np is None
+            else torch.from_numpy(vm_np).to(device)
+        )
+        role_emb = self.role_embed(roles)  # (B, V, D)
+        st = SimpleNamespace(
+            plan=plan,
+            var_mask=var_mask,
+            role_emb=role_emb,
+            x_dec_base=self.future_queries[None, None, None, :, :]
+            + role_emb[:, :, None, None, :],
+            ones_dec=torch.ones(b * v, 1, 1, hp, dtype=torch.bool, device=device),
+            gbias=_attn_bias(
+                var_mask[:, None, None, None, :]
+                .expand(b, s, 1, 1, v)
+                .reshape(b * s, 1, 1, v),
+                self.ld,
+            ),
+        )
+        self._statics[key] = st
+        return st
 
     def _init_weights(self):
         scale_res = 0.02 / math.sqrt(2 * self.cfg.num_layers)
@@ -1668,80 +1779,6 @@ class BasinTiny(nn.Module):
             "pad_left": pad_left,
         }
 
-    def _build_two_stream_masks_and_rope(
-        self,
-        ctx_valid: torch.Tensor,  # (B, V, N) bool
-        origins: list[
-            int
-        ],  # list of M origin patch counts s_m in [1..N] (last ctx patch index is s_m - 1!)
-        dtype: torch.dtype,
-    ):
-        b, v, n_enc = ctx_valid.shape
-        device = ctx_valid.device
-        m_cnt = len(origins)
-        hp = self.n_out_patches
-        n_dec = m_cnt * hp
-        s = n_enc + n_dec
-
-        # Base structural mask (S, S) bool
-        struct = torch.zeros(s, s, dtype=torch.bool, device=device)
-        # Encoder: causal lower triangular over 0..n_enc-1
-        enc_idx = torch.arange(n_enc, device=device)
-        struct[:n_enc, :n_enc] = enc_idx[:, None] >= enc_idx[None, :]
-
-        # Decoder tokens: origin m occupies rows/cols [n_enc + m*hp : n_enc + (m+1)*hp]
-        dec_pos_list = []
-        dec_origin_idx_list = []
-        for m, s_m in enumerate(origins):
-            d0, d1 = n_enc + m * hp, n_enc + (m + 1) * hp
-            struct[d0:d1, :s_m] = (
-                True  # attend strictly to causal encoder patches 0..s_m-1
-            )
-            struct[d0:d1, d0:d1] = (
-                True  # bidirectional across this origin's own forecast patches
-            )
-            dec_pos_list.append(
-                torch.arange(s_m, s_m + hp, device=device, dtype=torch.float32)
-            )
-            dec_origin_idx_list.append(
-                torch.full((hp,), s_m - 1, device=device, dtype=torch.long)
-            )
-
-        dec_origin_idx = torch.cat(dec_origin_idx_list, dim=0)  # (N_dec,)
-
-        # Key validity per (B*V, S): encoder uses ctx_valid, decoder tokens are always valid!
-        key_valid = torch.cat(
-            [ctx_valid, torch.ones(b, v, n_dec, dtype=torch.bool, device=device)],
-            dim=-1,
-        )  # (B, V, S)
-        # Combine structural mask (1, 1, S, S) & key validity (B*V, 1, 1, S)
-        time_mask = struct[None, None, :, :] & key_valid.view(b * v, 1, 1, s)
-        # Safety: every query row always attends to itself (prevents all-False NaN if early patches are left-padded NaN!)
-        diag = torch.eye(s, dtype=torch.bool, device=device)[None, None, :, :]
-        time_mask = time_mask | diag
-
-        # Causal logn length scaling per token position!
-        cum_valid = ctx_valid.float().cumsum(dim=-1).clamp_min(1.0)  # (B, V, N)
-        dec_valid_cnt = cum_valid.index_select(2, dec_origin_idx)  # (B, V, N_dec)
-        n_eff = torch.cat([cum_valid, dec_valid_cnt], dim=-1)  # (B, V, S)
-        ref = float(self.cfg.logn_ref_time)
-        logn = (1.0 + torch.log(n_eff / ref) / math.log(ref)).clamp(0.5, 2.0)
-        logn_scale = logn.view(b * v, 1, s, 1)
-
-        # RoPE tables for [0..N-1, dec_positions...]
-        pos = torch.cat(
-            [torch.arange(n_enc, device=device, dtype=torch.float32)] + dec_pos_list,
-            dim=0,
-        )
-        freqs = pos[:, None] * self.rope_inv_freq[None, :]
-        emb = torch.cat((freqs, freqs), dim=-1)
-        cos = emb.cos().to(dtype)[None, None]
-        sin = emb.sin().to(dtype)
-        # rotate-half without its minus sign: (-x2) * sin == x2 * (-sin) exactly, so the sign moves into the table
-        half = sin.shape[-1] // 2
-        sin = torch.cat((-sin[..., :half], sin[..., half:]), dim=-1)[None, None]
-        return time_mask, logn_scale, cos, sin, dec_origin_idx
-
     def _decode_asinh_quantiles(
         self, h_dec: torch.Tensor, z_last: torch.Tensor
     ) -> torch.Tensor:
@@ -1780,145 +1817,109 @@ class BasinTiny(nn.Module):
     def forward(
         self,
         context: torch.Tensor,  # (B, V, L) float32, NaN = missing
-        roles: torch.Tensor | None = None,
-        var_mask: torch.Tensor | None = None,
-        origins: list[int]
-        | None = None,  # Optional list of M origin patch counts s_m in [1..N] (for multi-origin training!)
-    ) -> dict[str, torch.Tensor]:
+        var_mask_np: np.ndarray
+        | None = None,  # (B, V) bool, None = all variates present
+    ) -> torch.Tensor:
+        """Quantiles (B, V, 112, 9) of every variate, raw units, single forecast origin at the end of the context."""
         cfg = self.cfg
         b, v, _ = context.shape
         device = context.device
-        if roles is None:
-            roles = torch.zeros(b, v, dtype=torch.long, device=device)
-            if v > 1:
-                roles[:, 1:] = 1
-        if var_mask is None:
-            var_mask = torch.ones(b, v, dtype=torch.bool, device=device)
-
-        st = self._compute_causal_patch_features(context, var_mask)
-        n_enc = st["n_enc"]
-        if origins is None:
-            origins = [n_enc]  # Standard single-origin inference at end of context!
-        m_cnt = len(origins)
         hp = self.n_out_patches
 
-        embed_dtype = self.patch_embed.fc1.weight.dtype
-        role_emb = self.role_embed(roles)  # (B, V, D)
-        x_enc = (
-            self.patch_embed(st["patches"].to(embed_dtype)) + role_emb[:, :, None, :]
-        )  # (B, V, N, D)
+        st = self._compute_causal_patch_features(context)
+        n_enc = st["n_enc"]
+        stat = self._static_for(b, v, n_enc, var_mask_np, device)
+        plan = stat.plan
+        s = plan.s
+        rows = b * v
 
-        # Decoder query tokens for all M origins (conditioned on the exact causal origin frame_stats)
-        ori_idx = torch.tensor(
-            [s_m - 1 for s_m in origins], dtype=torch.long, device=device
-        )  # (M,)
-        ori_stats = st["frame_stats"].index_select(2, ori_idx).to(embed_dtype)
-        ori_summary = self.origin_stats_proj(ori_stats)  # (B, V, M, D)
-        # (B, V, M, hp, D) -> (B, V, M*hp, D)
-        x_dec = (
-            self.future_queries.to(embed_dtype)[None, None, None, :, :]
-            + role_emb[:, :, None, None, :]
-            + 0.25 * ori_summary[:, :, :, None, :]
-        ).reshape(b, v, m_cnt * hp, cfg.d_model)
+        # tokens: context patches, then the forecast queries of the single origin at the end of the context
+        x_enc = self.patch_embed(st["patches"]) + stat.role_emb[:, :, None, :]
+        ori_summary = self.origin_stats_proj(
+            st["frame_stats"][:, :, -1:]
+        )  # (B, V, 1, D)
+        x_dec = stat.x_dec_base + 0.25 * ori_summary[:, :, :, None, :]
+        x = torch.cat([x_enc, x_dec.reshape(b, v, hp, cfg.d_model)], dim=2)
 
-        x = torch.cat([x_enc, x_dec], dim=2)  # (B, V, N + M*hp, D)
-        ctx_valid_s = st["ctx_valid"]
-        origins_s = origins
-        n_enc_s = n_enc
-        time_mask, logn_scale, cos, sin, dec_origin_idx = (
-            self._build_two_stream_masks_and_rope(ctx_valid_s, origins_s, x.dtype)
+        # masks and length scaling of the time attention
+        valid = st["ctx_valid"]  # (B, V, N)
+        key_valid = torch.cat((valid.view(rows, 1, 1, n_enc), stat.ones_dec), dim=-1)
+        if self.ld == torch.float32:
+            time_bias = (plan.struct & key_valid) | plan.diag
+        else:
+            time_bias = _padded_bias_buffer(rows, s, self.ld, device)
+            torch.where(
+                key_valid | plan.diag, plan.static_bias, self.ninf, out=time_bias
+            )
+        ref = float(cfg.logn_ref_time)
+        cum_valid = valid.float().cumsum(dim=-1).clamp_min(1.0)
+        n_eff = cum_valid.index_select(2, plan.full_idx)  # (B, V, S)
+        logn_scale = (
+            (1.0 + torch.log(n_eff / ref) / math.log(ref))
+            .clamp(0.5, 2.0)
+            .view(rows, 1, s, 1)
         )
-        time_mask = _attn_bias(time_mask, self.ld)
+
         grp = None
         if v > 1:
-            clock = (
-                torch.arange(n_enc_s, device=device, dtype=torch.float32)[:, None]
-                * self.phase_speeds[None, :]
-            )
-            m_ctx = ctx_valid_s.float()[..., None]  # (B, V, N, 1)
-            n_tok = x.shape[2]
+            m_ctx = valid.float()[..., None]  # (B, V, N, 1)
             grp = SimpleNamespace(
-                n_enc=n_enc_s,
+                n_enc=n_enc,
                 m=m_ctx,
                 cnt=m_ctx.cumsum(dim=2).clamp_min(1.0)[
                     None, ..., None
                 ],  # (1, B, V, N, 1, 1)
-                cs=torch.stack((clock.cos(), -clock.sin())).view(
-                    2, 1, 1, n_enc_s, 1, -1
-                ),
-                full_idx=torch.cat(
-                    (torch.arange(n_enc_s, device=device), dec_origin_idx)
-                ),
-                vmask=_attn_bias(
-                    var_mask[:, None, None, None, :]
-                    .expand(b, n_tok, 1, 1, v)
-                    .reshape(b * n_tok, 1, 1, v),
-                    self.ld,
-                ),
+                cs=plan.cs,
+                full_idx=plan.full_idx,
+                vmask=stat.gbias,
             )
 
         v_first = None
         for block in self.blocks:
-            x, v_first = block(x, cos, sin, time_mask, logn_scale, v_first, grp)
+            x, v_first = block(
+                x, plan.cos, plan.sin, time_bias, logn_scale, v_first, grp
+            )
 
-        h_dec = self.final_norm(x[:, :, n_enc_s:, :]).view(
-            b, v, m_cnt, hp, cfg.d_model
-        )  # (B, V, M, hp, D)
+        xd = x[:, :, n_enc:, :]
+        h_dec = (
+            xd
+            * torch.rsqrt(xd.pow(2).mean(-1, keepdim=True) + self.final_norm.eps)
+            * self.final_w
+        ).view(b, v, 1, hp, cfg.d_model)  # (B, V, 1, hp, D)
 
-        # Origin causal anchor frames (B, V, M) in exact float64
-        anc_loc = st["p_loc"].index_select(2, ori_idx)
-        anc_scale = st["p_scale"].index_select(2, ori_idx)
-        anc_mase = st["p_mase"].index_select(2, ori_idx)
-        anc_last = st["p_last_val"].index_select(2, ori_idx)
+        # origin frame (B, V, 1) in float64
+        anc_loc = st["p_loc"][:, :, -1:]
+        anc_scale = st["p_scale"][:, :, -1:]
+        anc_last = st["p_last_val"][:, :, -1:]
         z_last = torch.asinh(
             ((anc_last - anc_loc) / anc_scale.clamp_min(1e-12)).clamp(-1e5, 1e5)
         ).float()
 
-        base_z_all = self._decode_asinh_quantiles(h_dec, z_last)  # (B, V, M, 112, 41)
-
-        # Last origin (m = M - 1) -> passes through Lean Zero-Jitter SurgicalCopyTrend in causal asinh space!
-        base_z_last = base_z_all[:, :, -1]  # (B, V, 112, 41)
+        base_z_last = self._decode_asinh_quantiles(h_dec, z_last)[
+            :, :, -1
+        ]  # (B, V, 112, 41)
         loc_last = anc_loc[:, :, -1]
         scale_last = anc_scale[:, :, -1]
-        last_s_steps = origins[-1] * cfg.patch_size
+        last_s_steps = n_enc * cfg.patch_size
 
-        if self.surgical_copy is not None:
-            h_ori_pool = h_dec[:, :, -1].mean(dim=2)  # (B, V, D)
-            fused_z_last = self.surgical_copy(
-                h_ori_pool,
-                base_z_last,
-                st["x_padded"][..., :last_s_steps],
-                st["obs_padded"][..., :last_s_steps],
-                loc_last,
-                scale_last,
-                var_mask,
-            )
+        fused_z_last = self.surgical_copy(
+            h_dec[:, :, -1].mean(dim=2),  # (B, V, D)
+            base_z_last,
+            st["x_padded"][..., :last_s_steps],
+            st["obs_padded"][..., :last_s_steps],
+            loc_last,
+            scale_last,
+            stat.var_mask,
+        )
+
+        # the 9 reported quantiles (columns 4, 8, ..., 36 of the 41), decoded in float64, then made monotone
+        if self.ld == torch.float32:
+            # CPU: sinh gives (last-bit) different values for elements in the vectorised body and in the scalar tail of
+            # an array, so it has to run on the same 41-wide tensor as the research code
+            q9 = self._invert_asinh(fused_z_last, loc_last, scale_last)[..., 4:37:4]
         else:
-            fused_z_last = base_z_last
-
-        # Raw-space outputs (decoded with detached/safe float64 sinh -> zero gradient overflow, exact inference!)
-        with torch.no_grad():
-            base_raw_dense = self._invert_asinh(base_z_last, loc_last, scale_last)
-            fused_raw_dense = self._invert_asinh(fused_z_last, loc_last, scale_last)
-            base_q9 = base_raw_dense.index_select(-1, self.eval_q_idx)
-            fused_q9 = fused_raw_dense.index_select(-1, self.eval_q_idx)
-            if not self.training:
-                base_q9 = base_q9.cummax(dim=-1).values
-                fused_q9 = fused_q9.cummax(dim=-1).values
-
-        return {
-            "point": fused_q9[..., self.median_idx],
-            "quantiles": fused_q9,
-            "base_point": base_q9[..., self.median_idx],
-            "base_quantiles": base_q9,
-            "base_z_all": base_z_all,  # (B, V, M, 112, 41) — differentiable asinh-space output for ALL M origins!
-            "fused_z_last": fused_z_last,  # (B, V, 112, 41) — differentiable asinh-space output for last origin!
-            "anc_loc": anc_loc,  # float64 (B, V, M)
-            "anc_scale": anc_scale,  # float64 (B, V, M)
-            "anc_mase": anc_mase,  # float64 (B, V, M)
-            "z_last": z_last,  # float32 (B, V, M)
-            "stats": st,
-        }
+            q9 = self._invert_asinh(fused_z_last[..., 4:37:4], loc_last, scale_last)
+        return q9.cummax(dim=-1).values
 
 
 def guard(quantiles, history, reach=REACH, hold=HOLD):
@@ -1970,6 +1971,14 @@ def _attn_bias(mask: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
     return buf[..., :sk]
 
 
+def _padded_bias_buffer(rows: int, s: int, dtype: torch.dtype, device) -> torch.Tensor:
+    """Empty (rows, 1, s, s) bias whose key dimension is padded to 16 bytes, as the unpadded view."""
+    align = 16 // torch.empty((), dtype=dtype).element_size()
+    return torch.empty(
+        rows, 1, s, (s + align - 1) // align * align, dtype=dtype, device=device
+    )[..., :s]
+
+
 def _upsample_2x_tensor(t: torch.Tensor) -> torch.Tensor:
     mid = 0.5 * (t[..., :-1] + t[..., 1:])
     out = torch.empty(
@@ -1995,6 +2004,20 @@ GUARD_REACH = (
 GUARD_HOLD = None
 
 
+def _upsample_2x_np(t: np.ndarray) -> np.ndarray:
+    """Linear 2x upsampling, (B, V, L) -> (B, V, 2L - 1); float32 add and an exact halving, as on the GPU."""
+    mid = 0.5 * (t[..., :-1] + t[..., 1:])
+    out = np.empty((t.shape[0], t.shape[1], 2 * t.shape[2] - 1), dtype=t.dtype)
+    out[..., 0::2] = t
+    out[..., 1::2] = mid
+    return out
+
+
+def _mirror_pack(t: np.ndarray, device: torch.device) -> torch.Tensor:
+    """[+x, -x] in one upload."""
+    return torch.from_numpy(np.concatenate([t, -t], axis=0)).to(device)
+
+
 @torch.inference_mode()
 def predict_batch(
     model: nn.Module,
@@ -2009,22 +2032,13 @@ def predict_batch(
 ) -> np.ndarray:
     """Quantiles (B, 9, 112) float32, before the guard."""
     b, _, l_len = ctx_np.shape
-    x = torch.from_numpy(ctx_np).to(device=device, dtype=torch.float32)
-    inp = (
-        torch.cat(
-            [x, torch.from_numpy(cov_np).to(device=device, dtype=torch.float32)], dim=1
-        )
-        if cov_np is not None
-        else x
+    inp_np = ctx_np if cov_np is None else np.concatenate([ctx_np, cov_np], axis=1)
+    inp_np = np.ascontiguousarray(inp_np, dtype=np.float32)
+    vm2 = (
+        None
+        if var_mask_np is None
+        else np.tile(np.asarray(var_mask_np, dtype=bool), (2, 1))
     )
-    v = inp.shape[1]
-    roles = torch.zeros(b, v, dtype=torch.long, device=device)
-    if v > 1:
-        roles[:, 1:] = 1
-    vmask = torch.ones(b, v, dtype=torch.bool, device=device)
-    if var_mask_np is not None:
-        vmask = torch.from_numpy(np.asarray(var_mask_np, dtype=bool)).to(device)
-    q_key = "quantiles"
     amp_ctx = (
         torch.amp.autocast("cuda", dtype=torch.bfloat16)
         if (use_bf16 and device.type == "cuda")
@@ -2032,34 +2046,23 @@ def predict_batch(
     )
 
     # 1. mirror pair
-    pack_x = torch.cat([inp, -inp], dim=0)
+    pack = _mirror_pack(inp_np, device)
     with amp_ctx:
-        q2 = model(pack_x, roles=roles.repeat(2, 1), var_mask=vmask.repeat(2, 1))[
-            q_key
-        ][:, 0]
+        q2 = model(pack, vm2)[:, 0]
     q = 0.5 * (q2[:b] - q2[b:].flip(dims=[-1]))
 
     # 2. 2x context upsampling for short contexts
     if upsample_max_len > 0 and upsample_w > 0.0 and l_len <= upsample_max_len:
-        up1 = _upsample_2x_tensor(inp)
         with amp_ctx:
-            q1_all = model(
-                torch.cat([up1, -up1], dim=0),
-                roles=roles.repeat(2, 1),
-                var_mask=vmask.repeat(2, 1),
-            )[q_key]
+            q1_all = model(_mirror_pack(_upsample_2x_np(inp_np), device), vm2)
         q1 = 0.5 * (q1_all[:b] - q1_all[b:].flip(dims=[-1]))  # (B, V, 112, 9)
         q1_true = q1[:, :, 1::2, :]  # (B, V, 56, 9)
         med1_true = q1_true[..., 4]  # (B, V, 56)
 
-        inp2 = torch.cat([inp, med1_true], dim=-1)
+        inp2 = torch.cat([pack[:b], med1_true], dim=-1)
         up2 = _upsample_2x_tensor(inp2)
         with amp_ctx:
-            q2_all = model(
-                torch.cat([up2, -up2], dim=0),
-                roles=roles.repeat(2, 1),
-                var_mask=vmask.repeat(2, 1),
-            )[q_key][:, 0]
+            q2_all = model(torch.cat([up2, -up2], dim=0), vm2)[:, 0]
         q2 = 0.5 * (q2_all[:b] - q2_all[b:].flip(dims=[-1]))
         q2_true = q2[:, 1::2, :]  # (B, 56, 9)
         q_up = torch.cat([q1_true[:, 0], q2_true], dim=1)  # (B, 112, 9)
