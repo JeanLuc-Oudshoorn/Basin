@@ -38,3 +38,15 @@ over all samples; paired A/B against the previous commit where a change is judge
   autocast its einsum ran in bf16 and the parity check caught it immediately.
 * GPU, paired A/B against commit 1: ratio 0.916 (per pass 0.909 to 0.921); bit-identical on 260/260 requests and
   64/64 batched calls on GPU and CPU.
+
+### 3. Attention masks as ready-made bias (kept: GPU -3.1%)
+
+* Every attention call given a boolean mask silently launched six kernels (scalar fills, two `where`, a cast, a pad and a
+  copy) before the one attention kernel. The 0 / -inf bf16 bias with a 16-byte aligned key dimension is the same bias
+  PyTorch builds there; it is now built once per forward and the call is one kernel. Same numbers: 600/600 random shape
+  trials bit-identical (time attention and group attention shapes) and the full parity set.
+* GPU, paired A/B against commit 2: ratio 0.969 (per pass 0.962 to 0.971).
+* Measured on the way (WSL2, RTX 5070): CPU cost per operation is about 6.5 to 8 us for a kernel (`cudaLaunchKernel` alone
+  5.9 us), 11.6 us for a linear, 0.8 to 1.6 us for a view, and `torch.where(cond, tensor, python_scalar)` costs 14.5 us
+  (it uploads the scalar) against 8 us with a tensor: scalar `where` is to be avoided. Two Python threads launching on two
+  streams do not overlap their launches here (0.83x with two threads, 0.5x with three), so concurrency is not an option.

@@ -1828,6 +1828,7 @@ class BasinTiny(nn.Module):
         time_mask, logn_scale, cos, sin, dec_origin_idx = (
             self._build_two_stream_masks_and_rope(ctx_valid_s, origins_s, x.dtype)
         )
+        time_mask = _attn_bias(time_mask, self.ld)
         grp = None
         if v > 1:
             clock = (
@@ -1848,9 +1849,12 @@ class BasinTiny(nn.Module):
                 full_idx=torch.cat(
                     (torch.arange(n_enc_s, device=device), dec_origin_idx)
                 ),
-                vmask=var_mask[:, None, None, None, :]
-                .expand(b, n_tok, 1, 1, v)
-                .reshape(b * n_tok, 1, 1, v),
+                vmask=_attn_bias(
+                    var_mask[:, None, None, None, :]
+                    .expand(b, n_tok, 1, 1, v)
+                    .reshape(b * n_tok, 1, 1, v),
+                    self.ld,
+                ),
             )
 
         v_first = None
@@ -1943,6 +1947,27 @@ def guard(quantiles, history, reach=REACH, hold=HOLD):
     upper = torch.where(known, upper, torch.full_like(upper, float("inf")))
     bounded = quantiles.float().clamp(lower[:, None, None], upper[:, None, None])
     return bounded.to(quantiles.dtype)
+
+
+def _attn_bias(mask: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
+    """Attention mask in the form the fused attention kernel takes directly.
+
+    For bf16 the boolean mask becomes an additive 0 / -inf bias whose key dimension is padded to 16 bytes and returned
+    as the unpadded view. That is exactly the bias PyTorch builds from a boolean mask inside every attention call
+    (six kernels there: fills, wheres, a pad and a copy); here it is built once per forward and the call is one
+    kernel. float32 (CPU) keeps the boolean mask."""
+    if dtype == torch.float32:
+        return mask
+    sk = mask.shape[-1]
+    align = 16 // torch.empty((), dtype=dtype).element_size()
+    buf = torch.zeros(
+        *mask.shape[:-1],
+        (sk + align - 1) // align * align,
+        dtype=dtype,
+        device=mask.device,
+    )
+    buf[..., :sk].masked_fill_(~mask, float("-inf"))
+    return buf[..., :sk]
 
 
 def _upsample_2x_tensor(t: torch.Tensor) -> torch.Tensor:
