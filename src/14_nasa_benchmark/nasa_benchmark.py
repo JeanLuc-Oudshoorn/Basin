@@ -7,6 +7,7 @@ power electronics, capacitors, composite coupons and riveted aluminium joints.
 Every case is one call to the model, which is timed. Scores: nMASE for the
 point forecast, nCRPS for the quantiles, per dataset and overall. Plain
 forecasting only; nothing here touches training data or the holdout.
+
 """
 # ruff: noqa: E402
 
