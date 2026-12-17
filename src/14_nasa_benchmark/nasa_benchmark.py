@@ -1,6 +1,6 @@
 """Stage 14: forecasting on the NASA Prognostics Data Repository.
 
-Runs Basin, Timestral, TimeH2O and Chronos-2 and three classical forecasts
+Runs Basin, Timestral, TimeH2O, Chronos-2 and Chronos-3 and classical forecasts
 (naive, Holt-Winters, AutoTheta, AutoARIMA) on the cases `nasa_cases.py` cut from eleven
 NASA datasets: batteries, bearings, a milling machine, turbofan engines,
 power electronics, capacitors and composite coupons. Every case is one call

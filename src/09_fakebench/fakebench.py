@@ -55,7 +55,7 @@ from variate_attention import configure_variate_execution
 # `fakebench.classical_workers` processes side by side, in batches of
 # `CPU_BATCH` series; the others run on the GPU.
 CPU_MODELS = ("holtwinters", "autotheta", "autoarima")
-MODELS = ("basin", "chronos2", "timestral", "timeh2o", *CPU_MODELS)
+MODELS = ("basin", "chronos2", "chronos3", "timestral", "timeh2o", *CPU_MODELS)
 CPU_BATCH = 256
 # v1 (2,100 walks) is published in the FakeBench-TS repository. v3 (10,000
 # walks) and v4 (50,000: v3 five times over) have covariates and true
@@ -166,6 +166,8 @@ def build(name, config, *, batch_size=16, probabilistic=False):
     read_environment_file(ROOT / ".env")
     if name == "chronos2":
         return fakebench_models.chronos2(**settings.get("chronos", {}), **shared)
+    if name == "chronos3":
+        return fakebench_models.chronos3(**settings.get("chronos3", {}), **shared)
     if name == "timestral":
         return fakebench_models.timestral(
             **settings.get("timestral", {}),

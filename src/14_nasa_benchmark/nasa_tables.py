@@ -45,6 +45,7 @@ DEFAULTS = {
         "autotheta",
         "autoarima",
         "chronos2",
+        "chronos3",
         "timestral",
         "timeh2o",
     ],
