@@ -6,6 +6,7 @@ The forward is launch-bound (the GPU waits for the CPU), so CPU time per stage i
 """
 
 import argparse
+import inspect
 import sys
 import time
 from collections import defaultdict
@@ -103,7 +104,9 @@ def instrument(model, mod, hook):
 
     cls = type(model)
     for meth in ("_compute_causal_patch_features", "_decode_asinh_quantiles"):
-        orig = getattr(cls, meth)
+        orig = getattr(cls, meth, None)
+        if orig is None:
+            continue
 
         def make(orig, meth):
             def wrapped(self, *a, **k):
@@ -125,9 +128,11 @@ def instrument(model, mod, hook):
         "_compute_unchoked_trends",
         "_log_windows",
     ):
-        orig = getattr(sct, meth)
+        orig = getattr(sct, meth, None)
+        if orig is None:
+            continue
 
-        def make2(orig, meth):
+        def make2(orig, meth, static):
             def wrapped(self, *a, **k):
                 hook.push("sct." + meth)
                 try:
@@ -135,9 +140,17 @@ def instrument(model, mod, hook):
                 finally:
                     hook.pop()
 
-            return wrapped
+            def wrapped_static(*a, **k):
+                hook.push("sct." + meth)
+                try:
+                    return orig(*a, **k)
+                finally:
+                    hook.pop()
 
-        setattr(sct, meth, make2(orig, meth))
+            return staticmethod(wrapped_static) if static else wrapped
+
+        static = isinstance(inspect.getattr_static(sct, meth), staticmethod)
+        setattr(sct, meth, make2(orig, meth, static))
 
 
 def main():

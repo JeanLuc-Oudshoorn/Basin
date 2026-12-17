@@ -333,6 +333,7 @@ class SurgicalCopyTrend(nn.Module):
             s=s,
             zcol={},
             pos=pos,
+            first_by_span={span: (pos - span).clamp_min(0) for span in spans},
             first=torch.cat([(pos - span).clamp_min(0) for span in spans]),
             half=torch.tensor(
                 [span / 2.0 for span in spans], dtype=torch.float32, device=device
@@ -348,11 +349,44 @@ class SurgicalCopyTrend(nn.Module):
         self._wc[key] = c
         return c
 
+    def _log_windows_unfold(self, y, obs_f, patch: int, c: SimpleNamespace):
+        """CPU form of `_log_windows`: padded views and unfolds, one copy at the end (a gather is 9x slower on CPU)."""
+        rows, steps = y.shape
+        zero = torch.zeros(rows, 1, dtype=torch.float64, device=y.device)
+        total = torch.cat((zero, y.double().cumsum(1)), 1)
+        number = torch.cat((zero, obs_f.double().cumsum(1)), 1)
+
+        def pooled(span: int):
+            first = c.first_by_span[span]
+            cnt = number - number[:, first]
+            return ((total - total[:, first]) / cnt.clamp_min(1.0)).float(), cnt.float()
+
+        vals, masks, start = [], [], 0
+        level = recent = None
+        for count, span in LOG_LAYOUT:
+            mean, seen = pooled(span)
+            if (
+                span == patch
+            ):  # the pooling over `patch` steps is the one of this resolution
+                level, recent = mean, seen
+            seen = (seen >= span / 2.0).float()
+            reach, size = start + span * (count - 1), span * (count - 1) + 1
+            vals.append(
+                F.pad(mean, (reach, 0)).unfold(1, size, 1)[:, : steps + 1, ::span]
+            )
+            masks.append(
+                F.pad(seen, (reach, 0)).unfold(1, size, 1)[:, : steps + 1, ::span]
+            )
+            start += count * span
+        return torch.cat(vals, -1), torch.cat(masks, -1), level, recent
+
     def _log_windows(self, y: torch.Tensor, obs_f: torch.Tensor, patch: int):
         """Log-spaced multi-resolution windows of the history. All three resolutions are pooled at once and the
         (steps+1, 160) window matrix is one gather from the pooled means (same values as the pad/unfold version)."""
         rows, steps = y.shape
         c = self._wconsts(steps, y.device)
+        if self.ld == torch.float32:
+            return self._log_windows_unfold(y, obs_f, patch, c)
         s = c.s
         n_sp = len(LOG_LAYOUT)
         # running sums and counts (float64), with a leading zero column
@@ -1246,7 +1280,8 @@ class PartialRoPETimeAttention(nn.Module):
         self.qkv_w = self.qkv.weight.detach().to(ld)
         self.gate_w = self.gate.weight.detach().to(ld)
         self.out_w = self.out_proj.weight.detach().to(ld)
-        # on GPU the qkv and gate projections read the same input: one matrix product (CPU keeps two)
+        # on GPU the qkv and gate projections read the same input: one matrix product (on CPU a merged product is
+        # not always bit-identical to the two, so CPU keeps two)
         self.merged = ld != torch.float32
         if self.merged:
             self.qkvg_w = torch.cat((self.qkv_w, self.gate_w), dim=0)

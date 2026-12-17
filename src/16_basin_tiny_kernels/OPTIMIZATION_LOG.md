@@ -120,3 +120,15 @@ over all samples; paired A/B against the previous commit where a change is judge
 * GPU, paired A/B against commit 7, 12 passes: ratio 0.990 (11 of 12 passes below 1.000, range 0.984 to 1.000).
 * Measured for the CPU side (3 passes, Windows, 6 threads, after commit 7): median 76.8 ms against 80.0 ms for the baseline
   (ratio 0.933); per length 64: 85.8, 128: 98.6, 256: 33.7, 512: 44.6, 1024: 64.6, 2048: 126.0 ms.
+
+### 9. CPU: window matrix by unfold again (kept: CPU -4.0%, GPU unchanged)
+
+* Per-stage CPU timing against the baseline showed that the gather of commit 6 (right on GPU) is far slower on CPU: the
+  (steps+1, 160) window matrix took 8.0 ms instead of 0.9 ms at 2048 steps (`index_select` is a serial loop on CPU), which
+  cancelled the gains of the attention layers at long contexts. The CPU path now builds the windows with padded views, unfolds
+  and one concatenation as the research code does, with the shared 16-step pooling and the cached index tensors.
+* A merged qkv + gate matrix product was tried on CPU as well and is bit-identical in 192 of 192 random shape trials, but one
+  batched parity group differed in one value (max 6e-8), so CPU keeps two products: bit-for-bit means every shape.
+* Fuzz (`fuzz.py`, random lengths 2 to 2600, 0 to 7 covariates, gaps, scales, batches, masks): 1,450 cases on GPU and 150
+  on CPU identical.
+* CPU (Windows, 6 threads), paired A/B against commit 8, 3 passes: ratio 0.960 (per pass 0.960 to 0.961).
