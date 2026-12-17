@@ -17,6 +17,15 @@ MODEL_DEFAULTS = {
         "revision": "29ec3766d36d6f73f0696f85560a422f50e8498c",
         "batch_size": 32,
     },
+    "chronos3": {
+        "model_id": "amazon/chronos-3-small",
+        "revision": "807c03969daac1d7048aa2af2b7dadcee11d4747",
+        # Series (targets and covariates) the model runs at once.
+        "batch_size": 32,
+        # None: the package's choice, the published half precision on a GPU
+        # and single precision on a processor. Or "float32", "float16".
+        "dtype": None,
+    },
     "timestral": {
         "model_id": "mistralai/Timestral-209M",
         "revision": "9874d252ab0aae16f7f7c999f98f98d6ad7d8365",
@@ -38,8 +47,13 @@ MODEL_DEFAULTS = {
 INSTALL = (
     "uv sync --inexact --extra benchmarks --extra validation; in the WSL "
     "environment (source scripts/activate_rwkv7.sh): "
-    "python -m pip install timestral h2ofm==0.43.1"
+    "python -m pip install timestral h2ofm==0.43.1 chronos-forecasting==3.0.0"
 )
+# Both Chronos pipelines take a request in the same form. Every table is
+# forecast on its own: with cross-learning a forecast would depend on the
+# other tables of its call. Chronos-3 keeps the other settings of its package
+# (see the stage README).
+CHRONOS_MODELS = ("chronos", "chronos3")
 # Models fitted to each history on the CPU; the others are pretrained.
 CLASSICAL_MODELS = ("prophet", "naive", "holtwinters")
 BENCHMARK_MODELS = (*CLASSICAL_MODELS, *MODEL_DEFAULTS)
@@ -264,6 +278,20 @@ class FoundationBenchmarks:
                     cache_dir=str(cache),
                     token=False,
                 )
+            elif name == "chronos3":
+                try:
+                    from chronos import Chronos3Pipeline
+                except ImportError as error:
+                    raise ImportError(f"Chronos-3 requires: {INSTALL}") from error
+                dtype = options.get("dtype")
+                model = Chronos3Pipeline.from_pretrained(
+                    options["model_id"],
+                    revision=options["revision"],
+                    device_map=device,
+                    cache_dir=str(cache),
+                    token=False,
+                    **({} if dtype is None else {"dtype": getattr(torch, dtype)}),
+                )
             elif name == "timeh2o":
                 try:
                     from h2ofm import TimeH2O
@@ -320,7 +348,7 @@ class FoundationBenchmarks:
         for name, model in self.models.items():
             if model_names is not None and name not in model_names:
                 continue
-            if name == "chronos":
+            if name in CHRONOS_MODELS:
                 inputs = []
                 for context in contexts:
                     item = {"target": context["context"][0].numpy()}
