@@ -37,6 +37,39 @@ def load_cases(name: str):
     return cases
 
 
+def report_mismatch(name, i, ctx, cov, orig, mod, model, device, want, got):
+    """Say which case differs, by how much, and whether either side gives the same answer when asked again."""
+    bad = ~same(got, want)
+    diff = np.abs(got.astype(np.float64) - want.astype(np.float64))
+    print(
+        f"MISMATCH {name}[{i}]: length {len(ctx)}, {0 if cov is None else cov.shape[0]} covariates, "
+        f"{int(bad.sum())} of {bad.size} values differ, max abs diff {np.nanmax(np.where(bad, diff, 0.0)):.3g}, "
+        f"quantile rows {np.flatnonzero(bad.any(axis=1)).tolist()}, steps {np.flatnonzero(bad.any(axis=0))[:6].tolist()}...",
+        flush=True,
+    )
+    want2 = make_oracle.oracle_forecast_one(orig, device, ctx, cov)
+    got2 = mod.forecast_one(model, device, ctx, cov)
+    print(
+        f"  asked again: research code repeats itself: {bool(same(want2, want).all())}, "
+        f"module repeats itself: {bool(same(got2, got).all())}, module now equals the research code: "
+        f"{bool(same(got2, want2).all())}",
+        flush=True,
+    )
+    out = (
+        Path(__file__).resolve().parents[2]
+        / "results/basin_tiny_kernels"
+        / f"mismatch_{name}_{i}.npz"
+    )
+    np.savez(
+        out,
+        ctx=ctx,
+        cov=np.zeros((0, len(ctx)), np.float32) if cov is None else cov,
+        want=want,
+        got=got,
+    )
+    print(f"  saved {out}", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", default="cuda")
@@ -75,10 +108,15 @@ def main():
             contexts.append(ctx)
             want[i] = make_oracle.oracle_forecast_one(orig, device, ctx, cov)
             got[i] = mod.forecast_one(model, device, ctx, cov)
+            if not same(got[i], want[i]).all():
+                report_mismatch(
+                    name, i, ctx, cov, orig, mod, model, device, want[i], got[i]
+                )
         eq = same(got, want)
         n_same = int(eq.reshape(len(cases), -1).all(axis=1).sum())
         print(
-            f"{name}: {n_same}/{len(cases)} forecasts bit-identical ({time.time() - t0:.0f}s)"
+            f"{name}: {n_same}/{len(cases)} forecasts bit-identical ({time.time() - t0:.0f}s)",
+            flush=True,
         )
         ok_all &= n_same == len(cases)
         if name == "nasa":

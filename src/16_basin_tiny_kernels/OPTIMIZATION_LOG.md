@@ -96,7 +96,7 @@ over all samples; paired A/B against the previous commit where a change is judge
 * GPU, paired A/B against commit 5: ratio 0.970 (per pass 0.963 to 0.974); bit-identical on 260/260 requests and 64/64
   batched calls on GPU and CPU; unit replay of `_pattern_distances` and `_prep_readout_cache` identical on 266/266 calls.
 
-### 7. Copy/trend head: one read-out for five candidates, batched mixing (kept: GPU -5.2%)
+### 7. Copy/trend head: one read-out for five candidates, batched mixing (kept: GPU -5.2%; the merged read-out was reverted on GPU in 14)
 
 * The two analog read-outs (3 univariate and 2 multivariate sharpnesses, 53 kernels each) are one read-out over 5
   candidates; the bf16 casts of its operands happen once instead of at each of the four contractions that read them.
@@ -170,3 +170,27 @@ over all samples; paired A/B against the previous commit where a change is judge
   The module order is now configuration, layers, copy/trend head, model, pipeline.
 * Forecasts unchanged: parity 260/260 and 64/64 on GPU and CPU, fuzz 600/600 (GPU, seed 21) and edge cases identical
   (GPU).
+
+### 14. Correction: the GPU read-out is two calls again (found by the full comparison of 8,043 benchmark forecasts)
+
+* `full_eval.py` (every NASA case and every validation case, research code against module, bit for bit) found one validation
+  forecast of 3,058 that differed (case 932: 128 steps, one covariate; 89 of 1,008 values, largest difference 2.8e-6, which is
+  1.3e-5 of the series' standard deviation). NASA was 4,985 of 4,985. All 260 parity requests, 2,050 fuzz requests and 64 batched
+  calls had passed before, so the end-to-end checks were blind to it.
+* Bisected over the commits: first wrong in 7 (merged read-out), and only in `forward` of the copy/trend head; every other
+  head function was identical. Replaying the captured inputs of that case through the read-out showed which values differ:
+  the two float32 sums over the pattern positions (`mean_score = (wt * scored).sum(-1)` and the entropy sum behind `n_eff`),
+  17 of 70 and 24 of 70 values at the last bit, while the matrix products and the softmax were identical.
+* Cause: PyTorch's CUDA sum over a trailing dimension longer than 128 values reads the row with vectorised loads and an
+  alignment prologue, so the order of the additions depends on where the row starts in memory. A row of s = steps + 1 values
+  (odd for an even context) starts at a different offset when three candidates and two candidates are stacked into five, so
+  the same row is added in another order and the last bit changes. Row length, row count and layout of every reduction over
+  more than 128 values therefore have to stay exactly as in the research code. (On CPU the same read-out already had to stay
+  in two calls, for the `exp`/`log` tail effect.)
+* Fix: both devices run the read-out as two calls (3 and 2 candidates) with the research code's shapes. The saved case, all
+  260 parity requests, 400 fuzz requests and the edge cases are identical again.
+* New tool `deep_parity.py`: compares the internal tensors of the research code and the module (all 12 blocks, their time
+  attention / group attention / feed-forward outputs, the patch features, embeddings, the head's inputs and every head
+  function) instead of only the final forecast; a last-bit difference inside the model usually does not reach the forecast,
+  which is why the earlier checks passed. It flags the old merged read-out on the saved case (`readout:calls`, `head_out`).
+  `unit_head.py --case` replays a saved case through any two revisions.

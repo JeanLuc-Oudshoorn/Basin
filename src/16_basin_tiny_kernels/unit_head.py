@@ -13,6 +13,7 @@ import subprocess  # nosec B404 - runs git on this repository
 import sys
 from pathlib import Path
 
+import numpy as np
 import torch
 
 HERE = Path(__file__).resolve().parent
@@ -73,6 +74,11 @@ def main():
     ap.add_argument("--ref", default="HEAD")
     ap.add_argument("--funcs", nargs="+", default=["_compute_unchoked_trends"])
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument(
+        "--case",
+        default=None,
+        help="a saved case (.npz with ctx and cov, e.g. mismatch_*.npz of full_eval.py) instead of the parity set",
+    )
     ap.add_argument("--threads", type=int, default=0)
     args = ap.parse_args()
     device = torch.device(args.device)
@@ -104,7 +110,17 @@ def main():
 
         setattr(cls, name, wrapped)
 
-    reqs = requests_set.load("parity")
+    if args.case:
+        saved = np.load(args.case)
+        reqs = [
+            (
+                "case",
+                saved["ctx"],
+                saved["cov"] if saved["cov"].shape[0] else None,
+            )
+        ]
+    else:
+        reqs = requests_set.load("parity")
     if args.limit:
         reqs = reqs[: args.limit]
     for _, ctx, cov in reqs:

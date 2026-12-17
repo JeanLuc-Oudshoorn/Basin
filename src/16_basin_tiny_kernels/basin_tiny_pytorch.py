@@ -1264,10 +1264,13 @@ class SurgicalCopyTrend(nn.Module):
                 + self.level_weights[None, :, None] * ext_u[:, None, :]
             ).clamp(0.0, 1e6)
             sharp = self.sharp_t
-        if multi and ld == torch.float32:
-            # CPU: exp, log and log1p give last-bit different values for elements in the vectorised body and in the
-            # scalar tail of an array, so the read-out has to see the same tensor sizes as the research code: two
-            # read-outs (3 and 2 candidates) instead of one with 5
+        if multi:
+            # Two read-outs (3 and 2 candidates), as the research code has them, not one with 5: the sums over the
+            # pattern positions (`n_eff`, `mean_score`) are float32 reductions over rows of s = steps + 1 values, and
+            # a row longer than 128 values is summed in an order that depends on where it sits in memory (vectorised
+            # loads with an alignment prologue), so merging the candidates moves the rows and changes the last bit
+            # (found on 1 of 3,058 validation forecasts). On CPU exp, log and log1p depend on the array size in the
+            # same way.
             nu_ = self.n_u_rel
             first_ = self._readout_all(
                 readout_cache, scored[:, :nu_], lvl_u, us_u, sharp[:nu_]
