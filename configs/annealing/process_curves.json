@@ -1,0 +1,18 @@
+{
+  "experiment": "process_curves_lr5e-5",
+  "description": "From the weights after round 1: one epoch on 25,000 generator tables, 22,000 tables of one-way processes and 3,000 basic shapes.",
+  "base_config": "configs/config.json",
+  "set": {
+    "name": "process_curves_50k",
+    "tables": 25000,
+    "seed": 20261209,
+    "mix": {"standard": 1.0},
+    "basic_shapes": 3000,
+    "process_curves": 22000
+  },
+  "start": {
+    "checkpoint": "results/221m_model_epoch3/training/latest_checkpoint.pt",
+    "weights": "best"
+  },
+  "training": {"learning_rate": 5e-05}
+}

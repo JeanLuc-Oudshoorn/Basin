@@ -127,6 +127,9 @@ def validate_recipe(recipe):
         "acceptance",
         "real_data",
         "basic_shapes",
+        "process_curves",
+        "cycles",
+        "level_shifts",
     }
     if unknown:
         raise ValueError(f"Unknown set fields: {sorted(unknown)}")
@@ -149,10 +152,32 @@ def validate_recipe(recipe):
         or basic_shapes < 3
     ):
         raise ValueError("set.basic_shapes must be an integer of at least 3")
+    process_curves = chosen.get("process_curves")
+    if process_curves is not None and (
+        isinstance(process_curves, bool)
+        or not isinstance(process_curves, int)
+        or process_curves < 1
+    ):
+        raise ValueError("set.process_curves must be an integer of at least 1")
+    cycles = chosen.get("cycles")
+    if cycles is not None and (
+        isinstance(cycles, bool) or not isinstance(cycles, int) or cycles < 1
+    ):
+        raise ValueError("set.cycles must be an integer of at least 1")
+    level_shifts = chosen.get("level_shifts")
+    if level_shifts is not None and (
+        isinstance(level_shifts, bool)
+        or not isinstance(level_shifts, int)
+        or level_shifts < 1
+    ):
+        raise ValueError("set.level_shifts must be an integer of at least 1")
     # `tables` counts the tables drawn from a generator. With real tables or
     # basic shapes in the set there may be none, and then there is nothing to
     # choose a mix from.
-    other = real_data is not None or basic_shapes is not None
+    other = any(
+        part is not None
+        for part in (real_data, basic_shapes, process_curves, cycles, level_shifts)
+    )
     if other and tables == 0 and not isinstance(tables, bool):
         if mix != {STANDARD: 1} or "generator" in chosen or "acceptance" in chosen:
             raise ValueError(
@@ -162,7 +187,7 @@ def validate_recipe(recipe):
     elif isinstance(tables, bool) or not isinstance(tables, int) or tables < 10:
         raise ValueError(
             "set.tables must be an integer of at least 10 (or 0 with "
-            "set.real_data or set.basic_shapes)"
+            "set.real_data, set.basic_shapes, set.process_curves or set.cycles)"
         )
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError("set.seed must be a non-negative integer")
@@ -217,6 +242,17 @@ def validate_recipe(recipe):
             # How many tables of the simplest shapes: a level line, a sloped
             # line, a single step (src/01_data_generation/basic_shapes.py).
             **({} if basic_shapes is None else {"basic_shapes": basic_shapes}),
+            # How many tables of processes that move one way for a long time:
+            # lines, settling curves, operating points
+            # (src/01_data_generation/process_curves.py).
+            **({} if process_curves is None else {"process_curves": process_curves}),
+            # How many tables of a machine that runs the same programme again
+            # and again: one shape repeated, 8 to 1,000 rows long
+            # (cycle_table of src/01_data_generation/process_curves.py).
+            **({} if cycles is None else {"cycles": cycles}),
+            # How many tables of a process that moves to a new level now and
+            # then and stays there (shift_table of process_curves.py).
+            **({} if level_shifts is None else {"level_shifts": level_shifts}),
         },
         "start": {
             "checkpoint": start.get("checkpoint"),
@@ -268,6 +304,13 @@ def basic_shapes_module():
     return basic_shapes
 
 
+def process_curves_module():
+    basic_shapes_module()  # puts the generators' folder on the path
+    import process_curves
+
+    return process_curves
+
+
 def set_definition(recipe, base):
     """Everything that decides which tables a set holds and how they are indexed."""
     definition = {"set": recipe["set"], "pipeline_sha256": pipeline_digest(base)}
@@ -275,8 +318,10 @@ def set_definition(recipe, base):
         # The name alone would not notice a collection that was made again.
         collection = real_tables().load_collection(recipe["set"]["real_data"])
         definition["real_tables_sha256"] = collection["sha256"]
-    if "basic_shapes" in recipe["set"]:
+    if "basic_shapes" in recipe["set"] or "cycles" in recipe["set"]:
         definition["basic_shapes_version"] = basic_shapes_module().VERSION
+    if {"process_curves", "cycles", "level_shifts"} & set(recipe["set"]):
+        definition["process_curves_version"] = process_curves_module().VERSION
     return definition
 
 

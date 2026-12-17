@@ -137,6 +137,9 @@ class RecipeTests(unittest.TestCase):
             },
             "set.real_data": {"set": dict(recipe()["set"], real_data="../x")},
             "set.basic_shapes": {"set": dict(recipe()["set"], basic_shapes=2)},
+            "set.process_curves": {"set": dict(recipe()["set"], process_curves=0)},
+            "set.cycles": {"set": dict(recipe()["set"], cycles=0)},
+            "set.level_shifts": {"set": dict(recipe()["set"], level_shifts=0)},
         }
         for message, change in cases.items():
             with self.subTest(message), self.assertRaisesRegex(ValueError, message):
@@ -368,6 +371,122 @@ class AnnealingSetTests(unittest.TestCase):
                 sorted(other.sha256),
                 sorted(tables[tables.category.str.startswith("basic_")].sha256),
             )
+
+    def test_process_curves_join_a_set(self):
+        wanted = dict(recipe()["set"], name="curves", process_curves=12)
+        chosen = experiments.validate_recipe(recipe(set=wanted))
+        only = experiments.validate_recipe(
+            recipe(
+                set={
+                    "name": "curves_only",
+                    "tables": 0,
+                    "seed": 3,
+                    "mix": {"standard": 1.0},
+                    "process_curves": 12,
+                }
+            )
+        )
+        with TemporaryRoot() as root:
+            summary, _ = self.build(root, chosen)
+            tables = pd.read_parquet(
+                experiments.set_directory("curves") / "tables.parquet"
+            )
+            curves = tables[tables.category == "process_curve"]
+            self.assertEqual(len(curves), 12)
+            self.assertEqual(summary["tables"], 28)
+            self.assertEqual(summary["process_curve_tables"], 12)
+            self.assertEqual(summary["definition"]["process_curves_version"], 1)
+            for row in curves.itertuples():
+                frame = pd.read_parquet(root / row.source)
+                self.assertEqual(list(frame.columns[:2]), ["time_index", "outcome"])
+                self.assertGreater(np.ptp(frame.outcome.to_numpy()), 0)
+            alone, _ = self.build(root, only)
+            self.assertEqual(alone["tables"], 12)
+            self.assertEqual(alone["tables_by_category"], {"process_curve": 12})
+            # The tables depend on the set's seed only, not on its other tables.
+            other = pd.read_parquet(
+                experiments.set_directory("curves_only") / "tables.parquet"
+            )
+            self.assertEqual(sorted(other.sha256), sorted(curves.sha256))
+
+    def test_cycles_join_a_set(self):
+        wanted = dict(recipe()["set"], name="cycles", cycles=9, process_curves=4)
+        chosen = experiments.validate_recipe(recipe(set=wanted))
+        only = experiments.validate_recipe(
+            recipe(
+                set={
+                    "name": "cycles_only",
+                    "tables": 0,
+                    "seed": 3,
+                    "mix": {"standard": 1.0},
+                    "cycles": 9,
+                }
+            )
+        )
+        with TemporaryRoot() as root:
+            summary, _ = self.build(root, chosen)
+            tables = pd.read_parquet(
+                experiments.set_directory("cycles") / "tables.parquet"
+            )
+            cycles = tables[tables.category == "process_cycle"]
+            self.assertEqual(len(cycles), 9)
+            self.assertEqual((tables.category == "process_curve").sum(), 4)
+            self.assertEqual(summary["tables"], 29)
+            self.assertEqual(summary["cycle_tables"], 9)
+            self.assertEqual(summary["process_curve_tables"], 4)
+            # Both kinds of table come from process_curves.py and basic_shapes.py.
+            self.assertEqual(summary["definition"]["process_curves_version"], 1)
+            self.assertIn("basic_shapes_version", summary["definition"])
+            for row in cycles.itertuples():
+                frame = pd.read_parquet(root / row.source)
+                self.assertEqual(list(frame.columns[:2]), ["time_index", "outcome"])
+                self.assertIn("_cycle_", row.source)
+            alone, _ = self.build(root, only)
+            self.assertEqual(alone["tables"], 9)
+            self.assertEqual(alone["tables_by_category"], {"process_cycle": 9})
+            # The tables depend on the set's seed only, not on its other tables.
+            other = pd.read_parquet(
+                experiments.set_directory("cycles_only") / "tables.parquet"
+            )
+            self.assertEqual(sorted(other.sha256), sorted(cycles.sha256))
+
+    def test_level_shifts_join_a_set(self):
+        wanted = dict(recipe()["set"], name="shifts", level_shifts=7, cycles=3)
+        chosen = experiments.validate_recipe(recipe(set=wanted))
+        only = experiments.validate_recipe(
+            recipe(
+                set={
+                    "name": "shifts_only",
+                    "tables": 0,
+                    "seed": 3,
+                    "mix": {"standard": 1.0},
+                    "level_shifts": 7,
+                }
+            )
+        )
+        with TemporaryRoot() as root:
+            summary, _ = self.build(root, chosen)
+            tables = pd.read_parquet(
+                experiments.set_directory("shifts") / "tables.parquet"
+            )
+            shifts = tables[tables.category == "process_shift"]
+            self.assertEqual(len(shifts), 7)
+            self.assertEqual((tables.category == "process_cycle").sum(), 3)
+            self.assertEqual(summary["tables"], 26)
+            self.assertEqual(summary["level_shift_tables"], 7)
+            self.assertEqual(summary["definition"]["process_curves_version"], 1)
+            for row in shifts.itertuples():
+                frame = pd.read_parquet(root / row.source)
+                self.assertEqual(list(frame.columns[:2]), ["time_index", "outcome"])
+                self.assertIn("_shift_", row.source)
+            alone, _ = self.build(root, only)
+            self.assertEqual(alone["tables"], 7)
+            self.assertEqual(alone["tables_by_category"], {"process_shift": 7})
+            # The tables depend on the set's seed only, not on its other tables.
+            other = pd.read_parquet(
+                experiments.set_directory("shifts_only") / "tables.parquet"
+            )
+            self.assertEqual(sorted(other.sha256), sorted(shifts.sha256))
 
     def test_set_has_the_requested_mix_of_fresh_tables(self):
         chosen = experiments.validate_recipe(recipe())

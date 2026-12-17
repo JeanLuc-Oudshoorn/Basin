@@ -117,6 +117,7 @@ def _fit_timed(
         monitored_value,
         training_options,
     )
+    from training_protocol import train_on_all_tables
     from weight_average import WeightAverage, weight_average_options
 
     clock = clock or perf_counter
@@ -124,8 +125,12 @@ def _fit_timed(
     if not records or not validation_records:
         raise ValueError("Need both training records and sampled validation origins")
     validation_sources = {r["source"] for r in validation_records}
+    # With training.train_on_all_tables the checks are in-sample on purpose.
+    everything = train_on_all_tables(config)
     # light: a corpus handle answers from the start-up index, not its shard.
-    if any(light(r)["source"] in validation_sources for r in records):
+    if not everything and any(
+        light(r)["source"] in validation_sources for r in records
+    ):
         raise ValueError(
             "Validation tables must be dataset-disjoint from gradient training"
         )
@@ -322,7 +327,10 @@ def _fit_timed(
         "duration_clock": "per invocation elapsed loop time including validation and checkpointing; safe-boundary soft limit",
         "validation_tables": len({r["source"] for r in validation_records}),
         "validation_forecasts": len(validation_records),
-        "validation_scope": "dataset_disjoint_reserved_tables_five_origins",
+        "validation_scope": "in_sample_tables_five_origins"
+        if everything
+        else "dataset_disjoint_reserved_tables_five_origins",
+        "train_on_all_tables": everything,
         "patience_unit": "validation_checks",
         "batch_size": options["batch_size"],
         "gradient_accumulation_steps": accumulation,
@@ -456,8 +464,8 @@ def _fit_timed(
             "table_metrics_path": str(path),
             "improved": improved,
             "bad_epochs": early.bad_epochs,
-            "in_sample": False,
-            "dataset_disjoint": True,
+            "in_sample": everything,
+            "dataset_disjoint": not everything,
             "forecast_count": len(validation_records),
             "table_count": plan["validation_tables"],
             "active_training_seconds": state["active_training_seconds"],
@@ -494,8 +502,8 @@ def _fit_timed(
             validation_tables=plan["validation_tables"],
             validation_forecasts=len(validation_records),
             validation_check=index,
-            in_sample=False,
-            dataset_disjoint=True,
+            in_sample=everything,
+            dataset_disjoint=not everything,
         )
         logger.info(
             "VALIDATION check={} step={} {}={} | loss={} RMSE={} forecasts={} tables={} seconds={} improved={}",
@@ -853,6 +861,19 @@ def _fit_timed(
         budget_reason = reason
         evaluate()
         reason = budget_reason
+    final_weights = (
+        everything
+        and reason in ("step_limit", "epoch_limit")
+        and best_step != state["step"]
+    )
+    if final_weights:
+        # In-sample checks cannot choose between weights: a run that reached
+        # its end exports its final (averaged) weights.
+        with average.applied() if average is not None else nullcontext():
+            if writer is not None:
+                writer.finish()
+            atomic_torch_save({"state_dict": model.state_dict()}, best_path)
+        best_step = state["step"]
     if log_every_tables is not None and interval["updates"]:
         emit_interval()  # updates since the last summary
         reset_interval()
@@ -912,13 +933,16 @@ def _fit_timed(
         "best_step": best_step,
         "best_metric": early.best,
         "exported_step": exported_step,
-        "exported_validation_status": "validated_best"
+        "exported_validation_status": "final_weights_in_sample_checks"
+        if everything and best_step == state["step"] and restored_best
+        else "validated_best"
         if restored_best
         else "not_yet_validated",
+        "train_on_all_tables": everything,
         "restored_best_weights": restored_best,
         "monitor": options["monitor"],
         "exported_epoch": early.best_epoch
-        if restored_best
+        if restored_best and not final_weights
         else (state["epoch"] if state["step"] else 0),
         "embedding_gradient_updates": state["embedding_gradient_updates"],
         "epochs_without_improvement": early.bad_epochs,

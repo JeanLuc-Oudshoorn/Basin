@@ -164,6 +164,27 @@ class RollingTrainingValidationTests(unittest.TestCase):
             self.assertEqual(short_record["batch"]["context"].shape[-1], 48)
             train, validation, test, audit = split_datasets(payload["records"], config)
             self.assertEqual(len(validation), 10)
+            # training.train_on_all_tables: the same validation and test
+            # tables, and every table is trained on.
+            everything = copy.deepcopy(config)
+            everything["training"]["train_on_all_tables"] = True
+            all_train, all_validation, all_test, all_audit = split_datasets(
+                payload["records"], everything
+            )
+            self.assertEqual(
+                [r["source"] for r in all_validation], [r["source"] for r in validation]
+            )
+            self.assertEqual(
+                [r["source"] for r in all_test], [r["source"] for r in test]
+            )
+            self.assertEqual(
+                {r["source"] for r in all_train},
+                {r["source"] for r in train}
+                | {r["source"] for r in validation}
+                | {r["source"] for r in test},
+            )
+            self.assertTrue(all_audit["train_on_all_tables"])
+            self.assertFalse(audit["train_on_all_tables"])
             inventory = build_inventory(
                 dict(payload, processed_sha256="fixture"),
                 config,
