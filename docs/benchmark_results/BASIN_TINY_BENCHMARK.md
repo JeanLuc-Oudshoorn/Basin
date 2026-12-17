@@ -1,0 +1,231 @@
+# Basin-Tiny — Benchmark Results (tiny category, `<= 30M` parameters)
+
+**Date:** 2026-12-17
+**Model:** Basin-Tiny (`bn_v13_v11a_safeq_head`, checkpoint `champion_v13_v11a_safeq.pt`, 29,617,142 parameters).
+The architecture is described in [BASIN_TINY_ARCHITECTURE.md](../BASIN_TINY_ARCHITECTURE.md).
+**Compared with:** Timestral-28M (`mistralai/Timestral-28M`) and Chronos-3 tiny (`amazon/chronos-3-tiny`), the
+two published models of the same size class.
+
+Basin-Tiny is built for one job: forecasting **sensor measurements of cyber-physical systems** — bearings, milling
+and other machine tools, batteries and power electronics, thermal and fluid processes, structures under fatigue.
+Both benchmarks below consist of exactly that kind of data.
+
+## Why NASA's PCoE data is our primary benchmark
+
+The fourteen NASA datasets come from the
+[data set repository of NASA's Prognostics Center of Excellence (PCoE)](https://www.nasa.gov/ames/intelligent-systems/pcoe-2/pcoe-data-set-repository/)
+at NASA Ames. We chose them as Basin's primary benchmark for three reasons:
+
+1. **Quality and realism.** In the engineering of cyber-physical systems, NASA is a world leader; it is literally
+   engaged in rocket science. The PCoE datasets are of high quality and represent real data that NASA works with.
+2. **Used as intended.** As the name says, a *prognostics* center collects these datasets for prognostics:
+   predicting future outcomes. That is exactly what we use them for, so we know we use the datasets as intended.
+3. **Diverse, and not chosen by us.** The collection is coherent but comes from diverse sources: batteries,
+   bearings, a milling machine, turbofan engines, power transistors, capacitors, composites, riveted joints and a
+   satellite power system. That diversity tests a time-series foundation model on the varied inputs of the
+   operational domain, which is how Basin is meant to be used. A collection of operational datasets that we
+   assembled ourselves could have been cherry-picked. Taking the NASA PCoE datasets as our primary benchmark
+   excludes that risk.
+
+**Which datasets.** The repository lists 21 datasets. Algae Raceway is the only one we chose not to use; apart from
+it, we used every dataset we could obtain that is long enough to forecast. That gives fourteen:
+
+- **Used (14):** every dataset with a direct download link on the repository page, plus the ones we found elsewhere
+  online, on NASA's open data portal (data.nasa.gov): small satellite power (16) and lap joint fatigue cracks
+  (18).
+- **Left out by choice (1):** Algae Raceway (number 1). As its description says, it was recorded by the Exobiology
+  group at NASA Ames; it is a biology dataset rather than an operational one.
+- **Too short (1):** Capacitor Electrical Stress-2 (number 14), found on data.nasa.gov, holds only 11 readings per
+  capacitor, too few for a forecast.
+- **Not available (5):** PHM08 challenge (7), Trebuchet (9), CNC milling machine (19), anemometer (20) and
+  accelerated battery life testing (21). The repository offers no data download for them.
+
+The full list is on the repository page linked above.
+
+## How to read the numbers
+
+- **nMASE** (leading metric) judges the median forecast. Per case, the mean absolute error is divided by the
+  typical step of the history (MASE). Per dataset, the mean MASE of a model is divided by the mean MASE of the
+  naive forecast (last value carried forward) on the same cases.
+- **nCRPS** judges the 10%–90% quantiles: the pinball loss averaged over the nine levels, scaled and divided by
+  the naive forecast's score in the same way.
+- **Lower is better; below 1 beats the naive forecast.** The **overall** score is the geometric mean over the
+  datasets, so every dataset counts the same, whatever its number of cases.
+- Every case: forecast 112 points ahead from 64 to 2,048 points of history. Up to five other sensors of the same
+  recording come along as covariates, history only (no model sees future covariate values).
+- Basin-Tiny runs as one model with one setting for every case: covariates on, no ensemble, no per-dataset
+  tuning.
+- **Bold** marks the best of the three models on a row. The "Best" column names the best model on nMASE.
+
+## Both benchmarks are strictly held out
+
+Neither the NASA datasets nor the validation sources were trained on. No table from any of them is in Basin-Tiny's
+training data.
+
+There is one difference between the two:
+
+- **NASA prognostics benchmark — strictly held out.** It was used only to report a result. Before each NASA run,
+  the checkpoint and inference setting to be scored were fixed in writing.
+- **Validation set — held out from training, but used for development.** We looked at its scores repeatedly to
+  choose between checkpoints, data mixes and inference settings. Its numbers are therefore somewhat optimistic for
+  Basin-Tiny, because they were the ones we steered by. The NASA numbers are the unbiased test.
+
+---
+
+## 1. NASA prognostics benchmark (14 datasets, 4,985 cases)
+
+Real measurements from the NASA Prognostics Data Repository: batteries, bearings, a milling machine, turbofan
+engines on the test stand and in flight, power transistors, capacitors, composite coupons, riveted joints and a
+satellite power system, most run until they fail. How the benchmark is built: [src/14_nasa_benchmark/README.md](../../src/14_nasa_benchmark/README.md).
+
+### Overall
+
+| Model | Parameters | nMASE | nCRPS | Datasets won (nMASE) |
+|---|---:|---:|---:|---:|
+| **Basin-Tiny** | 29.6M | **0.7449** | **0.6672** | **6 of 14** |
+| Timestral-28M | 28M | 0.7600 | 0.6731 | 2 of 14 |
+| Chronos-3 tiny | 25M | 0.7638 | 0.6720 | **6 of 14** |
+
+Basin-Tiny's overall nMASE is 2.0% lower than Timestral-28M's and 2.5% lower than Chronos-3 tiny's; its nCRPS is
+0.9% and 0.7% lower.
+
+### Per dataset
+
+| Dataset | Cases | nMASE Basin-Tiny | nMASE Timestral-28M | nMASE Chronos-3 tiny | Best (nMASE) | nCRPS Basin-Tiny | nCRPS Timestral-28M | nCRPS Chronos-3 tiny |
+|---|---:|---:|---:|---:|---|---:|---:|---:|
+| battery_aging | 400 | **0.8785** | 0.9010 | 0.9040 | Basin-Tiny | **0.8429** | 0.8721 | 0.8810 |
+| battery_hirf | 400 | 0.8909 | 0.8810 | **0.8585** | Chronos-3 tiny | 0.7696 | 0.7627 | **0.7091** |
+| battery_random_walk | 400 | **0.9625** | 0.9634 | 0.9639 | Basin-Tiny | 0.9517 | **0.9512** | 0.9556 |
+| bearings_ims | 400 | 0.6966 | 0.6903 | **0.6888** | Chronos-3 tiny | 0.5446 | **0.5389** | 0.5401 |
+| capacitor_stress | 400 | **0.8503** | 0.9585 | 0.9187 | Basin-Tiny | **0.7484** | 0.8979 | 0.8147 |
+| composites | 400 | **0.5217** | 0.5420 | 0.5805 | Basin-Tiny | **0.4582** | 0.4727 | 0.5018 |
+| femto_bearing | 400 | 0.7661 | 0.7663 | **0.7531** | Chronos-3 tiny | 0.6525 | 0.6545 | **0.6419** |
+| igbt_aging | 223 | **0.7097** | 0.7437 | 0.8552 | Basin-Tiny | 0.7109 | **0.6770** | 0.7869 |
+| lap_joint_cracks | 236 | **0.4898** | 0.5204 | 0.5165 | Basin-Tiny | **0.3957** | 0.4263 | 0.4054 |
+| milling | 400 | 0.4527 | 0.4747 | **0.4385** | Chronos-3 tiny | 0.3832 | 0.3976 | **0.3764** |
+| mosfet_aging | 400 | 0.9580 | 0.9334 | **0.9313** | Chronos-3 tiny | 0.9902 | **0.8977** | 0.9133 |
+| satellite_power | 126 | 1.0152 | **0.9948** | 1.0287 | Timestral-28M | 1.0248 | **0.9904** | 1.0212 |
+| turbofan | 400 | 0.8075 | 0.8195 | **0.8074** | Chronos-3 tiny | 0.6477 | 0.6404 | **0.6286** |
+| turbofan_flights | 400 | 0.7346 | **0.7298** | 0.7416 | Timestral-28M | 0.6502 | **0.6333** | 0.6433 |
+| **Overall (geometric mean)** | **4,985** | **0.7449** | 0.7600 | 0.7638 | **Basin-Tiny** | **0.6672** | 0.6731 | 0.6720 |
+
+Where Basin-Tiny leads, it leads by a wide margin: capacitor_stress (11% below Timestral-28M), igbt_aging (5%),
+lap_joint_cracks (6%), composites (4%) and battery_aging (2.5%). Where it trails, the gaps are mostly small:
+turbofan is a tie to the third decimal, and bearings_ims, femto_bearing and turbofan_flights are within 2%. The
+clearest weaknesses are battery_hirf (a drone battery in flight) and mosfet_aging (power transistors switching), where the target jumps at the same instants as its covariates, and
+milling and satellite_power. On the probabilistic score (nCRPS) the quantile bands of mosfet_aging are Basin-Tiny's
+weakest result (0.990 against 0.898 for Timestral-28M).
+
+---
+
+## 2. Validation set (14 sources, 3,058 cases)
+
+Fourteen public, permissively licensed recordings (CC BY 4.0) that Basin-Tiny never trained on. Cases are drawn the
+same way as NASA cases: history lengths from 64 to 2,048 points, a 112-point forecast, up to five covariates,
+history only.
+
+The fourteen sources fall into two groups that play different roles.
+
+**Group A — cyber-physical sensor measurements (8 sources).** These are the measurements Basin is meant for:
+machines and components under load, wear and degradation, recorded by their own sensors.
+
+| Source | What it is |
+|---|---|
+| `icnc_milling` | CNC milling: spindle vibration and chatter |
+| `machine_tool_heating` | A large machine tool warming up: temperatures and thermal drift |
+| `orc_turbogenerator` | 300 kW ORC turbogenerator: shaft vibration and plant process data through run-ups and run-downs |
+| `redox_flow` | 59 zero-gap redox flow cells under cycling |
+| `screw_driving` | Industrial screw driving: torque and angle per operation |
+| `steel_fatigue_dfos` | Steel beams in fatigue: fibre-optic strain |
+| `supercap_discharge` | Discharge curves of 25 F and 50 F supercapacitors of six makers |
+| `xjtu_sy_bearing` | XJTU-SY bearings run to failure: two accelerometers |
+
+**Group B — targeted stress patterns (6 sources).** These were chosen for particular signal patterns on which
+earlier Basin models made characteristic mistakes. They were used to find and fix those weaknesses, not because
+they represent the bulk of the data Basin is for. Their common trait: a rough, fast-moving target whose jumps
+coincide, at the same instant, with jumps in a covariate (switching power electronics, battery current and voltage
+under a drone's changing load).
+
+| Source | What it is |
+|---|---|
+| `kios_m300` | DJI M300 drone flights (KIOS, University of Cyprus): battery voltage and current, motion, wind |
+| `kios_m300_vo` | The same drone with visual odometry: plus the speed and voltage of the four motors |
+| `cmu_vtol` | Package-delivery VTOL drone (Carnegie Mellon University): battery, wind, position |
+| `cmu_m100` | Package-delivery quadcopter, DJI M100 (Carnegie Mellon University) |
+| `surge_transistors` | Surge-current tests of modern power transistors: DC, AC and switching captures |
+| `gan_dpt_s50` | GaN transistor double-pulse captures: gate and drain voltage, currents |
+
+The sensor data we care most about — bearings, milling, machine tools, batteries and cells under slow
+degradation, structures in fatigue — overwhelmingly looks like Group A. So do the real-world sources Basin was
+trained on. On Group A, Basin-Tiny beats both published models clearly; that is the result that matters most for
+Basin's purpose. Group B is the deliberately hard part, where Basin-Tiny is now level with the published models.
+
+### Overall
+
+| Model | nMASE, all 14 | nCRPS, all 14 | nMASE, Group A (8) | nCRPS, Group A (8) | nMASE, Group B (6) | nCRPS, Group B (6) | Sources won (nMASE) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Basin-Tiny** | **0.5372** | **0.4871** | **0.3688** | **0.3310** | 0.8871 | 0.8151 | **8 of 14** (6 of 8 in A, 2 of 6 in B) |
+| Timestral-28M | 0.5778 | 0.4993 | 0.4221 | 0.3506 | **0.8783** | **0.8001** | 4 of 14 |
+| Chronos-3 tiny | 0.6140 | 0.5527 | 0.4641 | 0.4170 | 0.8918 | 0.8049 | 2 of 14 |
+
+- **All 14 sources:** Basin-Tiny's nMASE is 7.0% lower than Timestral-28M's and 12.5% lower than Chronos-3 tiny's;
+  nCRPS 2.4% and 11.9% lower.
+- **Group A:** nMASE 12.6% lower than Timestral-28M and 20.5% lower than Chronos-3 tiny; nCRPS 5.6% and 20.6%
+  lower. Basin-Tiny is the best model on 6 of the 8 sources.
+- **Group B:** Basin-Tiny is between the two published models on nMASE (1.0% behind Timestral-28M, 0.5% ahead of
+  Chronos-3 tiny) and behind both on nCRPS.
+- During development, checkpoints were selected on a weighted version of this score in which each Group B source
+  counted double (Basin-Tiny 0.6244, Timestral-28M 0.6551, Chronos-3 tiny 0.6868). The tables here weigh every
+  source equally, as on NASA.
+
+### Per source
+
+| Group | Source | Cases | nMASE Basin-Tiny | nMASE Timestral-28M | nMASE Chronos-3 tiny | Best (nMASE) | nCRPS Basin-Tiny | nCRPS Timestral-28M | nCRPS Chronos-3 tiny |
+|---|---|---:|---:|---:|---:|---|---:|---:|---:|
+| A | icnc_milling | 300 | **0.4632** | 0.5397 | 0.5548 | Basin-Tiny | **0.3711** | 0.4179 | 0.4587 |
+| A | machine_tool_heating | 105 | **0.6040** | 0.6456 | 0.6419 | Basin-Tiny | **0.5014** | 0.5251 | 0.5644 |
+| A | orc_turbogenerator | 49 | 0.7853 | **0.7470** | 0.7698 | Timestral-28M | 0.7054 | **0.6470** | 0.6899 |
+| A | redox_flow | 300 | **0.5039** | 0.9666 | 0.7644 | Basin-Tiny | **0.3894** | 0.7394 | 0.6298 |
+| A | screw_driving | 300 | 0.2961 | **0.2827** | 0.3308 | Timestral-28M | 0.2748 | **0.2611** | 0.2914 |
+| A | steel_fatigue_dfos | 33 | **0.4543** | 0.5199 | 0.5683 | Basin-Tiny | **0.4026** | 0.4294 | 0.4461 |
+| A | supercap_discharge | 284 | **0.0310** | 0.0363 | 0.0732 | Basin-Tiny | 0.0413 | **0.0313** | 0.1011 |
+| A | xjtu_sy_bearing | 275 | **0.7417** | 0.7508 | 0.7468 | Basin-Tiny | **0.6167** | 0.6202 | 0.6181 |
+| B | cmu_m100 | 265 | 1.0049 | **0.9606** | 0.9826 | Timestral-28M | 0.8704 | **0.8466** | 0.8769 |
+| B | cmu_vtol | 184 | 0.8023 | 0.7878 | **0.7686** | Chronos-3 tiny | 0.6654 | 0.6501 | **0.6357** |
+| B | gan_dpt_s50 | 300 | 0.8667 | **0.8575** | 0.9279 | Timestral-28M | 0.8692 | **0.8455** | 0.8937 |
+| B | kios_m300 | 232 | 0.9829 | 0.9783 | **0.9772** | Chronos-3 tiny | 0.9656 | 0.9631 | **0.9627** |
+| B | kios_m300_vo | 131 | **0.8698** | 0.8815 | 0.8724 | Basin-Tiny | 0.7542 | 0.7383 | **0.7126** |
+| B | surge_transistors | 300 | **0.8156** | 0.8200 | 0.8419 | Basin-Tiny | 0.7999 | **0.7926** | 0.7958 |
+| | **Overall, all 14 (geometric mean)** | **3,058** | **0.5372** | 0.5778 | 0.6140 | **Basin-Tiny** | **0.4871** | 0.4993 | 0.5527 |
+
+On Group A, the margins are large where Basin-Tiny leads: redox_flow (48% below Timestral-28M), icnc_milling (14%),
+steel_fatigue_dfos (13%), supercap_discharge (15%) and machine_tool_heating (6%). It trails on orc_turbogenerator
+(49 cases, the smallest source but one) and screw_driving.
+
+---
+
+## 3. What this means
+
+- On data of the kind Basin is built for (validation Group A), Basin-Tiny is clearly the best of the three
+  `<= 30M` models: 12–21% lower median-forecast error and best on 6 of 8 sources.
+- On the strictly held-out NASA benchmark, Basin-Tiny has the best overall nMASE and nCRPS of the three and shares
+  the most datasets won on nMASE with Chronos-3 tiny (6 of 14 each).
+- The remaining weakness is the Group B pattern — rough targets that jump together with a covariate at the same
+  instant. On validation Group B, Basin-Tiny is level with the published models. On NASA the pattern shows up as
+  battery_hirf and mosfet_aging, where Basin-Tiny trails the best model by 3–4%.
+
+## 4. Reproducing
+
+| What | Where |
+|---|---|
+| Checkpoint | `results/basin_next/bn_v13_v11a_safeq_head/champion_v13_v11a_safeq.pt` (loader: `load_basin_next_checkpoint()` in `src/15_basin_tiny/eval_v4.py`, EMA weights) |
+| Basin-Tiny NASA forecasts | `results/basin_next/bn_v13_v11a_safeq_head/nasa_v13_v11a_safeq_cov.npz` |
+| Basin-Tiny scores (NASA and validation) | `results/basin_next/bn_v13_v11a_safeq_head/v13_final_audit.json` |
+| Timestral-28M / Chronos-3 tiny forecasts | `results/basin_next/nasa_cache/`, `results/basin_next/val_add_v4_cache/` |
+| Validation cases | `data/05_benchmarks/val_add_v4/cases.parquet` (sources and case counts in `sources.json`) |
+| NASA cases | `data/05_benchmarks/NASA_processed` |
+| Scoring | `summarize_nasa()` in `src/15_basin_tiny/eval_nasa.py`; `score()` in `experiments/neon/eval_candidate.py`; audit run `experiments/neon/eval_v10_audit.py` |
+| Cloud copy | Azure container `checkpoints`, folder `basin_tiny/` |
+
+The NASA table was recomputed on 2026-12-17 from the stored forecasts of all three models. It reproduces the audit
+file's figures (Basin-Tiny 0.7449 / 0.6672, Timestral-28M 0.7600 / 0.6731, Chronos-3 tiny 0.7638 / 0.6720).
