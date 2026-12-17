@@ -110,7 +110,7 @@ up to five other sensors of the same table over those same points, and the
   two converter levels are not forecast.
 - **Covariates**: up to five other sensors of the table that move at all,
   drawn at random, given for the context only. No model gets future values.
-  Basin, Chronos-2 and Timestral use them. TimeH2O takes covariates only with
+  Basin, Chronos-2, Chronos-3 and Timestral use them. TimeH2O takes covariates only with
   their future values, and the four classical models have no use for
   past-only covariates: these five see the target alone.
 - **At most 400 cases per dataset**, shared fairly between the physical units
@@ -133,7 +133,7 @@ dataset.
 | Model | Runs on | Quantiles from |
 |---|---|---|
 | Basin | GPU | the model |
-| Timestral, TimeH2O, Chronos-2 | GPU | the model (same revisions and cache as the holdout stage) |
+| Timestral, TimeH2O, Chronos-2, Chronos-3 small | GPU | the model (same revisions and cache as the holdout stage) |
 | Naive (last value) | CPU | a random walk with the context's steps |
 | Holt-Winters | CPU | the normal distribution of its own forecast error (the holdout stage's model) |
 | AutoTheta (statsforecast) | CPU | the ends of its 20% to 80% prediction intervals |
