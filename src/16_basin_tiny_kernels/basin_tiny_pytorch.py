@@ -278,10 +278,22 @@ class SurgicalCopyTrend(nn.Module):
         self.reset_gates()
         self._tc: dict = {}  # trend constants per context length
         self._wc: dict = {}  # pattern-lookup constants per context length
+        self._tk: dict = {}  # mixing constants per device
+        self._kc: dict = {}  # layout-dependent constants
         self.ld = torch.float32
 
     def prepare(self, ld: torch.dtype):
+        """Linear layers in the dtype they run in (autocast casts them on every call otherwise)."""
         self.ld = ld
+        for name, lin in (
+            ("state", self.state_proj),
+            ("m0", self.mlp[0]),
+            ("m1", self.mlp[2]),
+            ("mix", self.mix_logits),
+            ("nar", self.narrow_gate),
+        ):
+            setattr(self, f"w_{name}", lin.weight.detach().to(ld))
+            setattr(self, f"b_{name}", lin.bias.detach().to(ld))
 
     def reset_gates(self):
         p = self.patch
@@ -423,30 +435,32 @@ class SurgicalCopyTrend(nn.Module):
         return ahead, ahead_p, complete, c.lead_end, c.back
 
     @torch.no_grad()
-    def _readout_analog(self, cache, relative, extra, level, usable, sharp_t, level_w):
+    def _readout_all(self, cache, scored, level, usable, sharp):
+        """Analog read-out for K candidates at once (the three univariate and the two multivariate sharpnesses).
+
+        scored: (R, K, S) match scores per candidate; returns what `_readout_analog` returns, with K candidates."""
         ahead, ahead_p, complete, lead_end, back = cache
-        rows, S, leads, p = ahead_p.shape
-        k_cnt = len(sharp_t)
+        rows, s, leads, p = ahead_p.shape
+        k_cnt = scored.shape[1]
+        ld = self.ld
         level_at = level[:, -1:]
 
         ok = usable[:, None, :] & complete & lead_end[None, :, :]
         valid = ok.any(dim=-1)
 
-        scored = (
-            relative[:, None, :] + level_w[None, :, None] * extra[:, None, :]
-        ).clamp(0.0, 1e6)
-        scored_lk = scored[:, None, :, :].expand(rows, leads, k_cnt, S)
+        scored_lk = scored[:, None, :, :].expand(rows, leads, k_cnt, s)
         masked = scored_lk.masked_fill(~ok[:, :, None, :], 1e9)
         nearest = masked.min(dim=-1, keepdim=True).values
         wt = (
-            torch.softmax(-sharp_t[None, None, :, None] * (masked - nearest), dim=-1)
+            torch.softmax(-sharp[None, None, :, None] * (masked - nearest), dim=-1)
             * valid[:, :, None, None].float()
         )
+        wt_lo = wt.to(ld)  # one cast for the four contractions that read it
 
         moved = ahead_p - level[:, :, None, None]
-        first = torch.einsum("rlks,rslp->rlkp", wt, moved)
-        second = torch.einsum("rlks,rslp->rlkp", wt, moved.square())
-        base_lvl = torch.einsum("rlks,rs->rlk", wt, level)[..., None]
+        first = torch.einsum("rlks,rslp->rlkp", wt_lo, moved.to(ld))
+        second = torch.einsum("rlks,rslp->rlkp", wt_lo, moved.square().to(ld))
+        base_lvl = torch.einsum("rlks,rs->rlk", wt_lo, level.to(ld))[..., None]
 
         rel_out = first + level_at[:, None, None, :]
         abs_out = first + base_lvl
@@ -454,7 +468,7 @@ class SurgicalCopyTrend(nn.Module):
 
         n_eff = torch.exp(-(wt * wt.clamp_min(1e-12).log()).sum(dim=-1))
         mean_score = (wt * scored_lk).sum(dim=-1)
-        mean_back = torch.einsum("rlks,s->rlk", wt, back)
+        mean_back = torch.einsum("rlks,s->rlk", wt_lo, back.to(ld))
         conf_out = torch.stack(
             (
                 torch.log1p(mean_score),
@@ -468,11 +482,16 @@ class SurgicalCopyTrend(nn.Module):
 
     @torch.no_grad()
     def _compute_cov_coupling(
-        self, y_bv: torch.Tensor, obs_bv: torch.Tensor, var_mask: torch.Tensor
+        self,
+        y_bv: torch.Tensor,
+        m: torch.Tensor,  # (B, V, L) float32 observed mask
+        var_mask: torch.Tensor,
+        valid_j_f: torch.Tensor | None = None,
     ):
-        """Recent-vs-global gated cross-variate coupling (blocks decoupled switching covariates!)."""
+        """Recent-vs-global gated cross-variate coupling (blocks decoupled switching covariates)."""
         b, v, l = y_bv.shape  # noqa: E741
         device = y_bv.device
+        ld = self.ld
         if v <= 1:
             return torch.zeros(b, v, v, device=device)
 
@@ -481,7 +500,7 @@ class SurgicalCopyTrend(nn.Module):
             mu = (seg * m_seg).sum(dim=-1, keepdim=True) / n_m
             yc = (seg - mu) * m_seg
             ss = yc.square().sum(dim=-1, keepdim=True)
-            yn = yc / ss.sqrt().clamp_min(1e-6)
+            yn = (yc / ss.sqrt().clamp_min(1e-6)).to(ld)  # one cast for both operands
             cl = torch.bmm(yn, yn.transpose(1, 2)).abs().clamp(0.0, 1.0)
             dm = m_seg[:, :, 1:] * m_seg[:, :, :-1]
             dy = (seg[:, :, 1:] - seg[:, :, :-1]) * dm
@@ -489,16 +508,20 @@ class SurgicalCopyTrend(nn.Module):
                 1.0
             )
             dyc = (dy - dmu) * dm
-            dyn = dyc / dyc.square().sum(dim=-1, keepdim=True).sqrt().clamp_min(1e-6)
+            dyn = (
+                dyc / dyc.square().sum(dim=-1, keepdim=True).sqrt().clamp_min(1e-6)
+            ).to(ld)
             cd = torch.bmm(dyn, dyn.transpose(1, 2)).abs().clamp(0.0, 1.0)
             std = (ss / n_m).sqrt().squeeze(-1)
             return cl, cd, std
 
-        m = obs_bv.float()
         cl_g, cd_g, std_g = _corr_pair(y_bv, m)
         corr_max = torch.maximum(cl_g, cd_g)
         if l >= 128:
-            cl_r, cd_r, std_r = _corr_pair(y_bv[:, :, -128:], m[:, :, -128:])
+            if l == 128:  # the recent window is the whole history: the same numbers
+                cl_r, cd_r, std_r = cl_g, cd_g, std_g
+            else:
+                cl_r, cd_r, std_r = _corr_pair(y_bv[:, :, -128:], m[:, :, -128:])
             cr_max = torch.maximum(cl_r, cd_r)
             cov_active = (std_r > 0.20 * std_g.clamp_min(1e-6))[:, None, :]
             corr_max = torch.where(
@@ -506,9 +529,33 @@ class SurgicalCopyTrend(nn.Module):
                 torch.minimum(corr_max, 0.25 * corr_max + 0.75 * cr_max),
                 corr_max,
             )
-        eye = torch.eye(v, dtype=torch.bool, device=device)[None]
-        valid_j = var_mask[:, None, :] & (~eye)
-        return 0.5 * (corr_max * valid_j.float()).square()
+        if valid_j_f is None:
+            eye = torch.eye(v, dtype=torch.bool, device=device)[None]
+            valid_j_f = (var_mask[:, None, :] & (~eye)).float()
+        return 0.5 * (corr_max * valid_j_f).square()
+
+    def _const(self, key, make):
+        """Small constant tensors that depend on the batch layout (rows, leads...), built once per key."""
+        v = self._kc.get(key)
+        if v is None:
+            v = self._kc[key] = make()
+        return v
+
+    def _tconsts(self, device: torch.device) -> SimpleNamespace:
+        """Small constant tensors of the mixing stage, built once."""
+        t = self._tk.get(device)
+        if t is not None:
+            return t
+        t = SimpleNamespace(
+            zero64=torch.zeros((), dtype=torch.float64, device=device),
+            zero32=torch.zeros((), dtype=torch.float32, device=device),
+            level_w5=torch.cat((self.level_weights, self.mv_level_weights)),
+            sharp5=torch.cat((self.sharp_t, self.mv_sharp_t)),
+            lead_w=self.lead_emb.weight.detach().float(),
+        )
+
+        self._tk[device] = t
+        return t
 
     def _trend_consts(self, steps: int, device: torch.device) -> SimpleNamespace:
         """Constants of the trend fits that depend only on the context length (built once, same operations as before)."""
@@ -782,265 +829,309 @@ class SurgicalCopyTrend(nn.Module):
         anchor_loc: torch.Tensor,  # (B, V) float64
         anchor_scale: torch.Tensor,  # (B, V) float64
         var_mask: torch.Tensor,  # (B, V) bool
+        valid_j_f: torch.Tensor
+        | None = None,  # (B, V, V) float32, cached by the caller
     ) -> torch.Tensor:
+        """Inference only: the fused forecast is computed for the target variate (the others keep the base forecast)."""
         b, v, steps = x_ctx.shape
         device = h_origin.device
         p, leads = self.patch, self.leads
-        target_only = (not self.training) and (v > 1)
-        v_work = 1 if target_only else v
-        rows = b * v_work
+        ld = self.ld
+        rows = b  # target variate only
+        c = self._wconsts(steps, device)
+        t = self._tconsts(device)
 
-        # Work in exact causal asinh space of the origin! (100% odd-symmetric & microstrain 1e-12 safe!)
+        # the origin's exact causal asinh space
+        a_cl = anchor_scale.clamp_min(1e-12)
         z_bv = torch.where(
             obs_ctx,
             torch.asinh(
-                (
-                    (x_ctx - anchor_loc[..., None])
-                    / anchor_scale.clamp_min(1e-12)[..., None]
-                ).clamp(-1e5, 1e5)
+                ((x_ctx - anchor_loc[..., None]) / a_cl[..., None]).clamp(-1e5, 1e5)
             ),
-            torch.zeros_like(x_ctx),
+            t.zero64,
         ).float()
         obs_f_bv = obs_ctx.float()
 
-        # Continuous Calmness Gate (cures satellite_power stale eclipse dip PERMANENTLY!)
-        with torch.no_grad():
-            xw = x_ctx[:, :v_work].reshape(rows, steps)
-            ow = obs_ctx[:, :v_work].reshape(rows, steps)
-            alw = anchor_loc[:, :v_work].reshape(rows)
-            asw = anchor_scale[:, :v_work].reshape(rows).clamp_min(1e-12)
-
-            t16, t32 = min(16, steps), min(32, steps)
-            o16, o32 = ow[:, -t16:].double(), ow[:, -t32:].double()
-            n16, n32 = (
-                o16.sum(dim=-1, keepdim=True).clamp_min(1.0),
-                o32.sum(dim=-1, keepdim=True).clamp_min(1.0),
-            )
-            m16 = (xw[:, -t16:] * o16).sum(dim=-1, keepdim=True) / n16
-            m32 = (xw[:, -t32:] * o32).sum(dim=-1, keepdim=True) / n32
-            sd16 = (
-                (((xw[:, -t16:] - m16).square() * o16).sum(dim=-1) / n16.squeeze(-1))
-                .clamp_min(0.0)
-                .sqrt()
-            )
-            sd32 = (
-                (((xw[:, -t32:] - m32).square() * o32).sum(dim=-1) / n32.squeeze(-1))
-                .clamp_min(0.0)
-                .sqrt()
-            )
-            calm16 = (sd16 / asw).clamp(0.0, 10.0).float()
-            calm32 = (sd32 / asw).clamp(0.0, 10.0).float()
-            not_calm_plateau = (
-                calm32 >= 0.06
-            )  # blocks satellite_power calm plateau (0.011)!
-            calm_feats = torch.stack(
-                [
-                    calm16.clamp_max(2.0),
-                    calm32.clamp_max(2.0),
-                    torch.log1p(calm32 * 20.0) / 3.0,
-                ],
-                dim=-1,
-            )
-
-        w_pair = self._compute_cov_coupling(z_bv, obs_ctx, var_mask)
-
-        # 1 & 2. Univariate + Recent-Gated Multivariate Exact Pattern Lookup (in asinh space!)
-        if v > 1:
-            rel_all, ext_all, lvl_all, _, us_all, f_all, mask_all, km_all, ft_all = (
-                self._pattern_distances(
-                    z_bv.reshape(b * v, steps), obs_f_bv.reshape(b * v, steps)
-                )
-            )
-            S = steps + 1
-            rel_bv = rel_all.view(b, v, S)
-            ext_bv = ext_all.view(b, v, S)
-            us_bv = us_all.view(b, v, S)
-            if target_only:
-                rel_u, ext_u, lvl_u, us_u = (
-                    rel_bv[:, 0],
-                    ext_bv[:, 0],
-                    lvl_all.view(b, v, S)[:, 0],
-                    us_bv[:, 0],
-                )
-                f_u, mask_u = (
-                    f_all.view(b, v, S, -1)[:, 0],
-                    mask_all.view(b, v, S, -1)[:, 0],
-                )
-                km_u, ft_u = (
-                    km_all.view(b, v, -1, S)[:, 0],
-                    ft_all.view(b, v, -1, S)[:, 0],
-                )
-            else:
-                rel_u, ext_u, lvl_u, us_u = rel_all, ext_all, lvl_all, us_all
-                f_u, mask_u, km_u, ft_u = f_all, mask_all, km_all, ft_all
-            w_work = w_pair[:, :v_work, :]
-            w_sum_cov = w_work.sum(dim=-1, keepdim=True)
-            has_mv = (w_sum_cov.squeeze(-1) > 0.04).reshape(rows)
-            rel_mv = (
-                (rel_bv[:, :v_work] + torch.bmm(w_work, rel_bv.clamp_max(1e4)))
-                / (1.0 + w_sum_cov)
-            ).reshape(rows, S)
-            ext_mv = (
-                (ext_bv[:, :v_work] + torch.bmm(w_work, ext_bv.clamp_max(1e4)))
-                / (1.0 + w_sum_cov)
-            ).reshape(rows, S)
-        else:
-            rel_u, ext_u, lvl_u, _, us_u, f_u, mask_u, km_u, ft_u = (
-                self._pattern_distances(
-                    z_bv.reshape(rows, steps), obs_f_bv.reshape(rows, steps)
-                )
-            )
-            has_mv = torch.zeros(rows, dtype=torch.bool, device=device)
-            rel_mv, ext_mv = rel_u, ext_u
-
-        z_work = z_bv[:, :v_work].reshape(rows, steps)
-        obs_f_work = obs_f_bv[:, :v_work].reshape(rows, steps)
-
-        readout_cache = self._prep_readout_cache(z_work, obs_f_work)
-        rel_out, abs_out, spr_out, conf_out, valid_u_raw, ahead, mean_sc_u = (
-            self._readout_analog(
-                readout_cache,
-                rel_u,
-                ext_u,
-                lvl_u,
-                us_u,
-                self.sharp_t,
-                self.level_weights,
-            )
+        # continuous calmness gate
+        xw, ow, alw, asw = x_ctx[:, 0], obs_ctx[:, 0], anchor_loc[:, 0], a_cl[:, 0]
+        t16, t32 = min(16, steps), min(32, steps)
+        o16, o32 = ow[:, -t16:].double(), ow[:, -t32:].double()
+        n16, n32 = (
+            o16.sum(dim=-1, keepdim=True).clamp_min(1.0),
+            o32.sum(dim=-1, keepdim=True).clamp_min(1.0),
         )
-
-        # Holdout self-check for Pattern Lookup (blocks turbofan i.i.d. noise jitter PERMANENTLY!)
-        self_check = torch.zeros(rows, 2, device=device)
-        sc_pass_analog = torch.zeros(rows, dtype=torch.bool, device=device)
-        with torch.no_grad():
-            if steps >= 2 * self.horizon:
-                q_sc = steps - self.horizon
-                lag_w = self.lag_weights.to(device=device, dtype=torch.float32)
-                g_sc = f_u[:, q_sc : q_sc + 1, :]
-                w_sc = mask_u[:, q_sc : q_sc + 1, :] * lag_w
-                sh_sc = w_sc @ km_u
-                own_sc = w_sc * g_sc.square()
-                lack_sc = own_sc.sum(-1, keepdim=True) - own_sc @ km_u
-                ev_sc = w_sc.sum(-1, keepdim=True)
-                d_sc = (
-                    w_sc @ ft_u.square()
-                    - 2.0 * (w_sc * g_sc) @ ft_u
-                    + own_sc @ km_u
-                    + self.fill_val * lack_sc
-                ) / (sh_sc + self.fill_val * (ev_sc - sh_sc)).clamp_min(1e-6)
-                en_sc = (w_sc * g_sc.square()).sum(-1, keepdim=True) / w_sc.sum(
-                    -1, keepdim=True
-                ).clamp_min(1e-6)
-                rel_sc = (d_sc.clamp_min(0.0) / (en_sc + 1e-4)).squeeze(1)
-                pos = torch.arange(steps + 1, device=device)
-                ok_sc = (
-                    (sh_sc.squeeze(1) >= 0.02 * ev_sc.squeeze(-1))
-                    & (pos[None, :] + self.horizon <= q_sc)
-                    & (pos[None, :] >= p)
-                )
-                has_sc = ok_sc.any(dim=-1)
-                best_i = rel_sc.masked_fill(~ok_sc, 1e9).argmin(dim=-1)
-                ar_idx = torch.arange(rows, device=device)
-                pred_sc = (
-                    ahead[ar_idx, best_i]
-                    - lvl_u[ar_idx, best_i, None]
-                    + lvl_u[:, q_sc : q_sc + 1]
-                )
-                true_sc = z_work[:, q_sc : q_sc + self.horizon]
-                naive_sc = (
-                    (true_sc - z_work[:, q_sc - 1 : q_sc])
-                    .abs()
-                    .mean(dim=-1)
-                    .clamp_min(1e-4)
-                )
-                err_sc = (pred_sc - true_sc).abs().mean(dim=-1) / naive_sc
-                self_check[:, 0] = torch.where(
-                    has_sc, torch.log1p(err_sc.clamp(0, 10)), torch.zeros_like(err_sc)
-                )
-                self_check[:, 1] = has_sc.float()
-                # Allow copy if holdout self-check beats naive (< 0.90) OR if sharp match is super tight (< 0.08)!
-                tight_u = mean_sc_u[:, 0, -1] < 0.08
-                sc_pass_analog = (has_sc & (err_sc < 0.90)) | tight_u
-            else:
-                # Short context (L < 224): ONLY allow pattern copy on genuinely tight matches (< 0.12 -> blocks turbofan L=64 noise!)
-                sc_pass_analog = mean_sc_u[:, 0, -1] < 0.12
-
-            analog_gate = (not_calm_plateau & sc_pass_analog)[:, None]
-            valid_u = valid_u_raw & analog_gate
-
-        if v > 1:
-            rel_mv_o, _, spr_mv_o, conf_mv_o, valid_mv_raw, _, _ = self._readout_analog(
-                readout_cache,
-                rel_mv,
-                ext_mv,
-                lvl_u,
-                us_u,
-                self.mv_sharp_t,
-                self.mv_level_weights,
-            )
-            valid_mv = valid_mv_raw & has_mv[:, None] & analog_gate
-        else:
-            rel_mv_o = torch.zeros(rows, leads, self.n_mv, p, device=device)
-            spr_mv_o = torch.zeros(rows, leads, self.n_mv, p, device=device)
-            conf_mv_o = torch.zeros(rows, leads, self.n_mv, 4, device=device)
-            valid_mv = torch.zeros(rows, leads, dtype=torch.bool, device=device)
-
-        # 3. Un-Choked Self-Checked Local Linear & Damped Trends (in asinh space!)
-        tr_paths, tr_conf, valid_tr = self._compute_unchoked_trends(xw, ow, alw, asw)
-
-        # Softmax Convex Mixture directly in causal asinh space!
-        base_z_w = base_z_q[:, :v_work].reshape(rows, leads, p, self.n_q).float()
-        med = base_z_w[..., self.median_idx]
-        med_k = med[:, :, None, :]
-
-        vu = valid_u[:, :, None, None].float()
-        vmv = valid_mv[:, :, None, None].float()
-        vtr = valid_tr[:, :, :, None].float()
-
-        d_rel_u = ((rel_out - med_k) * vu).clamp(-8.0, 8.0)
-        d_abs_u = ((abs_out[:, :, -1:, :] - med_k) * vu).clamp(
-            -8.0, 8.0
-        )  # sharpest abs_u only!
-        d_rel_mv = ((rel_mv_o - med_k) * vmv).clamp(-8.0, 8.0)
-        d_tr = ((tr_paths - med_k) * vtr).clamp(-8.0, 8.0)
-
-        state = self.state_proj(h_origin[:, :v_work].reshape(rows, -1).float())[
-            :, None, :
-        ].expand(rows, leads, 48)
-        lead_e = self.lead_emb.weight.float()[None].expand(rows, leads, 12)
-        sc_e = self_check[:, None, :].expand(rows, leads, 2)
-        cf_e = calm_feats[:, None, :].expand(rows, leads, 3)
-
-        feats = torch.cat(
+        m16 = (xw[:, -t16:] * o16).sum(dim=-1, keepdim=True) / n16
+        m32 = (xw[:, -t32:] * o32).sum(dim=-1, keepdim=True) / n32
+        sd16 = (
+            (((xw[:, -t16:] - m16).square() * o16).sum(dim=-1) / n16.squeeze(-1))
+            .clamp_min(0.0)
+            .sqrt()
+        )
+        sd32 = (
+            (((xw[:, -t32:] - m32).square() * o32).sum(dim=-1) / n32.squeeze(-1))
+            .clamp_min(0.0)
+            .sqrt()
+        )
+        calm16 = (sd16 / asw).clamp(0.0, 10.0).float()
+        calm32 = (sd32 / asw).clamp(0.0, 10.0).float()
+        not_calm_plateau = calm32 >= 0.06  # blocks the calm-plateau stale-dip copy
+        calm_feats = torch.stack(
             [
-                state,
-                lead_e,
-                med.clamp(-10.0, 10.0),
-                d_rel_u.flatten(2),
-                d_abs_u.flatten(2),
-                (spr_out * vu).flatten(2),
-                conf_out.flatten(2),
-                d_rel_mv.flatten(2),
-                (spr_mv_o * vmv).flatten(2),
-                conf_mv_o.flatten(2),
-                d_tr.flatten(2),
-                tr_conf,
-                sc_e,
-                cf_e,
+                calm16.clamp_max(2.0),
+                calm32.clamp_max(2.0),
+                torch.log1p(calm32 * 20.0) / 3.0,
             ],
             dim=-1,
         )
-        hid = F.dropout(self.mlp(feats), p=0.10, training=self.training)
-        logits = self.mix_logits(hid).view(rows, leads, self.n_cands, p)
+
+        w_pair = self._compute_cov_coupling(z_bv, obs_f_bv, var_mask, valid_j_f)
+
+        # univariate and recent-gated multivariate exact pattern lookup (asinh space)
+        s = steps + 1
+        multi = v > 1
+        rel_all, ext_all, lvl_all, _, us_all, f_all, mask_all, km_all, ft_all = (
+            self._pattern_distances(
+                z_bv.reshape(b * v, steps), obs_f_bv.reshape(b * v, steps)
+            )
+        )
+        if multi:
+            rel_bv = rel_all.view(b, v, s)
+            ext_bv = ext_all.view(b, v, s)
+            rel_u, ext_u, lvl_u = (
+                rel_bv[:, 0],
+                ext_bv[:, 0],
+                lvl_all.view(b, v, s)[:, 0],
+            )
+            us_u = us_all.view(b, v, s)[:, 0]
+            f_u, mask_u = (
+                f_all.view(b, v, s, -1)[:, 0],
+                mask_all.view(b, v, s, -1)[:, 0],
+            )
+            km_u, ft_u = km_all.view(b, v, -1, s)[:, 0], ft_all.view(b, v, -1, s)[:, 0]
+            w_work = w_pair[:, :1, :]
+            w_sum_cov = w_work.sum(dim=-1, keepdim=True)
+            has_mv = (w_sum_cov.squeeze(-1) > 0.04).reshape(rows)
+            # the two coupled score rows (relative and extra) in one batched product
+            ex = torch.stack((rel_bv, ext_bv)).clamp_max(1e4).to(ld)  # (2, B, V, S)
+            mixed = torch.bmm(
+                w_work.to(ld).expand(2, b, 1, v).reshape(2 * b, 1, v),
+                ex.reshape(2 * b, v, s),
+            ).view(2, b, s)
+            denom = 1.0 + w_sum_cov
+            rel_mv = (rel_bv[:, 0] + mixed[0]) / denom.squeeze(1)
+            ext_mv = (ext_bv[:, 0] + mixed[1]) / denom.squeeze(1)
+        else:
+            rel_u, ext_u, lvl_u, us_u = rel_all, ext_all, lvl_all, us_all
+            f_u, mask_u, km_u, ft_u = f_all, mask_all, km_all, ft_all
+
+        z_work = z_bv[:, 0]
+        obs_f_work = obs_f_bv[:, 0]
+        readout_cache = self._prep_readout_cache(z_work, obs_f_work)
+
+        # all candidate sharpnesses in one read-out
+        if multi:
+            rel5 = torch.cat(
+                (
+                    rel_u[:, None, :].expand(rows, self.n_u_rel, s),
+                    rel_mv[:, None, :].expand(rows, self.n_mv, s),
+                ),
+                dim=1,
+            )
+            ext5 = torch.cat(
+                (
+                    ext_u[:, None, :].expand(rows, self.n_u_rel, s),
+                    ext_mv[:, None, :].expand(rows, self.n_mv, s),
+                ),
+                dim=1,
+            )
+            scored = (rel5 + t.level_w5[None, :, None] * ext5).clamp(0.0, 1e6)
+            sharp = t.sharp5
+        else:
+            scored = (
+                rel_u[:, None, :]
+                + self.level_weights[None, :, None] * ext_u[:, None, :]
+            ).clamp(0.0, 1e6)
+            sharp = self.sharp_t
+        if multi and ld == torch.float32:
+            # CPU: exp, log and log1p give last-bit different values for elements in the vectorised body and in the
+            # scalar tail of an array, so the read-out has to see the same tensor sizes as the research code: two
+            # read-outs (3 and 2 candidates) instead of one with 5
+            nu_ = self.n_u_rel
+            first_ = self._readout_all(
+                readout_cache, scored[:, :nu_], lvl_u, us_u, sharp[:nu_]
+            )
+            second_ = self._readout_all(
+                readout_cache, scored[:, nu_:], lvl_u, us_u, sharp[nu_:]
+            )
+            rel_out_a, abs_out_a, spr_out_a, conf_out_a = (
+                torch.cat((first_[i], second_[i]), dim=2) for i in range(4)
+            )
+            valid_raw, ahead = first_[4], first_[5]
+            mean_sc = torch.cat((first_[6], second_[6]), dim=2)
+        else:
+            rel_out_a, abs_out_a, spr_out_a, conf_out_a, valid_raw, ahead, mean_sc = (
+                self._readout_all(readout_cache, scored, lvl_u, us_u, sharp)
+            )
+        nu = self.n_u_rel
+
+        # hold-out self-check of the pattern lookup (blocks jitter on i.i.d. noise)
+        if steps >= 2 * self.horizon:
+            q_sc = steps - self.horizon
+            g_sc = f_u[:, q_sc : q_sc + 1, :]
+            w_sc = mask_u[:, q_sc : q_sc + 1, :] * self.lag_weights
+            km_lo = km_u.to(ld)
+            sh_sc = w_sc.to(ld) @ km_lo
+            own_sc = w_sc * g_sc.square()
+            own_sum = own_sc.sum(-1, keepdim=True)
+            own_km = own_sc.to(ld) @ km_lo
+            lack_sc = own_sum - own_km
+            ev_sc = w_sc.sum(-1, keepdim=True)
+            d_sc = (
+                w_sc.to(ld) @ ft_u.square().to(ld)
+                - (2.0 * (w_sc * g_sc)).to(ld) @ ft_u.to(ld)
+                + own_km
+                + self.fill_val * lack_sc
+            ) / (sh_sc + self.fill_val * (ev_sc - sh_sc)).clamp_min(1e-6)
+            en_sc = own_sum / ev_sc.clamp_min(1e-6)
+            rel_sc = (d_sc.clamp_min(0.0) / (en_sc + 1e-4)).squeeze(1)
+            ok_sc = (
+                (sh_sc.squeeze(1) >= 0.02 * ev_sc.squeeze(-1))
+                & (c.pos[None, :] + self.horizon <= q_sc)
+                & c.pos_ge_p
+            )
+            has_sc = ok_sc.any(dim=-1)
+            best_i = rel_sc.masked_fill(~ok_sc, 1e9).argmin(dim=-1)
+            ar_idx = self._const(
+                ("ar", rows, device), lambda: torch.arange(rows, device=device)
+            )
+            pred_sc = (
+                ahead[ar_idx, best_i]
+                - lvl_u[ar_idx, best_i, None]
+                + lvl_u[:, q_sc : q_sc + 1]
+            )
+            true_sc = z_work[:, q_sc : q_sc + self.horizon]
+            naive_sc = (
+                (true_sc - z_work[:, q_sc - 1 : q_sc])
+                .abs()
+                .mean(dim=-1)
+                .clamp_min(1e-4)
+            )
+            err_sc = (pred_sc - true_sc).abs().mean(dim=-1) / naive_sc
+            self_check = torch.stack(
+                (
+                    torch.where(has_sc, torch.log1p(err_sc.clamp(0, 10)), t.zero32),
+                    has_sc.float(),
+                ),
+                dim=1,
+            )
+            # copy if the hold-out beats naive (< 0.90) or the sharp match is very tight (< 0.08)
+            sc_pass = (has_sc & (err_sc < 0.90)) | (mean_sc[:, 0, nu - 1] < 0.08)
+        else:
+            # short context (< 224): only genuinely tight matches (< 0.12)
+            self_check = self._const(
+                ("z2", rows, device), lambda: torch.zeros(rows, 2, device=device)
+            )
+            sc_pass = mean_sc[:, 0, nu - 1] < 0.12
+        analog_gate = (not_calm_plateau & sc_pass)[:, None]
+        valid_u = valid_raw & analog_gate
+        if multi:
+            valid_mv = valid_raw & has_mv[:, None] & analog_gate
+        else:
+            valid_mv = self._const(
+                ("f", rows, device),
+                lambda: torch.zeros(rows, leads, dtype=torch.bool, device=device),
+            )
+
+        # safe local trends (asinh space)
+        tr_paths, tr_conf, valid_tr = self._compute_unchoked_trends(xw, ow, alw, asw)
+
+        # softmax convex mixture of the candidates in asinh space
+        base_z_w = base_z_q[:, :1].reshape(rows, leads, p, self.n_q).float()
+        med = base_z_w[..., self.median_idx]
+        med_k = med[:, :, None, :]
+
         cand_valid = torch.cat(
-            [
-                torch.ones(rows, leads, 1, device=device, dtype=torch.bool),
+            (
+                self._const(
+                    ("t", rows, device),
+                    lambda: torch.ones(rows, leads, 1, dtype=torch.bool, device=device),
+                ),
                 valid_u[:, :, None].expand(rows, leads, self.n_u_rel + self.n_u_abs),
                 valid_mv[:, :, None].expand(rows, leads, self.n_mv),
                 valid_tr,
-            ],
+            ),
             dim=2,
-        )[..., None]
+        )[..., None]  # (R, 7, 10, 1)
+        vall = cand_valid[:, :, 1:].float()  # validity of the 9 candidates' moves
+        if multi:
+            cand = torch.cat(
+                (
+                    rel_out_a[:, :, :nu],
+                    abs_out_a[:, :, nu - 1 : nu],
+                    rel_out_a[:, :, nu:],
+                    tr_paths,
+                ),
+                dim=2,
+            )
+        else:
+            cand = torch.cat(
+                (
+                    rel_out_a[:, :, :nu],
+                    abs_out_a[:, :, nu - 1 : nu],
+                    self._const(
+                        ("zc", rows, device),
+                        lambda: torch.zeros(rows, leads, self.n_mv, p, device=device),
+                    ),
+                    tr_paths,
+                ),
+                dim=2,
+            )
+        d_all = ((cand - med_k) * vall).clamp(-8.0, 8.0)  # (R, 7, 9, 16)
+        vu, vmv = vall[:, :, :1], vall[:, :, 4:5]
+        if multi:
+            spr_mv, conf_mv = spr_out_a[:, :, nu:], conf_out_a[:, :, nu:]
+        else:
+            spr_mv = self._const(
+                ("zc", rows, device),
+                lambda: torch.zeros(rows, leads, self.n_mv, p, device=device),
+            )
+            conf_mv = self._const(
+                ("zf", rows, device),
+                lambda: torch.zeros(rows, leads, self.n_mv, 4, device=device),
+            )
+
+        state = F.linear(
+            h_origin[:, :1].reshape(rows, -1).float().to(ld), self.w_state, self.b_state
+        )[:, None, :].expand(rows, leads, 48)
+        feats = torch.cat(
+            [
+                state,
+                t.lead_w[None].expand(rows, leads, 12),
+                med.clamp(-10.0, 10.0),
+                d_all[:, :, :nu].flatten(2),
+                d_all[:, :, nu : nu + 1].flatten(2),
+                (spr_out_a[:, :, :nu] * vu).flatten(2),
+                conf_out_a[:, :, :nu].flatten(2),
+                d_all[:, :, nu + 1 : nu + 1 + self.n_mv].flatten(2),
+                (spr_mv * vmv).flatten(2),
+                conf_mv.flatten(2),
+                d_all[:, :, nu + 1 + self.n_mv :].flatten(2),
+                tr_conf,
+                self_check[:, None, :].expand(rows, leads, 2),
+                calm_feats[:, None, :].expand(rows, leads, 3),
+            ],
+            dim=-1,
+        )
+        hid = F.silu(
+            F.linear(
+                F.silu(F.linear(feats.to(ld), self.w_m0, self.b_m0)),
+                self.w_m1,
+                self.b_m1,
+            )
+        )
+        logits = F.linear(hid, self.w_mix, self.b_mix).view(
+            rows, leads, self.n_cands, p
+        )
         logits = logits.masked_fill(~cand_valid, -1e9)
         w_mix = torch.softmax(logits, dim=2)
 
@@ -1049,37 +1140,26 @@ class SurgicalCopyTrend(nn.Module):
         o3 = o2 + self.n_u_abs
         o4 = o3 + self.n_mv
         o5 = o4 + self.n_tr
+        wd = w_mix[:, :, 1:] * d_all  # (R, 7, 9, 16)
         move = (
-            (w_mix[:, :, o1:o2, :] * d_rel_u).sum(dim=2)
-            + (w_mix[:, :, o2:o3, :] * d_abs_u).sum(dim=2)
-            + (w_mix[:, :, o3:o4, :] * d_rel_mv).sum(dim=2)
-            + (w_mix[:, :, o4:o5, :] * d_tr).sum(dim=2)
+            wd[:, :, : o2 - o1].sum(dim=2)
+            + wd[:, :, o2 - o1 : o3 - o1].sum(dim=2)
+            + wd[:, :, o3 - o1 : o4 - o1].sum(dim=2)
+            + wd[:, :, o4 - o1 : o5 - o1].sum(dim=2)
         )
 
-        if self.training and self.analog_dropout > 0.0:
-            keep = (
-                (torch.rand(b, 1, 1, 1, device=device) >= self.analog_dropout)
-                .expand(b, v_work, leads, p)
-                .reshape(rows, leads, p)
-                .float()
-            )
-            move = move * keep
-            nar_keep = keep
-        else:
-            nar_keep = 1.0
-
         any_active = (valid_u | valid_mv | valid_tr.any(dim=-1)).float()[:, :, None]
-        g_nar = torch.sigmoid(self.narrow_gate(hid)).view(rows, leads, p)
-        narrow = (any_active * g_nar * nar_keep)[..., None] * 0.80
+        g_nar = torch.sigmoid(F.linear(hid, self.w_nar, self.b_nar)).view(
+            rows, leads, p
+        )
+        narrow = (any_active * g_nar)[..., None] * 0.80
         fused_z = (
             base_z_w + move[..., None] - narrow * (base_z_w - med[..., None])
-        ).reshape(b, v_work, self.horizon, self.n_q)
+        ).reshape(b, 1, self.horizon, self.n_q)
 
-        if target_only:
-            out = base_z_q.clone()
-            out[:, :1] = fused_z.to(base_z_q.dtype)
-            return out
-        return fused_z.to(base_z_q.dtype)
+        if v == 1:
+            return fused_z
+        return torch.cat((fused_z, base_z_q[:, 1:]), dim=1)
 
 
 @dataclass(frozen=True)
@@ -1540,6 +1620,10 @@ class BasinTiny(nn.Module):
             x_dec_base=self.future_queries[None, None, None, :, :]
             + role_emb[:, :, None, None, :],
             ones_dec=torch.ones(b * v, 1, 1, hp, dtype=torch.bool, device=device),
+            valid_j_f=(
+                var_mask[:, None, :]
+                & ~torch.eye(v, dtype=torch.bool, device=device)[None]
+            ).float(),
             gbias=_attn_bias(
                 var_mask[:, None, None, None, :]
                 .expand(b, s, 1, 1, v)
@@ -1922,6 +2006,7 @@ class BasinTiny(nn.Module):
             loc_last,
             scale_last,
             stat.var_mask,
+            stat.valid_j_f,
         )
 
         # the 9 reported quantiles (columns 4, 8, ..., 36 of the 41), decoded in float64, then made monotone

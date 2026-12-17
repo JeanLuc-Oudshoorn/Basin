@@ -95,3 +95,19 @@ over all samples; paired A/B against the previous commit where a change is judge
 * Constants that depend on the number of steps (indices, `back`, `lead_end`, masks) cached.
 * GPU, paired A/B against commit 5: ratio 0.970 (per pass 0.963 to 0.974); bit-identical on 260/260 requests and 64/64
   batched calls on GPU and CPU; unit replay of `_pattern_distances` and `_prep_readout_cache` identical on 266/266 calls.
+
+### 7. Copy/trend head: one read-out for five candidates, batched mixing (kept: GPU -5.2%)
+
+* The two analog read-outs (3 univariate and 2 multivariate sharpnesses, 53 kernels each) are one read-out over 5
+  candidates; the bf16 casts of its operands happen once instead of at each of the four contractions that read them.
+* The coupled score rows (relative and extra) go through one batched product; the coupling matrix casts its normalised
+  series once per `bmm`, skips the recent-window pass when the context is exactly 128 steps (the same numbers), and uses a
+  cached mask matrix.
+* The mixing stage builds the 9 candidate moves, their validity and the clamp as one tensor operation, and the weighted
+  sums use one product; the five linear layers use pre-cast weights; constants of the self-check and mixing are cached;
+  no clone-and-copy of the base forecast (concatenation instead).
+* CPU lesson (caught by the unit replay): on CPU `exp`, `log` and `log1p` give last-bit different values for elements in
+  the vectorised body and in the scalar tail of an array. Merging the two read-outs changes the array sizes and so which
+  elements fall in the tail, so on CPU the head keeps two read-outs of 3 and 2 candidates, as the research code does.
+* GPU, paired A/B against commit 6: ratio 0.948 (per pass 0.941 to 0.952); bit-identical on 260/260 requests and 64/64
+  batched calls on GPU and CPU; unit replay of the whole head forward identical on 266/266 (GPU) and 156/156 (CPU) calls.
