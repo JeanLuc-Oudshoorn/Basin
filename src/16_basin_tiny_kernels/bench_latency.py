@@ -57,12 +57,23 @@ def sync(device):
 
 
 def run_one(mod, model, device, ctx, cov, plain: bool):
-    if plain:  # a single mirror-pair model call without the upsampled passes and the guard (the old `latency_2v` probe)
+    if not plain:
+        mod.forecast_one(model, device, ctx, cov)
+        return
+    # one mirror-pair model call without the upsampled passes and the guard; a request without covariates carries
+    # one masked NaN covariate row, as in forecast_one
+    y = ctx[None, None, :]
+    if cov is None or cov.shape[0] == 0:
         mod.predict_batch(
-            model, ctx[None, None, :], cov[None], device, upsample_max_len=0
+            model,
+            y,
+            np.full_like(y, np.nan),
+            device,
+            var_mask_np=np.array([[True, False]]),
+            upsample_max_len=0,
         )
     else:
-        mod.forecast_one(model, device, ctx, cov)
+        mod.predict_batch(model, y, cov[None], device, upsample_max_len=0)
 
 
 def time_requests(variants, reqs, device, passes: int, plain: bool = False):
@@ -113,6 +124,11 @@ def main():
         "--fixed",
         action="store_true",
         help="fixed-length probes instead of the real request set",
+    )
+    ap.add_argument(
+        "--plain",
+        action="store_true",
+        help="time one mirror-pair model call only (no upsampled passes, no guard)",
     )
     ap.add_argument("--json", default=None)
     args = ap.parse_args()
@@ -174,7 +190,7 @@ def main():
     if args.ref:
         ratio = np.median(times["B"] / times["A"])
         print(
-            f"paired median ratio working/ref = {ratio:.4f}  ({(1 - ratio) * 100:+.1f}% time)"
+            f"paired median ratio working/ref = {ratio:.4f}  (time {(ratio - 1) * 100:+.1f}%)"
         )
         # noise estimate: spread of the ratio between passes
         per_pass = np.median(times["B"] / times["A"], axis=1)
