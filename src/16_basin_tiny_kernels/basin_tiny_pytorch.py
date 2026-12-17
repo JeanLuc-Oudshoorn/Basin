@@ -1246,6 +1246,10 @@ class PartialRoPETimeAttention(nn.Module):
         self.qkv_w = self.qkv.weight.detach().to(ld)
         self.gate_w = self.gate.weight.detach().to(ld)
         self.out_w = self.out_proj.weight.detach().to(ld)
+        # on GPU the qkv and gate projections read the same input: one matrix product (CPU keeps two)
+        self.merged = ld != torch.float32
+        if self.merged:
+            self.qkvg_w = torch.cat((self.qkv_w, self.gate_w), dim=0)
         # q and k are normalised in one go: their weights stacked as (2, 1, head_dim)
         self.qk_w = torch.stack(
             [self.q_norm.weight.detach(), self.k_norm.weight.detach()]
@@ -1268,7 +1272,13 @@ class PartialRoPETimeAttention(nn.Module):
         nh, hd, rd = self.num_heads, self.head_dim, self.rope_dim
         h_in = x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps) * self.norm_w
         h_lo = h_in.to(self.ld)
-        qkv = F.linear(h_lo, self.qkv_w).view(r, s, 3, nh, hd)
+        if self.merged:
+            qg = F.linear(h_lo, self.qkvg_w)
+            qkv = qg[..., : 3 * d].view(r, s, 3, nh, hd)
+            gate = qg[..., 3 * d :]
+        else:
+            qkv = F.linear(h_lo, self.qkv_w).view(r, s, 3, nh, hd)
+            gate = F.linear(h_lo, self.gate_w)
         # q and k together: RMSNorm per head, rounded to the linear dtype, then scaled by the weights
         qk = qkv[:, :, :2].float()
         qk = qk * torch.rsqrt(qk.pow(2).mean(-1, keepdim=True) + self.eps)
@@ -1288,7 +1298,7 @@ class PartialRoPETimeAttention(nn.Module):
             v = self.one_minus_alpha * v + self.alpha * v_first
         attended = F.scaled_dot_product_attention(qk[0], qk[1], v, attn_mask=attn_mask)
         attended = attended.transpose(1, 2).contiguous().view(r, s, d)
-        gated = attended * torch.sigmoid(F.linear(h_lo, self.gate_w))
+        gated = attended * torch.sigmoid(gate)
         return x + F.linear(gated, self.out_w), v_first
 
 
@@ -1323,6 +1333,9 @@ class CausalSeriesPhaseGroupAttention(nn.Module):
         self.qkv_w = self.qkv.weight.detach().to(ld)
         self.gate_w = self.gate.weight.detach().to(ld)
         self.out_w = self.out_proj.weight.detach().to(ld)
+        self.merged = ld != torch.float32
+        if self.merged:
+            self.qkvg_w = torch.cat((self.qkv_w, self.gate_w), dim=0)
         self.qk_w = torch.stack(
             [self.q_norm.weight.detach(), self.k_norm.weight.detach()]
         )[:, None, :]
@@ -1376,7 +1389,13 @@ class CausalSeriesPhaseGroupAttention(nn.Module):
             xs * torch.rsqrt(xs.pow(2).mean(-1, keepdim=True) + self.eps) * self.norm_w
         )
         h_lo = h_in.to(self.ld)
-        qkv = F.linear(h_lo, self.qkv_w).view(b, s, v, 3, nh, hd)
+        if self.merged:
+            qg = F.linear(h_lo, self.qkvg_w)
+            qkv = qg[..., : 3 * d].view(b, s, v, 3, nh, hd)
+            gate = qg[..., 3 * d :]
+        else:
+            qkv = F.linear(h_lo, self.qkv_w).view(b, s, v, 3, nh, hd)
+            gate = F.linear(h_lo, self.gate_w)
         qk = qkv[:, :, :, :2].float()  # q and k together
         qk = qk * torch.rsqrt(qk.pow(2).mean(-1, keepdim=True) + self.eps)
         qk = (qk.to(qkv.dtype) * self.qk_w).permute(
@@ -1395,7 +1414,7 @@ class CausalSeriesPhaseGroupAttention(nn.Module):
             .contiguous()
             .view(b, s, v, d)
         )
-        gated = attended * torch.sigmoid(F.linear(h_lo, self.gate_w))
+        gated = attended * torch.sigmoid(gate)
         return (xs + F.linear(gated, self.out_w)).permute(0, 2, 1, 3).contiguous()
 
 

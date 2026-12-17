@@ -120,9 +120,10 @@ def instrument(model, mod, hook):
     for meth in (
         "_pattern_distances",
         "_prep_readout_cache",
-        "_readout_analog",
+        "_readout_all",
         "_compute_cov_coupling",
         "_compute_unchoked_trends",
+        "_log_windows",
     ):
         orig = getattr(sct, meth)
 

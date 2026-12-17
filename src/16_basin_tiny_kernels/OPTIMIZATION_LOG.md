@@ -111,3 +111,12 @@ over all samples; paired A/B against the previous commit where a change is judge
   elements fall in the tail, so on CPU the head keeps two read-outs of 3 and 2 candidates, as the research code does.
 * GPU, paired A/B against commit 6: ratio 0.948 (per pass 0.941 to 0.952); bit-identical on 260/260 requests and 64/64
   batched calls on GPU and CPU; unit replay of the whole head forward identical on 266/266 (GPU) and 156/156 (CPU) calls.
+
+### 8. qkv and gate projections as one matrix product on GPU (kept: GPU -1.0%)
+
+* Both attention layer types read the same normalised input for their qkv and gate projections; on GPU one product with
+  the stacked weights (1536 x 384) replaces the two (18 kernels per forward). The results are bit-identical on GPU (260/260
+  and 64/64). CPU keeps two products: the CPU matmul library may block the sum differently for another matrix width.
+* GPU, paired A/B against commit 7, 12 passes: ratio 0.990 (11 of 12 passes below 1.000, range 0.984 to 1.000).
+* Measured for the CPU side (3 passes, Windows, 6 threads, after commit 7): median 76.8 ms against 80.0 ms for the baseline
+  (ratio 0.933); per length 64: 85.8, 128: 98.6, 256: 33.7, 512: 44.6, 1024: 64.6, 2048: 126.0 ms.
