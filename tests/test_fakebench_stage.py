@@ -107,6 +107,31 @@ class FakebenchStageTests(unittest.TestCase):
             self.assertFalse(hasattr(median, "uses_covariates"))
             np.testing.assert_allclose(median(contexts, 20)[0], np.full(20, 43.0))
 
+    def test_both_chronos_models_get_their_own_settings_of_the_holdout_stage(self):
+        from fakebench_ts import models
+
+        self.assertIn("chronos3", self.stage.MODELS)
+        config = {
+            "holdout": {
+                "foundation_device": "cpu",
+                "model_cache_dir": "cache",
+                "chronos": {"model_id": "amazon/chronos-2", "revision": "two"},
+                "chronos3": {"model_id": "amazon/chronos-3-small", "revision": "three"},
+            }
+        }
+        cache = str(ROOT / "cache")
+        for name, factory, settings in (
+            ("chronos2", "chronos2", config["holdout"]["chronos"]),
+            ("chronos3", "chronos3", config["holdout"]["chronos3"]),
+        ):
+            with (
+                patch.object(models, factory) as made,
+                patch.object(self.stage, "read_environment_file"),
+            ):
+                forecaster = self.stage.build(name, config)
+            self.assertIs(forecaster, made.return_value)
+            made.assert_called_once_with(**settings, device="cpu", cache_dir=cache)
+
     def test_earlier_forecasts_count_a_series_once(self):
         from fakebench_ts import models
 
