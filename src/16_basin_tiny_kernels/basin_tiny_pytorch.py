@@ -83,6 +83,19 @@ REACH = 1.0
 HOLD = 32
 
 
+class _Cache(dict):
+    """A dict that keeps only the most recently added `limit` entries (constants per shape must not grow without bound)."""
+
+    def __init__(self, limit: int = 48):
+        super().__init__()
+        self.limit = limit
+
+    def __setitem__(self, key, value):
+        if key not in self and len(self) >= self.limit:
+            del self[next(iter(self))]
+        super().__setitem__(key, value)
+
+
 class RMSNorm(nn.Module):
     def __init__(self, dim: int, eps: float = 1e-6):
         super().__init__()
@@ -276,10 +289,10 @@ class SurgicalCopyTrend(nn.Module):
         self.mix_logits = nn.Linear(hidden, self.n_cands * p)
         self.narrow_gate = nn.Linear(hidden, p)
         self.reset_gates()
-        self._tc: dict = {}  # trend constants per context length
-        self._wc: dict = {}  # pattern-lookup constants per context length
+        self._tc = _Cache()  # trend constants per context length
+        self._wc = _Cache(24)  # pattern-lookup constants per context length
         self._tk: dict = {}  # mixing constants per device
-        self._kc: dict = {}  # layout-dependent constants
+        self._kc = _Cache(256)  # layout-dependent constants
         self.ld = torch.float32
 
     def prepare(self, ld: torch.dtype):
@@ -1610,14 +1623,16 @@ class BasinTiny(nn.Module):
             blk.ffn.prepare(self.ld)
         self.final_w = self.final_norm.weight.detach()
         self.ninf = torch.tensor(float("-inf"), dtype=self.ld, device=device)
-        self._plans: dict = {}  # shape-only constants per number of context patches
-        self._kc: dict = {}  # layout-dependent constants
+        self._plans = _Cache()  # shape-only constants per number of context patches
+        self._kc = _Cache(256)  # layout-dependent constants
         self.k = SimpleNamespace(
             zero64=torch.zeros((), dtype=torch.float64, device=device),
             one64=torch.ones((), dtype=torch.float64, device=device),
             zero_long=torch.zeros((), dtype=torch.long, device=device),
         )
-        self._statics: dict = {}  # constants per (rows, variates, patches, variate mask)
+        self._statics = _Cache(
+            64
+        )  # constants per (rows, variates, patches, variate mask)
 
     def _const(self, key, make):
         """Small constant tensors that depend on the batch layout, built once per key."""
