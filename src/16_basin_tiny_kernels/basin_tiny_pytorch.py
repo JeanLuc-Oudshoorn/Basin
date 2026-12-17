@@ -1,10 +1,18 @@
 """Basin-Tiny (`bn_v13_v11a_safeq_head`, 29.62M parameters): pure-PyTorch inference.
 
-Self-contained copy of the inference path of src/15_basin_tiny (model_v9 + surgical_copy_trend + infer_v9 +
-guardrails). Plain eager PyTorch only: nothing but `torch` and `numpy`, CPU or GPU, any OS.
+One self-contained file: `torch` and `numpy` only, CPU or GPU, any OS, no custom kernels, no `torch.compile`, no CUDA
+graphs. It reproduces the research code (src/15_basin_tiny: model_v9, surgical_copy_trend, infer_v9, plus the guard of
+src/05_model_training/guardrails.py) bit for bit and runs it with far fewer kernel launches (see OPTIMIZATION_LOG.md).
 
-The rule for every change to this file: the forecasts stay bit-identical to the research code
-(see parity.py). Speed comes from doing the same arithmetic with fewer, cheaper operations.
+    model = load_model("champion_v13_v11a_safeq.pt", torch.device("cuda"))
+    quantiles = forecast_one(model, device, context, covariates)   # (9, 112): quantiles 0.1 ... 0.9, next 112 steps
+
+`context` is a float32 vector (NaN = missing), `covariates` a (K, L) float32 array on the same time axis or None.
+A request runs as the mirror pair [+x, -x]; contexts of up to 128 steps also run on a 2x linearly upsampled context
+(two more model calls) and the two forecasts are blended; the result is bounded by the history (`guard`).
+
+The rule for every change to this file: the forecasts stay bit-identical to the research code (parity.py, fuzz.py).
+Speed comes from doing the same arithmetic with fewer, cheaper operations. Not thread safe: use one model object per thread.
 """
 
 import math
@@ -64,23 +72,77 @@ DENSE_QUANTILES_41 = (
 )
 
 
-EVAL_Q9_IDX_41 = (
-    4,
-    8,
-    12,
-    16,
-    20,
-    24,
-    28,
-    32,
-    36,
-)
-
-
 REACH = 1.0
 
 
 HOLD = 32
+
+
+@dataclass(frozen=True)
+class BasinTinyConfig:
+    patch_size: int = (
+        32  # 32 (4 fut patches -> 128 sliced to 112) or 16 (7 fut patches = 112 exact!)
+    )
+    horizon: int = 112
+    max_context_patches: int = 64  # 64 for p=32 (2048 steps), 128 for p=16 (2048 steps)
+    d_model: int = 384
+    num_heads: int = 6  # head_dim = 64
+    d_ff: int = 992
+    num_layers: int = 12
+    group_every: int = 2  # 6 Causal SeriesPhase cross-variate layers!
+    rope_partial_factor: float = (
+        0.5  # 50% Partial RoPE (32 rotated, 32 unrotated — Timestral's secret weapon!)
+    )
+    rope_theta: float = 10000.0
+    logn_ref_time: float = 64.0  # 64 for p=32, 128 for p=16
+    norm_eps: float = 1e-6
+    dropout: float = 0.05
+    quantiles: tuple[float, ...] = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
+    dense_quantiles: tuple[float, ...] = DENSE_QUANTILES_41
+    use_surgical_copy: bool = True
+    analog_dropout: float = 0.50
+    use_causal_conv_stem: bool = False
+    use_causal_cov_alarm: bool = False
+    use_quad_trend: bool = False
+    safe_quad_trend: bool = False
+    use_self_bias: bool = False
+    use_logv_self_bias: bool = False
+    self_bias_floor: float = 0.0
+    use_calm_cov_gate: bool = False
+    use_last_patch_skip: bool = False
+    use_sink_token: bool = False
+    use_enc_only_group: bool = False
+    use_dec_cov_iso: bool = False
+    apply_v1_self: bool = False
+    anchor_init_bias: float = 0.6
+
+    def check_supported(self):
+        """This file implements the configuration of the released checkpoint only."""
+        unsupported = [
+            name
+            for name in (
+                "use_causal_conv_stem",
+                "use_causal_cov_alarm",
+                "use_self_bias",
+                "use_logv_self_bias",
+                "use_calm_cov_gate",
+                "use_last_patch_skip",
+                "use_sink_token",
+                "use_enc_only_group",
+                "use_dec_cov_iso",
+            )
+            if getattr(self, name)
+        ]
+        if unsupported or not (
+            self.use_surgical_copy and self.safe_quad_trend and self.apply_v1_self
+        ):
+            raise NotImplementedError(
+                f"basin_tiny_pytorch implements the Basin-Tiny configuration only (unsupported: {unsupported})"
+            )
+
+    @property
+    def output_patches(self) -> int:
+        return (self.horizon + self.patch_size - 1) // self.patch_size
 
 
 class _Cache(dict):
@@ -116,7 +178,6 @@ class ResidualMLP(nn.Module):
         self.fc1 = nn.Linear(in_dim, hidden_dim)
         self.fc2 = nn.Linear(hidden_dim, out_dim)
         self.skip = nn.Linear(in_dim, out_dim)
-        self.drop = nn.Dropout(dropout)
 
     def prepare(self, ld: torch.dtype):
         """Weights and biases in the dtype the linear layers run in (autocast casts them on every call otherwise)."""
@@ -149,7 +210,6 @@ class SwiGLU(nn.Module):
         self.norm = RMSNorm(d_model)
         self.w12 = nn.Linear(d_model, 2 * d_ff, bias=False)
         self.w3 = nn.Linear(d_ff, d_model, bias=False)
-        self.drop = nn.Dropout(dropout)
 
     def prepare(self, ld: torch.dtype):
         """Weights in the dtype the linear layers run in (autocast casts them on every call otherwise)."""
@@ -166,26 +226,238 @@ class SwiGLU(nn.Module):
         return x + F.linear(gate * F.silu(up), self.w3_w)
 
 
-def _solve_3x3_sym(A: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-    """Exact zero-sync algebraic 3x3 symmetric linear solve A x = b via cofactors (0.04 ms!)."""
-    a00, a01, a02 = A[..., 0, 0], A[..., 0, 1], A[..., 0, 2]
-    a11, a12, a22 = A[..., 1, 1], A[..., 1, 2], A[..., 2, 2]
-    c00 = a11 * a22 - a12 * a12
-    c01 = a12 * a02 - a01 * a22
-    c02 = a01 * a12 - a11 * a02
-    c11 = a00 * a22 - a02 * a02
-    c12 = a01 * a02 - a00 * a12
-    c22 = a00 * a11 - a01 * a01
-    det = a00 * c00 + a01 * c01 + a02 * c02
-    ok = det.abs() > 1e-18
-    inv_det = torch.where(
-        ok, 1.0 / torch.where(ok, det, torch.ones_like(det)), torch.zeros_like(det)
-    )
-    b0, b1, b2 = b[..., 0], b[..., 1], b[..., 2]
-    x0 = (c00 * b0 + c01 * b1 + c02 * b2) * inv_det
-    x1 = (c01 * b0 + c11 * b1 + c12 * b2) * inv_det
-    x2 = (c02 * b0 + c12 * b1 + c22 * b2) * inv_det
-    return torch.stack([x0, x1, x2], dim=-1)
+class PartialRoPETimeAttention(nn.Module):
+    """Two-Stream Causal+DHF Time Attention with 50% Partial RoPE, QK-RMSNorm, Value-Residual Skip & Sigmoid Gate."""
+
+    def __init__(self, cfg: BasinTinyConfig, layer_idx: int):
+        super().__init__()
+        self.num_heads = cfg.num_heads
+        self.head_dim = cfg.d_model // cfg.num_heads
+        self.rope_dim = int(self.head_dim * cfg.rope_partial_factor)
+        assert self.rope_dim > 0 and self.rope_dim % 2 == 0  # nosec B101 - shape and argument checks during research runs
+        self.norm = RMSNorm(cfg.d_model, cfg.norm_eps)
+        self.qkv = nn.Linear(cfg.d_model, 3 * cfg.d_model, bias=False)
+        self.q_norm = RMSNorm(self.head_dim, cfg.norm_eps)
+        self.k_norm = RMSNorm(self.head_dim, cfg.norm_eps)
+        self.gate = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
+        self.out_proj = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
+        self.v_res_logit = (
+            nn.Parameter(torch.full((1, cfg.num_heads, 1, 1), -2.0))
+            if layer_idx > 0
+            else None
+        )
+
+    def prepare(self, ld: torch.dtype):
+        """Constants and weights in the dtype the layer computes in (done once, not on every call)."""
+        self.ld = ld
+        self.eps = self.norm.eps
+        self.norm_w = self.norm.weight.detach()
+        self.qkv_w = self.qkv.weight.detach().to(ld)
+        self.gate_w = self.gate.weight.detach().to(ld)
+        self.out_w = self.out_proj.weight.detach().to(ld)
+        # on GPU the qkv and gate projections read the same input: one matrix product (on CPU a merged product is
+        # not always bit-identical to the two, so CPU keeps two)
+        self.merged = ld != torch.float32
+        if self.merged:
+            self.qkvg_w = torch.cat((self.qkv_w, self.gate_w), dim=0)
+        # q and k are normalised in one go: their weights stacked as (2, 1, head_dim)
+        self.qk_w = torch.stack(
+            [self.q_norm.weight.detach(), self.k_norm.weight.detach()]
+        )[:, None, :]
+        if self.v_res_logit is not None:
+            alpha = torch.sigmoid(self.v_res_logit.detach()).to(ld)
+            self.alpha = alpha
+            self.one_minus_alpha = 1.0 - alpha
+
+    def forward(
+        self,
+        x: torch.Tensor,  # (R, S, D) float32
+        cos: torch.Tensor,  # (1, 1, S, rope_dim)
+        sin: torch.Tensor,  # (1, 1, S, rope_dim), sign of the first half flipped (see _build_two_stream_masks_and_rope)
+        attn_mask: torch.Tensor,  # (R, 1, S, S) bool (True = allowed)
+        logn_scale: torch.Tensor,  # (R, 1, S, 1)
+        v_first: torch.Tensor | None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        r, s, d = x.shape
+        nh, hd, rd = self.num_heads, self.head_dim, self.rope_dim
+        h_in = x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps) * self.norm_w
+        h_lo = h_in.to(self.ld)
+        if self.merged:
+            qg = F.linear(h_lo, self.qkvg_w)
+            qkv = qg[..., : 3 * d].view(r, s, 3, nh, hd)
+            gate = qg[..., 3 * d :]
+        else:
+            qkv = F.linear(h_lo, self.qkv_w).view(r, s, 3, nh, hd)
+            gate = F.linear(h_lo, self.gate_w)
+        # q and k together: RMSNorm per head, rounded to the linear dtype, then scaled by the weights
+        qk = qkv[:, :, :2].float()
+        qk = qk * torch.rsqrt(qk.pow(2).mean(-1, keepdim=True) + self.eps)
+        qk = qk.to(qkv.dtype) * self.qk_w
+        # partial RoPE on both: rotate-half without the minus sign (it sits in `sin`), then the unrotated rest
+        qk = qk.permute(2, 0, 3, 1, 4)  # (2, R, H, S, hd)
+        xr, xu = qk[..., :rd], qk[..., rd:]
+        h = rd // 2
+        xr_rot = torch.cat((xr[..., h:], xr[..., :h]), dim=-1)
+        qk = torch.cat(((xr * cos) + (xr_rot * sin), xu), dim=-1)
+        qk[0].mul_(logn_scale)
+        qk = qk.to(self.ld)
+        v = qkv[:, :, 2].transpose(1, 2)
+        if v_first is None:
+            v_first = v
+        elif self.v_res_logit is not None:
+            v = self.one_minus_alpha * v + self.alpha * v_first
+        attended = F.scaled_dot_product_attention(qk[0], qk[1], v, attn_mask=attn_mask)
+        attended = attended.transpose(1, 2).contiguous().view(r, s, d)
+        gated = attended * torch.sigmoid(gate)
+        return x + F.linear(gated, self.out_w), v_first
+
+
+class CausalSeriesPhaseGroupAttention(nn.Module):
+    """Causal cross-variate attention with causal prefix-scan SeriesPhase alignment.
+
+    Encoder patch `i` uses a SeriesPhase computed only from encoder patches `0..i`; a decoder token gathers the
+    SeriesPhase of its origin's last context patch. Only the configuration of the released checkpoint is kept
+    (no self bias, not encoder-only, `apply_v1_self`)."""
+
+    def __init__(self, cfg: BasinTinyConfig):
+        super().__init__()
+        self.num_heads = cfg.num_heads
+        self.head_dim = cfg.d_model // cfg.num_heads
+        self.norm = RMSNorm(cfg.d_model, cfg.norm_eps)
+        self.qkv = nn.Linear(cfg.d_model, 3 * cfg.d_model, bias=False)
+        self.q_norm = RMSNorm(self.head_dim, cfg.norm_eps)
+        self.k_norm = RMSNorm(self.head_dim, cfg.norm_eps)
+        self.gate = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
+        self.out_proj = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
+        self.signal = nn.Parameter(torch.zeros(cfg.num_heads, cfg.d_model))
+        self.eps = cfg.norm_eps
+        half = self.head_dim // 2
+        turned = torch.ones(half, dtype=torch.bool)
+        turned[0::2] = False
+        self.register_buffer("turned", turned, persistent=False)
+
+    def prepare(self, ld: torch.dtype):
+        """Weights and constants in the dtype the layer computes in (done once, not on every call)."""
+        self.ld = ld
+        self.norm_w = self.norm.weight.detach()
+        self.qkv_w = self.qkv.weight.detach().to(ld)
+        self.gate_w = self.gate.weight.detach().to(ld)
+        self.out_w = self.out_proj.weight.detach().to(ld)
+        self.merged = ld != torch.float32
+        if self.merged:
+            self.qkvg_w = torch.cat((self.qkv_w, self.gate_w), dim=0)
+        self.qk_w = torch.stack(
+            [self.q_norm.weight.detach(), self.k_norm.weight.detach()]
+        )[:, None, :]
+        self.signal32 = self.signal.detach().float()
+        # pairs that are not turned keep cos = 1, sin = 0
+        self.fill = torch.tensor([1.0, 0.0], device=self.turned.device).view(
+            2, 1, 1, 1, 1, 1
+        )
+
+    def _phase(self, x: torch.Tensor, grp) -> tuple[torch.Tensor, torch.Tensor]:
+        """Causal (cos, sin) of shape (B, S, H, V, head_dim), float32, with no future leakage.
+
+        The real and the imaginary part are carried in one stacked tensor (sin with its sign flipped: negation is
+        exact through products and running sums)."""
+        x_enc = x[:, :, : grp.n_enc, :]
+        rms = torch.rsqrt(x_enc.pow(2).mean(-1, keepdim=True) + self.eps)
+        with torch.autocast(device_type=x.device.type, enabled=False):  # float32 einsum
+            u = torch.einsum(
+                "bvnd,hd->bvnh", x_enc * rms, self.signal32
+            )  # (B, V, N, H)
+        u = u * grp.m
+        ri = (u[None, ..., None] * grp.cs).cumsum(
+            dim=3
+        ) / grp.cnt  # (2, B, V, N, H, 32)
+        ri[0] += 1.0
+        sq = ri * ri
+        r2 = sq[0] + sq[1]
+        inv = torch.rsqrt(r2.clamp_min(1e-12))
+        ci = ri * inv
+        cond = torch.stack(((r2 > 0) & self.turned, self.turned.expand_as(r2)))
+        ci = torch.where(cond, ci, self.fill)
+        full = ci.index_select(3, grp.full_idx).permute(0, 1, 3, 4, 2, 5)
+        full = torch.cat((full, full), dim=-1)  # (2, B, S, H, V, head_dim)
+        return full[0], full[1]
+
+    def forward_v1(self, x: torch.Tensor) -> torch.Tensor:
+        """A single variate: only the gated value projection (`apply_v1_self`)."""
+        b, v, s, d = x.shape
+        xs = x.permute(0, 2, 1, 3).contiguous()
+        h_in = self.norm(xs)
+        val = self.qkv(h_in).view(b, s, 1, 3, d)[..., 2, :]
+        gated = val * torch.sigmoid(self.gate(h_in))
+        return (xs + self.out_proj(gated)).permute(0, 2, 1, 3).contiguous()
+
+    def forward(self, x: torch.Tensor, grp) -> torch.Tensor:
+        b, v, s, d = x.shape  # x: (B, V, S, D) float32, V > 1
+        nh, hd = self.num_heads, self.head_dim
+        cos, sin = self._phase(x, grp)
+        xs = x.permute(0, 2, 1, 3).contiguous()  # (B, S, V, D)
+        h_in = (
+            xs * torch.rsqrt(xs.pow(2).mean(-1, keepdim=True) + self.eps) * self.norm_w
+        )
+        h_lo = h_in.to(self.ld)
+        if self.merged:
+            qg = F.linear(h_lo, self.qkvg_w)
+            qkv = qg[..., : 3 * d].view(b, s, v, 3, nh, hd)
+            gate = qg[..., 3 * d :]
+        else:
+            qkv = F.linear(h_lo, self.qkv_w).view(b, s, v, 3, nh, hd)
+            gate = F.linear(h_lo, self.gate_w)
+        qk = qkv[:, :, :, :2].float()  # q and k together
+        qk = qk * torch.rsqrt(qk.pow(2).mean(-1, keepdim=True) + self.eps)
+        qk = (qk.to(qkv.dtype) * self.qk_w).permute(
+            3, 0, 1, 4, 2, 5
+        )  # (2, B, S, H, V, hd)
+        half = hd // 2
+        qk = (qk * cos) + (torch.cat((-qk[..., half:], qk[..., :half]), dim=-1) * sin)
+        qk = qk.reshape(2, b * s, nh, v, hd).to(self.ld)
+        val = qkv[:, :, :, 2].permute(0, 1, 3, 2, 4).reshape(b * s, nh, v, hd)
+        attended = F.scaled_dot_product_attention(
+            qk[0], qk[1], val, attn_mask=grp.vmask
+        )
+        attended = (
+            attended.reshape(b, s, nh, v, hd)
+            .permute(0, 1, 3, 2, 4)
+            .contiguous()
+            .view(b, s, v, d)
+        )
+        gated = attended * torch.sigmoid(gate)
+        return (xs + F.linear(gated, self.out_w)).permute(0, 2, 1, 3).contiguous()
+
+
+class BasinTinyBlock(nn.Module):
+    def __init__(self, cfg: BasinTinyConfig, layer_idx: int):
+        super().__init__()
+        self.time_attn = PartialRoPETimeAttention(cfg, layer_idx)
+        # When enc_only_group=True, place GroupAttn on layers 0, 2, 4, 6, 8, 10 so ALL 6 group layers
+        # feed into subsequent TimeAttn layers (zero wasted GroupAttn on final layer 11!).
+        if cfg.use_enc_only_group:
+            self.has_group = cfg.group_every > 0 and (layer_idx % cfg.group_every == 0)
+        else:
+            self.has_group = cfg.group_every > 0 and (
+                (layer_idx + 1) % cfg.group_every == 0
+            )
+        self.group_attn = (
+            CausalSeriesPhaseGroupAttention(cfg) if self.has_group else None
+        )
+        self.ffn = SwiGLU(cfg.d_model, cfg.d_ff, cfg.dropout)
+
+    def forward(self, x, cos, sin, time_mask, logn_scale, v_first, grp):
+        b, v, s, d = x.shape
+        flat, v_first = self.time_attn.forward(
+            x.view(b * v, s, d), cos, sin, time_mask, logn_scale, v_first
+        )
+        x = flat.view(b, v, s, d)
+        if self.group_attn is not None:
+            x = (
+                self.group_attn.forward(x, grp)
+                if v > 1
+                else self.group_attn.forward_v1(x)
+            )
+        return self.ffn.forward(x), v_first
 
 
 class SurgicalCopyTrend(nn.Module):
@@ -288,7 +560,6 @@ class SurgicalCopyTrend(nn.Module):
         )
         self.mix_logits = nn.Linear(hidden, self.n_cands * p)
         self.narrow_gate = nn.Linear(hidden, p)
-        self.reset_gates()
         self._tc = _Cache()  # trend constants per context length
         self._wc = _Cache(24)  # pattern-lookup constants per context length
         self._tk: dict = {}  # mixing constants per device
@@ -307,21 +578,6 @@ class SurgicalCopyTrend(nn.Module):
         ):
             setattr(self, f"w_{name}", lin.weight.detach().to(ld))
             setattr(self, f"b_{name}", lin.bias.detach().to(ld))
-
-    def reset_gates(self):
-        p = self.patch
-        nn.init.zeros_(self.mix_logits.weight)
-        nn.init.zeros_(self.narrow_gate.weight)
-        with torch.no_grad():
-            init_b = torch.tensor(
-                [4.6]
-                + [-1.6] * self.n_u_rel
-                + [-2.8] * self.n_u_abs
-                + [-1.8] * self.n_mv
-                + [-2.0] * self.n_tr
-            ).repeat_interleave(p)
-            self.mix_logits.bias.copy_(init_b)
-            self.narrow_gate.bias.fill_(-4.5)
 
     def _wconsts(self, steps: int, device: torch.device) -> SimpleNamespace:
         """Index tensors and constants of the pattern lookup that depend only on the number of context steps."""
@@ -1218,367 +1474,37 @@ class SurgicalCopyTrend(nn.Module):
         return torch.cat((fused_z, base_z_q[:, 1:]), dim=1)
 
 
-@dataclass(frozen=True)
-class BasinTinyConfig:
-    patch_size: int = (
-        32  # 32 (4 fut patches -> 128 sliced to 112) or 16 (7 fut patches = 112 exact!)
-    )
-    horizon: int = 112
-    max_context_patches: int = 64  # 64 for p=32 (2048 steps), 128 for p=16 (2048 steps)
-    d_model: int = 384
-    num_heads: int = 6  # head_dim = 64
-    d_ff: int = 992
-    num_layers: int = 12
-    group_every: int = 2  # 6 Causal SeriesPhase cross-variate layers!
-    rope_partial_factor: float = (
-        0.5  # 50% Partial RoPE (32 rotated, 32 unrotated — Timestral's secret weapon!)
-    )
-    rope_theta: float = 10000.0
-    logn_ref_time: float = 64.0  # 64 for p=32, 128 for p=16
-    norm_eps: float = 1e-6
-    dropout: float = 0.05
-    quantiles: tuple[float, ...] = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
-    dense_quantiles: tuple[float, ...] = DENSE_QUANTILES_41
-    use_surgical_copy: bool = True
-    analog_dropout: float = 0.50
-    use_causal_conv_stem: bool = False
-    use_causal_cov_alarm: bool = False
-    use_quad_trend: bool = False
-    safe_quad_trend: bool = False
-    use_self_bias: bool = False
-    use_logv_self_bias: bool = False
-    self_bias_floor: float = 0.0
-    use_calm_cov_gate: bool = False
-    use_last_patch_skip: bool = False
-    use_sink_token: bool = False
-    use_enc_only_group: bool = False
-    use_dec_cov_iso: bool = False
-    apply_v1_self: bool = False
-    anchor_init_bias: float = 0.6
-
-    @property
-    def output_patches(self) -> int:
-        return (self.horizon + self.patch_size - 1) // self.patch_size
-
-
-def _apply_partial_rope(
-    x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor, rope_dim: int
-) -> torch.Tensor:
-    """Apply RoPE ONLY to the first `rope_dim` channels of head_dim; leave remaining channels unrotated!"""
-    xr, xu = x[..., :rope_dim], x[..., rope_dim:]
-    h = rope_dim // 2
-    xr_rot = torch.cat((-xr[..., h:], xr[..., :h]), dim=-1)
-    xr = (xr * cos) + (xr_rot * sin)
-    return torch.cat((xr, xu), dim=-1)
-
-
-class PartialRoPETimeAttention(nn.Module):
-    """Two-Stream Causal+DHF Time Attention with 50% Partial RoPE, QK-RMSNorm, Value-Residual Skip & Sigmoid Gate."""
-
-    def __init__(self, cfg: BasinTinyConfig, layer_idx: int):
-        super().__init__()
-        self.num_heads = cfg.num_heads
-        self.head_dim = cfg.d_model // cfg.num_heads
-        self.rope_dim = int(self.head_dim * cfg.rope_partial_factor)
-        assert self.rope_dim > 0 and self.rope_dim % 2 == 0  # nosec B101 - shape and argument checks during research runs
-        self.norm = RMSNorm(cfg.d_model, cfg.norm_eps)
-        self.qkv = nn.Linear(cfg.d_model, 3 * cfg.d_model, bias=False)
-        self.q_norm = RMSNorm(self.head_dim, cfg.norm_eps)
-        self.k_norm = RMSNorm(self.head_dim, cfg.norm_eps)
-        self.gate = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
-        self.out_proj = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
-        self.drop = nn.Dropout(cfg.dropout)
-        self.v_res_logit = (
-            nn.Parameter(torch.full((1, cfg.num_heads, 1, 1), -2.0))
-            if layer_idx > 0
-            else None
-        )
-
-    def prepare(self, ld: torch.dtype):
-        """Constants and weights in the dtype the layer computes in (done once, not on every call)."""
-        self.ld = ld
-        self.eps = self.norm.eps
-        self.norm_w = self.norm.weight.detach()
-        self.qkv_w = self.qkv.weight.detach().to(ld)
-        self.gate_w = self.gate.weight.detach().to(ld)
-        self.out_w = self.out_proj.weight.detach().to(ld)
-        # on GPU the qkv and gate projections read the same input: one matrix product (on CPU a merged product is
-        # not always bit-identical to the two, so CPU keeps two)
-        self.merged = ld != torch.float32
-        if self.merged:
-            self.qkvg_w = torch.cat((self.qkv_w, self.gate_w), dim=0)
-        # q and k are normalised in one go: their weights stacked as (2, 1, head_dim)
-        self.qk_w = torch.stack(
-            [self.q_norm.weight.detach(), self.k_norm.weight.detach()]
-        )[:, None, :]
-        if self.v_res_logit is not None:
-            alpha = torch.sigmoid(self.v_res_logit.detach()).to(ld)
-            self.alpha = alpha
-            self.one_minus_alpha = 1.0 - alpha
-
-    def forward(
-        self,
-        x: torch.Tensor,  # (R, S, D) float32
-        cos: torch.Tensor,  # (1, 1, S, rope_dim)
-        sin: torch.Tensor,  # (1, 1, S, rope_dim), sign of the first half flipped (see _build_two_stream_masks_and_rope)
-        attn_mask: torch.Tensor,  # (R, 1, S, S) bool (True = allowed)
-        logn_scale: torch.Tensor,  # (R, 1, S, 1)
-        v_first: torch.Tensor | None,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        r, s, d = x.shape
-        nh, hd, rd = self.num_heads, self.head_dim, self.rope_dim
-        h_in = x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps) * self.norm_w
-        h_lo = h_in.to(self.ld)
-        if self.merged:
-            qg = F.linear(h_lo, self.qkvg_w)
-            qkv = qg[..., : 3 * d].view(r, s, 3, nh, hd)
-            gate = qg[..., 3 * d :]
-        else:
-            qkv = F.linear(h_lo, self.qkv_w).view(r, s, 3, nh, hd)
-            gate = F.linear(h_lo, self.gate_w)
-        # q and k together: RMSNorm per head, rounded to the linear dtype, then scaled by the weights
-        qk = qkv[:, :, :2].float()
-        qk = qk * torch.rsqrt(qk.pow(2).mean(-1, keepdim=True) + self.eps)
-        qk = qk.to(qkv.dtype) * self.qk_w
-        # partial RoPE on both: rotate-half without the minus sign (it sits in `sin`), then the unrotated rest
-        qk = qk.permute(2, 0, 3, 1, 4)  # (2, R, H, S, hd)
-        xr, xu = qk[..., :rd], qk[..., rd:]
-        h = rd // 2
-        xr_rot = torch.cat((xr[..., h:], xr[..., :h]), dim=-1)
-        qk = torch.cat(((xr * cos) + (xr_rot * sin), xu), dim=-1)
-        qk[0].mul_(logn_scale)
-        qk = qk.to(self.ld)
-        v = qkv[:, :, 2].transpose(1, 2)
-        if v_first is None:
-            v_first = v
-        elif self.v_res_logit is not None:
-            v = self.one_minus_alpha * v + self.alpha * v_first
-        attended = F.scaled_dot_product_attention(qk[0], qk[1], v, attn_mask=attn_mask)
-        attended = attended.transpose(1, 2).contiguous().view(r, s, d)
-        gated = attended * torch.sigmoid(gate)
-        return x + F.linear(gated, self.out_w), v_first
-
-
-class CausalSeriesPhaseGroupAttention(nn.Module):
-    """Causal cross-variate attention with causal prefix-scan SeriesPhase alignment.
-
-    Encoder patch `i` uses a SeriesPhase computed only from encoder patches `0..i`; a decoder token gathers the
-    SeriesPhase of its origin's last context patch. Only the configuration of the released checkpoint is kept
-    (no self bias, not encoder-only, `apply_v1_self`)."""
-
-    def __init__(self, cfg: BasinTinyConfig):
-        super().__init__()
-        self.num_heads = cfg.num_heads
-        self.head_dim = cfg.d_model // cfg.num_heads
-        self.norm = RMSNorm(cfg.d_model, cfg.norm_eps)
-        self.qkv = nn.Linear(cfg.d_model, 3 * cfg.d_model, bias=False)
-        self.q_norm = RMSNorm(self.head_dim, cfg.norm_eps)
-        self.k_norm = RMSNorm(self.head_dim, cfg.norm_eps)
-        self.gate = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
-        self.out_proj = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
-        self.signal = nn.Parameter(torch.zeros(cfg.num_heads, cfg.d_model))
-        self.eps = cfg.norm_eps
-        half = self.head_dim // 2
-        turned = torch.ones(half, dtype=torch.bool)
-        turned[0::2] = False
-        self.register_buffer("turned", turned, persistent=False)
-
-    def prepare(self, ld: torch.dtype):
-        """Weights and constants in the dtype the layer computes in (done once, not on every call)."""
-        self.ld = ld
-        self.norm_w = self.norm.weight.detach()
-        self.qkv_w = self.qkv.weight.detach().to(ld)
-        self.gate_w = self.gate.weight.detach().to(ld)
-        self.out_w = self.out_proj.weight.detach().to(ld)
-        self.merged = ld != torch.float32
-        if self.merged:
-            self.qkvg_w = torch.cat((self.qkv_w, self.gate_w), dim=0)
-        self.qk_w = torch.stack(
-            [self.q_norm.weight.detach(), self.k_norm.weight.detach()]
-        )[:, None, :]
-        self.signal32 = self.signal.detach().float()
-        # pairs that are not turned keep cos = 1, sin = 0
-        self.fill = torch.tensor([1.0, 0.0], device=self.turned.device).view(
-            2, 1, 1, 1, 1, 1
-        )
-
-    def _phase(self, x: torch.Tensor, grp) -> tuple[torch.Tensor, torch.Tensor]:
-        """Causal (cos, sin) of shape (B, S, H, V, head_dim), float32, with no future leakage.
-
-        The real and the imaginary part are carried in one stacked tensor (sin with its sign flipped: negation is
-        exact through products and running sums)."""
-        x_enc = x[:, :, : grp.n_enc, :]
-        rms = torch.rsqrt(x_enc.pow(2).mean(-1, keepdim=True) + self.eps)
-        with torch.autocast(device_type=x.device.type, enabled=False):  # float32 einsum
-            u = torch.einsum(
-                "bvnd,hd->bvnh", x_enc * rms, self.signal32
-            )  # (B, V, N, H)
-        u = u * grp.m
-        ri = (u[None, ..., None] * grp.cs).cumsum(
-            dim=3
-        ) / grp.cnt  # (2, B, V, N, H, 32)
-        ri[0] += 1.0
-        sq = ri * ri
-        r2 = sq[0] + sq[1]
-        inv = torch.rsqrt(r2.clamp_min(1e-12))
-        ci = ri * inv
-        cond = torch.stack(((r2 > 0) & self.turned, self.turned.expand_as(r2)))
-        ci = torch.where(cond, ci, self.fill)
-        full = ci.index_select(3, grp.full_idx).permute(0, 1, 3, 4, 2, 5)
-        full = torch.cat((full, full), dim=-1)  # (2, B, S, H, V, head_dim)
-        return full[0], full[1]
-
-    def forward_v1(self, x: torch.Tensor) -> torch.Tensor:
-        """A single variate: only the gated value projection (`apply_v1_self`)."""
-        b, v, s, d = x.shape
-        xs = x.permute(0, 2, 1, 3).contiguous()
-        h_in = self.norm(xs)
-        val = self.qkv(h_in).view(b, s, 1, 3, d)[..., 2, :]
-        gated = val * torch.sigmoid(self.gate(h_in))
-        return (xs + self.out_proj(gated)).permute(0, 2, 1, 3).contiguous()
-
-    def forward(self, x: torch.Tensor, grp) -> torch.Tensor:
-        b, v, s, d = x.shape  # x: (B, V, S, D) float32, V > 1
-        nh, hd = self.num_heads, self.head_dim
-        cos, sin = self._phase(x, grp)
-        xs = x.permute(0, 2, 1, 3).contiguous()  # (B, S, V, D)
-        h_in = (
-            xs * torch.rsqrt(xs.pow(2).mean(-1, keepdim=True) + self.eps) * self.norm_w
-        )
-        h_lo = h_in.to(self.ld)
-        if self.merged:
-            qg = F.linear(h_lo, self.qkvg_w)
-            qkv = qg[..., : 3 * d].view(b, s, v, 3, nh, hd)
-            gate = qg[..., 3 * d :]
-        else:
-            qkv = F.linear(h_lo, self.qkv_w).view(b, s, v, 3, nh, hd)
-            gate = F.linear(h_lo, self.gate_w)
-        qk = qkv[:, :, :, :2].float()  # q and k together
-        qk = qk * torch.rsqrt(qk.pow(2).mean(-1, keepdim=True) + self.eps)
-        qk = (qk.to(qkv.dtype) * self.qk_w).permute(
-            3, 0, 1, 4, 2, 5
-        )  # (2, B, S, H, V, hd)
-        half = hd // 2
-        qk = (qk * cos) + (torch.cat((-qk[..., half:], qk[..., :half]), dim=-1) * sin)
-        qk = qk.reshape(2, b * s, nh, v, hd).to(self.ld)
-        val = qkv[:, :, :, 2].permute(0, 1, 3, 2, 4).reshape(b * s, nh, v, hd)
-        attended = F.scaled_dot_product_attention(
-            qk[0], qk[1], val, attn_mask=grp.vmask
-        )
-        attended = (
-            attended.reshape(b, s, nh, v, hd)
-            .permute(0, 1, 3, 2, 4)
-            .contiguous()
-            .view(b, s, v, d)
-        )
-        gated = attended * torch.sigmoid(gate)
-        return (xs + F.linear(gated, self.out_w)).permute(0, 2, 1, 3).contiguous()
-
-
-class BasinTinyBlock(nn.Module):
-    def __init__(self, cfg: BasinTinyConfig, layer_idx: int):
-        super().__init__()
-        self.time_attn = PartialRoPETimeAttention(cfg, layer_idx)
-        # When enc_only_group=True, place GroupAttn on layers 0, 2, 4, 6, 8, 10 so ALL 6 group layers
-        # feed into subsequent TimeAttn layers (zero wasted GroupAttn on final layer 11!).
-        if cfg.use_enc_only_group:
-            self.has_group = cfg.group_every > 0 and (layer_idx % cfg.group_every == 0)
-        else:
-            self.has_group = cfg.group_every > 0 and (
-                (layer_idx + 1) % cfg.group_every == 0
-            )
-        self.group_attn = (
-            CausalSeriesPhaseGroupAttention(cfg) if self.has_group else None
-        )
-        self.ffn = SwiGLU(cfg.d_model, cfg.d_ff, cfg.dropout)
-
-    def forward(self, x, cos, sin, time_mask, logn_scale, v_first, grp):
-        b, v, s, d = x.shape
-        flat, v_first = self.time_attn.forward(
-            x.view(b * v, s, d), cos, sin, time_mask, logn_scale, v_first
-        )
-        x = flat.view(b, v, s, d)
-        if self.group_attn is not None:
-            x = (
-                self.group_attn.forward(x, grp)
-                if v > 1
-                else self.group_attn.forward_v1(x)
-            )
-        return self.ffn.forward(x), v_first
-
-
 class BasinTiny(nn.Module):
     def __init__(self, cfg: BasinTinyConfig = BasinTinyConfig()):
         super().__init__()
+        cfg.check_supported()
         self.cfg = cfg
         p = cfg.patch_size
         self.n_out_patches = cfg.output_patches
-        self.conv_stem = None
-        if cfg.use_causal_conv_stem:
-            # Strictly causal left-padded Conv1d over [val_causal, diff_causal, val_local] -> 0.00e+00 leakage!
-            self.conv_stem = nn.ModuleDict(
-                {
-                    "k3": nn.Conv1d(3, 6, kernel_size=3, padding=0),
-                    "k7": nn.Conv1d(3, 6, kernel_size=7, padding=0),
-                    "proj": nn.Conv1d(12, 3, kernel_size=1),
-                }
-            )
-        n_frame = 8 if cfg.use_causal_cov_alarm else 5
-        in_ch = 7 if cfg.use_causal_conv_stem else 4
-        in_dim = in_ch * p + n_frame
-        self.patch_embed = ResidualMLP(
-            in_dim, 2 * cfg.d_model, cfg.d_model, cfg.dropout
-        )
+        n_frame = 5
+        self.patch_embed = ResidualMLP(4 * p + n_frame, 2 * cfg.d_model, cfg.d_model)
         self.role_embed = nn.Embedding(2, cfg.d_model)
-        # Future query embeddings (one per lead patch 0..n_out_patches-1) + causal origin summary projection
-        self.future_queries = nn.Parameter(
-            torch.randn(self.n_out_patches, cfg.d_model) * 0.02
-        )
-        self.origin_stats_proj = ResidualMLP(
-            n_frame, cfg.d_model, cfg.d_model, cfg.dropout
-        )
-        self.last_patch_proj = (
-            nn.Linear(cfg.d_model, cfg.d_model, bias=False)
-            if cfg.use_last_patch_skip
-            else None
-        )
-        self.sink_token = (
-            nn.Parameter(torch.randn(1, 1, 1, cfg.d_model) * 0.02)
-            if cfg.use_sink_token
-            else None
-        )
-
+        # forecast queries (one per output patch) and the projection of the origin's frame statistics
+        self.future_queries = nn.Parameter(torch.zeros(self.n_out_patches, cfg.d_model))
+        self.origin_stats_proj = ResidualMLP(n_frame, cfg.d_model, cfg.d_model)
         self.blocks = nn.ModuleList(
             [BasinTinyBlock(cfg, i) for i in range(cfg.num_layers)]
         )
         self.final_norm = RMSNorm(cfg.d_model, cfg.norm_eps)
 
-        self.num_quantiles = len(cfg.quantiles)
-        self.median_idx = cfg.quantiles.index(0.5)
         self.num_dense_q = len(cfg.dense_quantiles)
         self.dense_med_idx = cfg.dense_quantiles.index(0.5)
 
-        # Output per future step: [g_anchor(1), delta_z(1), 40 monotone quantile increment logits] = 42
+        # per future step: [g_anchor, delta_z, 40 monotone quantile increment logits] = 42 outputs
         n_per_step = 2 + (self.num_dense_q - 1)
-        self.head = ResidualMLP(
-            cfg.d_model, 2 * cfg.d_model, p * n_per_step, cfg.dropout
-        )
+        self.head = ResidualMLP(cfg.d_model, 2 * cfg.d_model, p * n_per_step)
 
-        # Chronos-3 exact Gaussian ndtri quantile increment spacing / ln(2) -> exact N(0, 1) fan-out at step 0!
+        # Gaussian quantile spacing (ndtri / ln 2) of the 41 dense levels
         d_levels = torch.tensor(cfg.dense_quantiles, dtype=torch.float64)
         gaps = torch.special.ndtri(d_levels).diff() / math.log(2.0)
         dm = self.dense_med_idx
-        self.register_buffer(
-            "levels", torch.tensor(cfg.quantiles, dtype=torch.float32), persistent=False
-        )
-        self.register_buffer("dense_levels", d_levels.float(), persistent=False)
         self.register_buffer("down_w", gaps[:dm].float(), persistent=False)
         self.register_buffer("up_w", gaps[dm:].float(), persistent=False)
-        self.register_buffer(
-            "eval_q_idx",
-            torch.tensor(EVAL_Q9_IDX_41, dtype=torch.long),
-            persistent=False,
-        )
 
         head_dim = cfg.d_model // cfg.num_heads
         rope_dim = int(head_dim * cfg.rope_partial_factor)
@@ -1593,20 +1519,14 @@ class BasinTiny(nn.Module):
         )
         self.register_buffer("phase_speeds", phase_speeds, persistent=False)
 
-        self.surgical_copy = (
-            SurgicalCopyTrend(
-                cfg.d_model,
-                horizon=cfg.horizon,
-                n_quantiles=self.num_dense_q,
-                median_idx=self.dense_med_idx,
-                analog_dropout=cfg.analog_dropout,
-                use_quad_trend=cfg.use_quad_trend,
-                safe_quad_trend=cfg.safe_quad_trend,
-            )
-            if cfg.use_surgical_copy
-            else None
+        self.surgical_copy = SurgicalCopyTrend(
+            cfg.d_model,
+            horizon=cfg.horizon,
+            n_quantiles=self.num_dense_q,
+            median_idx=self.dense_med_idx,
+            use_quad_trend=cfg.use_quad_trend,
+            safe_quad_trend=cfg.safe_quad_trend,
         )
-        self._init_weights()
 
     def prepare(self, device: torch.device, use_bf16: bool = True):
         """Inference set-up after the weights are loaded: weights and constants in the dtype each layer computes in."""
@@ -1729,33 +1649,6 @@ class BasinTiny(nn.Module):
         self._statics[key] = st
         return st
 
-    def _init_weights(self):
-        scale_res = 0.02 / math.sqrt(2 * self.cfg.num_layers)
-        for name, m in self.named_modules():
-            if isinstance(m, nn.Linear):
-                if name.endswith(("out_proj", "w3")):
-                    nn.init.normal_(m.weight, std=scale_res)
-                else:
-                    nn.init.normal_(m.weight, std=0.02)
-                if m.bias is not None:
-                    nn.init.zeros_(m.bias)
-            elif isinstance(m, nn.Embedding):
-                nn.init.normal_(m.weight, std=0.02)
-        # Small head init so step 0 starts cleanly near anchored z_last with calibrated N(0, 1) quantiles!
-        nn.init.normal_(self.head.fc2.weight, std=1e-3)
-        nn.init.zeros_(self.head.fc2.bias)
-        nn.init.normal_(self.head.skip.weight, std=1e-3)
-        nn.init.zeros_(self.head.skip.bias)
-        with torch.no_grad():
-            # Initialize g_anchor bias (default +0.6; V9.4-PRO +2.2 -> strong level continuity, zero plateau collapse!)
-            n_per_step = 2 + (self.num_dense_q - 1)
-            self.head.fc2.bias.view(self.cfg.patch_size, n_per_step)[:, 0].fill_(
-                self.cfg.anchor_init_bias
-            )
-        if self.surgical_copy is not None:
-            self.surgical_copy.reset_gates()
-
-    @torch.no_grad()
     def _compute_causal_patch_features(self, context: torch.Tensor):
         """Strictly causal float64 per-patch statistics and odd-symmetric features of the context."""
         cfg = self.cfg

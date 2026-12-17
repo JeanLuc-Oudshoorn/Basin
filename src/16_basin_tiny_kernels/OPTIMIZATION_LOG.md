@@ -153,3 +153,20 @@ over all samples; paired A/B against the previous commit where a change is judge
   sets run as one batch of twice the rows (about 45 kernels fewer); shorter contexts call it twice, as before.
 * GPU, paired A/B against commit 10, 8 passes: ratio 0.978 (per pass 0.974 to 0.986); unit replay of
   `_compute_unchoked_trends` identical on 266/266 (GPU) and 156/156 (CPU) calls; parity on GPU and CPU 260/260 and 64/64.
+
+### 12. Per-shape constant caches bounded (kept: no speed change, bounded memory)
+
+* The caches of the per-shape constants (rotary tables, masks, gather indices, trend and window constants) grew with every
+  new context length a long-running service sees. They are now bounded (48 entries per cache, oldest dropped first); a
+  shape that is dropped is rebuilt on its next use.
+* Forecasts unchanged: parity 260/260 and 64/64 on GPU and CPU.
+
+### 13. Dead code of the research model removed (kept: no speed change)
+
+* The single file kept the whole research model definition although the released checkpoint uses one configuration: causal
+  convolution stem, sink token, last-patch skip, self-bias, calm and alarm gates, encoder-only group attention and the
+  weight initialisation were never executed. They are removed (100 lines) and `BasinTinyConfig.check_supported()` raises
+  `NotImplementedError` for a configuration this file does not implement, instead of silently computing something else.
+  The module order is now configuration, layers, copy/trend head, model, pipeline.
+* Forecasts unchanged: parity 260/260 and 64/64 on GPU and CPU, fuzz 600/600 (GPU, seed 21) and edge cases identical
+  (GPU).

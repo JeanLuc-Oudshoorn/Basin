@@ -4,14 +4,36 @@ Pure-PyTorch inference code for Basin-Tiny (`bn_v13_v11a_safeq_head`, 29.62M par
 latency without changing a single forecast value. This folder is stage 16; the research code it must reproduce is
 `src/15_basin_tiny` (model_v9, surgical_copy_trend, infer_v9) plus the guard of `src/05_model_training/guardrails.py`.
 
+```python
+import torch
+from basin_tiny_pytorch import load_model, forecast_one
+
+device = torch.device("cuda")  # or "cpu"
+model = load_model(
+    "results/basin_next/bn_v13_v11a_safeq_head/champion_v13_v11a_safeq.pt", device
+)
+quantiles = forecast_one(
+    model, device, context, covariates
+)  # (9, 112): quantiles 0.1 ... 0.9 of the next 112 steps
+```
+
+`context` is a float32 vector (NaN = missing); `covariates` is a float32 array of shape (K, L) on the same time axis, or `None`.
+
+## Files
+
 | File | What it is |
 |---|---|
-| `basin_tiny_pytorch.py` | The model and forecast pipeline in one file. Eager PyTorch only (`torch`, `numpy`), CPU or GPU. The file being optimized. |
-| `requests_set.py` | The fixed request sets: `parity` (260 requests, real and synthetic edge cases) and `bench` (120 real requests, 20 per context length). |
+| `basin_tiny_pytorch.py` | The model and the forecast pipeline in one file. Eager PyTorch only (`torch`, `numpy`), CPU or GPU. The file that was optimized. |
+| `requests_set.py` | The fixed request sets: `parity` (260 requests: real NASA and validation cases plus synthetic edge cases) and `bench` (120 real requests, 20 per context length). |
 | `make_oracle.py` | Runs the original research code on the parity set and stores its forecasts (`results/basin_tiny_kernels/oracle_<device>.npz`). |
 | `parity.py` | Compares the module with the stored forecasts, bit for bit (single requests and batched calls). |
-| `bench_latency.py` | Latency of one forecast (history in, forecast out, including transfers and the guard); A/B mode against any git revision. |
-| `OPTIMIZATION_LOG.md` | Every change tried: what it was, what it measured, and whether it was kept. |
+| `fuzz.py` | Random requests (lengths 2 to 2600, 0 to 7 covariates, gaps, scales, batches, variate masks) through the research code and the module, compared bit for bit. |
+| `edge_cases.py` | Float64 and non-contiguous arrays, 1- and 2-step contexts, all-NaN contexts, infinities, a context over the model's maximum length. |
+| `full_eval.py` | Every NASA benchmark case (4,985) and validation case (3,058), forecast by both, compared bit for bit, with the benchmark scores of both. |
+| `unit_head.py` | Replays real inputs of one function of the copy/trend head through the committed version and the working tree; localises a mismatch to one function. |
+| `bench_latency.py` | Latency of one forecast (history in, forecast out, including transfers and the guard); A/B mode against any git revision (`--ref`). |
+| `profile_stages.py` | Operations and CPU time per stage of one forecast (where the launches go). |
+| `OPTIMIZATION_LOG.md` | Every change: what it was, what it measured, whether it was kept, and what was tried and rejected. |
 
 ## The recipe being timed
 
@@ -41,7 +63,13 @@ python src/16_basin_tiny_kernels/make_oracle.py --device cpu --threads 6
 # after every change
 python src/16_basin_tiny_kernels/parity.py --device cuda --batched
 python src/16_basin_tiny_kernels/parity.py --device cpu --threads 6 --batched
-python src/16_basin_tiny_kernels/bench_latency.py --device cuda --ref HEAD   # A/B against the last commit
+python src/16_basin_tiny_kernels/unit_head.py --device cuda --ref HEAD --funcs forward   # which function, if one differs
+python src/16_basin_tiny_kernels/bench_latency.py --device cuda --ref HEAD               # A/B against the last commit
+
+# before a release
+python src/16_basin_tiny_kernels/fuzz.py --device cuda --n 1500
+python src/16_basin_tiny_kernels/edge_cases.py --device cuda
+python src/16_basin_tiny_kernels/full_eval.py --device cuda
 ```
 
 GPU numbers are launch-bound (the GPU is idle about 70% of the time), so timings are only comparable when nothing

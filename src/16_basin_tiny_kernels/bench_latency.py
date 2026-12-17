@@ -56,7 +56,16 @@ def sync(device):
         torch.cuda.synchronize()
 
 
-def time_requests(variants, reqs, device, passes: int):
+def run_one(mod, model, device, ctx, cov, plain: bool):
+    if plain:  # a single mirror-pair model call without the upsampled passes and the guard (the old `latency_2v` probe)
+        mod.predict_batch(
+            model, ctx[None, None, :], cov[None], device, upsample_max_len=0
+        )
+    else:
+        mod.forecast_one(model, device, ctx, cov)
+
+
+def time_requests(variants, reqs, device, passes: int, plain: bool = False):
     """variants: {tag: (module, model)}. Returns {tag: ms array (passes, n_req)}, interleaved A/B per request."""
     tags = list(variants)
     times = {t: np.zeros((passes, len(reqs))) for t in tags}
@@ -66,7 +75,7 @@ def time_requests(variants, reqs, device, passes: int):
             for t in order:
                 mod, model = variants[t]
                 t0 = time.perf_counter_ns()
-                mod.forecast_one(model, device, ctx, cov)
+                run_one(mod, model, device, ctx, cov, plain)
                 times[t][p, i] = (time.perf_counter_ns() - t0) / 1e6
     return times
 
@@ -143,10 +152,10 @@ def main():
     gc.freeze()
     for mod, model in variants.values():  # warm-up: every request once, untimed
         for _, ctx, cov in reqs:
-            mod.forecast_one(model, device, ctx, cov)
+            run_one(mod, model, device, ctx, cov, args.plain)
     sync(device)
     gc.disable()
-    times = time_requests(variants, reqs, device, args.passes)
+    times = time_requests(variants, reqs, device, args.passes, args.plain)
     gc.enable()
     print(
         f"device {device}, torch {torch.__version__}, {len(reqs)} requests x {args.passes} passes"
