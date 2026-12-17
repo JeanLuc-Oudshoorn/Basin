@@ -87,8 +87,16 @@ def instrument(model, mod, hook):
     """Wrap sub-modules and a few methods with push/pop region markers."""
 
     def wrap_module(m, name):
-        m.register_forward_pre_hook(lambda *_: hook.push(name))
-        m.register_forward_hook(lambda *_: hook.pop())
+        orig = m.forward
+
+        def wrapped(*a, **k):
+            hook.push(name)
+            try:
+                return orig(*a, **k)
+            finally:
+                hook.pop()
+
+        m.forward = wrapped  # the model calls .forward directly
 
     for i, blk in enumerate(model.blocks):
         wrap_module(blk.time_attn, "block.time_attn")

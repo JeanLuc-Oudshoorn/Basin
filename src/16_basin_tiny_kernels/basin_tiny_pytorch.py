@@ -1472,13 +1472,17 @@ class BasinTinyBlock(nn.Module):
 
     def forward(self, x, cos, sin, time_mask, logn_scale, v_first, grp):
         b, v, s, d = x.shape
-        flat, v_first = self.time_attn(
+        flat, v_first = self.time_attn.forward(
             x.view(b * v, s, d), cos, sin, time_mask, logn_scale, v_first
         )
         x = flat.view(b, v, s, d)
         if self.group_attn is not None:
-            x = self.group_attn(x, grp) if v > 1 else self.group_attn.forward_v1(x)
-        return self.ffn(x), v_first
+            x = (
+                self.group_attn.forward(x, grp)
+                if v > 1
+                else self.group_attn.forward_v1(x)
+            )
+        return self.ffn.forward(x), v_first
 
 
 class BasinTiny(nn.Module):
@@ -1598,7 +1602,20 @@ class BasinTiny(nn.Module):
         self.final_w = self.final_norm.weight.detach()
         self.ninf = torch.tensor(float("-inf"), dtype=self.ld, device=device)
         self._plans: dict = {}  # shape-only constants per number of context patches
+        self._kc: dict = {}  # layout-dependent constants
+        self.k = SimpleNamespace(
+            zero64=torch.zeros((), dtype=torch.float64, device=device),
+            one64=torch.ones((), dtype=torch.float64, device=device),
+            zero_long=torch.zeros((), dtype=torch.long, device=device),
+        )
         self._statics: dict = {}  # constants per (rows, variates, patches, variate mask)
+
+    def _const(self, key, make):
+        """Small constant tensors that depend on the batch layout, built once per key."""
+        v = self._kc.get(key)
+        if v is None:
+            v = self._kc[key] = make()
+        return v
 
     def _plan_for(self, n_enc: int, device: torch.device) -> SimpleNamespace:
         """Everything that depends only on the number of context patches (single forecast origin at the context end)."""
@@ -1715,14 +1732,13 @@ class BasinTiny(nn.Module):
             self.surgical_copy.reset_gates()
 
     @torch.no_grad()
-    def _compute_causal_patch_features(
-        self, context: torch.Tensor, var_mask: torch.Tensor | None = None
-    ):
-        """100% Strictly Causal Float64 (1e-12 microstrain safe!) Per-Patch Stats & Odd-Symmetric Features."""
+    def _compute_causal_patch_features(self, context: torch.Tensor):
+        """Strictly causal float64 per-patch statistics and odd-symmetric features of the context."""
         cfg = self.cfg
         p = cfg.patch_size
         b, v, l_raw = context.shape
         device = context.device
+        t = self.k
         max_len = cfg.max_context_patches * p
         if l_raw > max_len:
             context = context[..., -max_len:]
@@ -1735,52 +1751,58 @@ class BasinTiny(nn.Module):
         )
         l_pad = x64.shape[-1]
         n_enc = l_pad // p
+        zcol = self._const(
+            ("zcol", b, v, device),
+            lambda: torch.zeros(b, v, 1, dtype=torch.float64, device=device),
+        )
+        fcol = self._const(
+            ("fcol", b, v, device),
+            lambda: torch.zeros(b, v, 1, dtype=torch.bool, device=device),
+        )
 
         obs = torch.isfinite(x64)
-        xd = torch.where(obs, x64, torch.zeros_like(x64))
+        xd = torch.where(obs, x64, t.zero64)
         obs_d = obs.double()
 
-        # 1. Exact Float64 Causal Welford Running Mean & Std up to every step -> read at end of each patch!
+        # exact float64 causal Welford running mean and std at every step, read at the end of each patch
         cum_w = obs_d.cumsum(dim=-1)
         den = cum_w.clamp_min(1.0)
         cum_x = (xd * obs_d).cumsum(dim=-1)
         means = cum_x / den
-        shifted = F.pad(means[..., :-1], (1, 0), value=0.0)
+        shifted = torch.cat((zcol, means[..., :-1]), dim=-1)
         m2 = ((xd - shifted) * (xd - means) * obs_d).cumsum(dim=-1)
         variance = (m2 / (den - 1.0).clamp_min(1.0)).clamp_min(0.0)
         raw_scales = variance.sqrt()
 
-        # Per-patch causal anchor stats at the last step of each patch: (B, V, N)
+        # per-patch anchor statistics at the last step of each patch: (B, V, N)
         p_loc = means.view(b, v, n_enc, p)[..., -1]
         p_raw_std = raw_scales.view(b, v, n_enc, p)[..., -1]
         p_cum_obs = cum_w.view(b, v, n_enc, p)[..., -1]
 
-        # Exact causal running s_mase (mean |diff| up to patch k end)
+        # causal running mean absolute step
         both = obs[..., 1:] & obs[..., :-1]
-        diffs = torch.where(
-            both, xd[..., 1:] - xd[..., :-1], torch.zeros_like(xd[..., 1:])
-        )
-        diffs_full = F.pad(diffs, (1, 0), value=0.0)
-        both_full = F.pad(both, (1, 0), value=False)
-        cum_dabs = (diffs_full.abs() * both_full.double()).cumsum(dim=-1)
-        cum_dcnt = both_full.double().cumsum(dim=-1)
+        diffs = torch.where(both, xd[..., 1:] - xd[..., :-1], t.zero64)
+        diffs_full = torch.cat((zcol, diffs), dim=-1)
+        both_full = torch.cat((fcol, both), dim=-1)
+        both_d = both_full.double()
+        cum_dabs = (diffs_full.abs() * both_d).cumsum(dim=-1)
+        cum_dcnt = both_d.cumsum(dim=-1)
         p_raw_mase = (cum_dabs / cum_dcnt.clamp_min(1.0)).view(b, v, n_enc, p)[..., -1]
 
-        # Exact 1e-12 scale floor (microstrain safe! constant series -> scale=1.0 so values=0.0)
-        p_scale = torch.where(p_raw_std > 1e-12, p_raw_std, torch.ones_like(p_raw_std))
+        # 1e-12 scale floor (a constant series gets scale 1, so its values are 0)
+        p_scale = torch.where(p_raw_std > 1e-12, p_raw_std, t.one64)
         p_mase = torch.where(p_raw_mase > 1e-12, p_raw_mase, p_scale)
 
-        # Causal last observed value up to end of each patch k: (B, V, N)
-        idx = torch.arange(l_pad, device=device).view(1, 1, l_pad)
-        last_seen_idx = (
-            torch.where(obs, idx, torch.zeros_like(idx)).cummax(dim=-1).values
+        # last observed value up to the end of each patch
+        idx = self._const(
+            ("idx", l_pad, device),
+            lambda: torch.arange(l_pad, device=device).view(1, 1, l_pad),
         )
-        last_seen_val = torch.where(
-            cum_w > 0, xd.gather(-1, last_seen_idx), torch.zeros_like(xd)
-        )
+        last_seen_idx = torch.where(obs, idx, t.zero_long).cummax(dim=-1).values
+        last_seen_val = torch.where(cum_w > 0, xd.gather(-1, last_seen_idx), t.zero64)
         p_last_val = last_seen_val.view(b, v, n_enc, p)[..., -1]
 
-        # Within-patch local stats (100% strictly causal inside patch k!)
+        # within-patch statistics (strictly causal inside the patch)
         xp = xd.view(b, v, n_enc, p)
         op = obs_d.view(b, v, n_enc, p)
         np_obs = op.sum(dim=-1, keepdim=True).clamp_min(1.0)
@@ -1792,7 +1814,7 @@ class BasinTiny(nn.Module):
         )
         p_local_sc = torch.maximum(p_local_std.squeeze(-1), p_mase).clamp_min(1e-12)
 
-        # 4 strictly causal per-step channels in patch form: (B, V, N, p)
+        # the four per-step channels in patch form: (B, V, N, p)
         obs_p = obs.view(b, v, n_enc, p)
         both_p = both_full.view(b, v, n_enc, p)
         df_p = diffs_full.view(b, v, n_enc, p)
@@ -1802,19 +1824,19 @@ class BasinTiny(nn.Module):
         val_causal = torch.where(
             obs_p,
             torch.asinh(((xp - loc_exp) / sc_exp).clamp(-1e5, 1e5)),
-            torch.zeros_like(xp),
+            t.zero64,
         ).float()
         diff_causal = torch.where(
-            both_p, torch.asinh((df_p / sc_exp).clamp(-1e5, 1e5)), torch.zeros_like(xp)
+            both_p, torch.asinh((df_p / sc_exp).clamp(-1e5, 1e5)), t.zero64
         ).float()
         val_local = torch.where(
             obs_p,
             torch.asinh(((xp - p_local_mean) / p_local_sc[..., None]).clamp(-1e5, 1e5)),
-            torch.zeros_like(xp),
+            t.zero64,
         ).float()
         obs_f = obs_p.float()
 
-        # 5 strictly causal frame-change & smoothness scalars per patch k: (B, V, N, 5)
+        # five causal frame-change and smoothness scalars per patch: (B, V, N, 5)
         prev_scale = torch.cat([p_scale[..., :1], p_scale[..., :-1]], dim=-1)
         prev_loc = torch.cat([p_loc[..., :1], p_loc[..., :-1]], dim=-1)
         log_scale_delta = (
@@ -1837,96 +1859,19 @@ class BasinTiny(nn.Module):
         frame_stats = torch.stack(
             [log_scale_delta, loc_shift, smooth_snr, calm_patch, log_n_obs], dim=-1
         )  # (B, V, N, 5)
-        if cfg.use_causal_cov_alarm:
-            if v > 1:
-                zc = val_causal.reshape(b, v, l_pad)
-                dzc = diff_causal.reshape(b, v, l_pad)
-                of = obs.float()
-                ob_d = both_full.float()
-                # Strictly causal running level & diff correlation to target (v=0) up to end of every patch k!
-                b_lvl = of[:, :1, :] * of
-                z0 = zc[:, :1, :]
-                c_xy = (z0 * zc * b_lvl).cumsum(dim=-1)
-                c_xx = (z0.square() * b_lvl).cumsum(dim=-1)
-                c_yy = (zc.square() * b_lvl).cumsum(dim=-1)
-                corr_lvl = (
-                    (c_xy / (c_xx * c_yy).sqrt().clamp_min(1e-6)).abs().clamp(0.0, 1.0)
-                )
-                corr_lvl_p = corr_lvl.view(b, v, n_enc, p)[..., -1]
-
-                b_dif = ob_d[:, :1, :] * ob_d
-                dz0 = dzc[:, :1, :]
-                d_xy = (dz0 * dzc * b_dif).cumsum(dim=-1)
-                d_xx = (dz0.square() * b_dif).cumsum(dim=-1)
-                d_yy = (dzc.square() * b_dif).cumsum(dim=-1)
-                corr_dif = (
-                    (d_xy / (d_xx * d_yy).sqrt().clamp_min(1e-6)).abs().clamp(0.0, 1.0)
-                )
-                corr_dif_p = corr_dif.view(b, v, n_enc, p)[..., -1]
-
-                # Local within-patch diff correlation (detects recent decoupling instantly!)
-                bd_p = b_dif.view(b, v, n_enc, p)
-                dz0_p = dz0.view(b, 1, n_enc, p)
-                dzc_p = dzc.view(b, v, n_enc, p)
-                p_xy = (dz0_p * dzc_p * bd_p).sum(dim=-1)
-                p_xx = (dz0_p.square() * bd_p).sum(dim=-1)
-                p_yy = (dzc_p.square() * bd_p).sum(dim=-1)
-                p_corr_dif = (
-                    (p_xy / (p_xx * p_yy).sqrt().clamp_min(1e-6)).abs().clamp(0.0, 1.0)
-                )
-
-                cm = (
-                    var_mask[:, 1:, None].float()
-                    if var_mask is not None
-                    else torch.ones(b, v - 1, 1, device=device)
-                )
-                corr_lvl_p = torch.cat(
-                    [
-                        (corr_lvl_p[:, 1:] * cm).amax(dim=1, keepdim=True),
-                        corr_lvl_p[:, 1:] * cm,
-                    ],
-                    dim=1,
-                )
-                corr_dif_p = torch.cat(
-                    [
-                        (corr_dif_p[:, 1:] * cm).amax(dim=1, keepdim=True),
-                        corr_dif_p[:, 1:] * cm,
-                    ],
-                    dim=1,
-                )
-                p_corr_dif = torch.cat(
-                    [
-                        (p_corr_dif[:, 1:] * cm).amax(dim=1, keepdim=True),
-                        p_corr_dif[:, 1:] * cm,
-                    ],
-                    dim=1,
-                )
-                cov_feats = torch.stack([corr_lvl_p, corr_dif_p, p_corr_dif], dim=-1)
-            else:
-                cov_feats = torch.zeros(
-                    b, v, n_enc, 3, dtype=torch.float32, device=device
-                )
-            frame_stats = torch.cat([frame_stats, cov_feats], dim=-1)  # (B, V, N, 8)
         patches = torch.cat(
             [val_causal, diff_causal, val_local, obs_f, frame_stats], dim=-1
-        )  # (B, V, N, 4*p+n_frame)
-        ctx_valid = obs_p.any(dim=-1)  # (B, V, N)
-
+        )  # (B, V, N, 4*p+5)
         return {
             "patches": patches,
-            "val_3ch": torch.stack(
-                [val_causal, diff_causal, val_local], dim=2
-            ),  # (B, V, 3, N, p) for causal conv stem
             "frame_stats": frame_stats,
-            "ctx_valid": ctx_valid,
+            "ctx_valid": obs_p.any(dim=-1),  # (B, V, N)
             "p_loc": p_loc,  # float64 (B, V, N)
-            "p_scale": p_scale,  # float64 (B, V, N)
-            "p_mase": p_mase,  # float64 (B, V, N)
-            "p_last_val": p_last_val,  # float64 (B, V, N)
-            "x_padded": xd,  # float64 (B, V, L_pad) (0 where NaN)
+            "p_scale": p_scale,
+            "p_last_val": p_last_val,
+            "x_padded": xd,  # float64 (B, V, L_pad), 0 where missing
             "obs_padded": obs,  # bool (B, V, L_pad)
             "n_enc": n_enc,
-            "pad_left": pad_left,
         }
 
     def _decode_asinh_quantiles(
@@ -1936,7 +1881,7 @@ class BasinTiny(nn.Module):
         b, v, m_cnt, hp, _ = h_dec.shape
         p = self.cfg.patch_size
         n_per_step = 2 + (self.num_dense_q - 1)
-        raw = self.head(h_dec).float().view(b, v, m_cnt, hp * p, n_per_step)
+        raw = self.head.forward(h_dec).float().view(b, v, m_cnt, hp * p, n_per_step)
         if hp * p > self.cfg.horizon:
             raw = raw[..., : self.cfg.horizon, :]
         g_anchor = torch.sigmoid(raw[..., 0])
@@ -1984,8 +1929,8 @@ class BasinTiny(nn.Module):
         rows = b * v
 
         # tokens: context patches, then the forecast queries of the single origin at the end of the context
-        x_enc = self.patch_embed(st["patches"]) + stat.role_emb[:, :, None, :]
-        ori_summary = self.origin_stats_proj(
+        x_enc = self.patch_embed.forward(st["patches"]) + stat.role_emb[:, :, None, :]
+        ori_summary = self.origin_stats_proj.forward(
             st["frame_stats"][:, :, -1:]
         )  # (B, V, 1, D)
         x_dec = stat.x_dec_base + 0.25 * ori_summary[:, :, :, None, :]
@@ -2026,7 +1971,7 @@ class BasinTiny(nn.Module):
 
         v_first = None
         for block in self.blocks:
-            x, v_first = block(
+            x, v_first = block.forward(
                 x, plan.cos, plan.sin, time_bias, logn_scale, v_first, grp
             )
 
@@ -2052,7 +1997,7 @@ class BasinTiny(nn.Module):
         scale_last = anc_scale[:, :, -1]
         last_s_steps = n_enc * cfg.patch_size
 
-        fused_z_last = self.surgical_copy(
+        fused_z_last = self.surgical_copy.forward(
             h_dec[:, :, -1].mean(dim=2),  # (B, V, D)
             base_z_last,
             st["x_padded"][..., :last_s_steps],

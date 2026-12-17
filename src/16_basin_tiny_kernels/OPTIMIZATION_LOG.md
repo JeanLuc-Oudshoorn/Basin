@@ -132,3 +132,16 @@ over all samples; paired A/B against the previous commit where a change is judge
 * Fuzz (`fuzz.py`, random lengths 2 to 2600, 0 to 7 covariates, gaps, scales, batches, masks): 1,450 cases on GPU and 150
   on CPU identical.
 * CPU (Windows, 6 threads), paired A/B against commit 8, 3 passes: ratio 0.960 (per pass 0.960 to 0.961).
+
+### 10. Leaner statistics stage and direct layer calls (kept: GPU -1.6%)
+
+* Patch statistics (float64): zero/one fills and the zero column of the three shifted arrays are cached constants instead
+  of kernels (`zeros_like`, `ones_like` and the pads), `both_full.double()` is shared, and the unused outputs (a stacked
+  three-channel view, `p_mase`, the covariate-alarm branch) are no longer computed. Tensor shapes of every `log`/`asinh`
+  call are unchanged, which keeps CPU bit-identical.
+* The model calls the layer `forward` methods directly: 48 `nn.Module.__call__` per forward (hook bookkeeping) are gone.
+* GPU, paired A/B against commit 9, 8 passes: ratio 0.984 (per pass 0.976 to 0.990); bit-identical on GPU (260/260,
+  64/64) and CPU (260/260).
+* Measured and rejected: `F.rms_norm` (a fused op that would remove 5 kernels at each of 67 norms) differs from the manual
+  RMSNorm chain in 19.3% of the elements; PyTorch allocator setting `expandable_segments` makes no difference; autocast
+  dispatch costs under 1% (not worth rewriting every op to explicit dtypes).
