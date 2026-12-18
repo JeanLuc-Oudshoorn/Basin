@@ -90,6 +90,49 @@ def _empty(shape, dtype, device):
     return a.empty(shape, dtype, device)
 
 
+# ---------------------------------------------------------------------------------------------------------
+# Calibration. The Triton products add up in the order of a sequential chain of 16-wide tensor-core steps, which is what cuBLAS
+# does for the shapes below on the hardware / library versions this was written for, but it may pick another order for other
+# shapes (split K, other instruction shapes). So a Triton product replaces an ATen one only for a shape (M, N, K, ...) for which
+# it has been seen to give the same bits on random inputs: decided once per shape, in the first forward that meets it.
+# ---------------------------------------------------------------------------------------------------------
+_CAL: dict = {}
+
+
+def _rand_bf16(shape, g, device):
+    """Random bf16 values with a wide spread of exponents (every row scaled by a power of two between 2^-6 and 2^6)."""
+    x = torch.randn(shape, generator=g, device=device)
+    e = torch.randint(-6, 7, (*shape[:-1], 1), generator=g, device=device).float()
+    return (x * torch.exp2(e)).to(torch.bfloat16)
+
+
+def _same_bits(a, b) -> bool:
+    if a.shape != b.shape or a.dtype != b.dtype:
+        return False
+    ints = {torch.bfloat16: torch.int16, torch.float32: torch.int32}[a.dtype]
+    return bool(torch.equal(a.contiguous().view(ints), b.contiguous().view(ints)))
+
+
+def _calibrated(key, make_pair, device) -> bool:
+    """Whether the candidate of `make_pair(g)` -> (reference, candidate) gives the reference's bits for random inputs; cached."""
+    ok = _CAL.get(key)
+    if ok is None:
+        saved, _ARENA[0] = _ARENA[0], None
+        try:
+            g = torch.Generator(device=device)
+            g.manual_seed(20261218)
+            ok = True
+            for _ in range(4):
+                ref, got = make_pair(g)
+                if not _same_bits(ref, got):
+                    ok = False
+                    break
+        finally:
+            _ARENA[0] = saved
+        _CAL[key] = ok
+    return ok
+
+
 class _TK:
     """A Triton kernel with fixed compile-time values, launched through the C launcher of its compiled binary.
 
@@ -385,6 +428,125 @@ def _gemm_rows(
         b = tl.load(w_ptr + wrow[:, None] * K + rk[None, :])
         acc = tl.dot(a, tl.trans(b), acc)
     return acc
+
+
+@triton.jit(do_not_specialize=["M"])
+def _k_lin(
+    a_ptr,
+    w_ptr,
+    b_ptr,
+    out_ptr,
+    M,
+    N: tl.constexpr,
+    K: tl.constexpr,
+    SILU: tl.constexpr,
+    BM: tl.constexpr,
+    BN: tl.constexpr,
+    BK: tl.constexpr,
+):
+    """out = bf16(a @ W^T + b) (a: (M, K) bf16, W: (N, K) bf16), the bias added to the float32 accumulator before the one rounding
+    (the cuBLAS epilogue); with SILU out = bf16(silu(that))."""
+    rm = tl.program_id(0) * BM + tl.arange(0, BM)
+    mm = rm < M
+    rn = tl.program_id(1) * BN + tl.arange(0, BN)
+    acc = _gemm_rows(a_ptr, w_ptr, rm, mm, rn, K, BM, BN, BK)
+    u = (acc + tl.load(b_ptr + rn).to(tl.float32)[None, :]).to(tl.bfloat16)
+    if SILU:
+        u = _silu_bf16(u.to(tl.float32)).to(tl.bfloat16)
+    tl.store(out_ptr + rm[:, None] * N + rn[None, :], u, mask=mm[:, None])
+
+
+@triton.jit(do_not_specialize=["M"])
+def _k_lin_pair(
+    h_ptr,
+    w2_ptr,
+    b2_ptr,
+    x_ptr,
+    ws_ptr,
+    bs_ptr,
+    out_ptr,
+    M,
+    N: tl.constexpr,
+    K1: tl.constexpr,
+    K2: tl.constexpr,
+    BM: tl.constexpr,
+    BN: tl.constexpr,
+    BK: tl.constexpr,
+):
+    """out = bf16(bf16(h @ W2^T + b2) + bf16(x @ Ws^T + bs)): the two linear layers of a residual MLP and their sum."""
+    rm = tl.program_id(0) * BM + tl.arange(0, BM)
+    mm = rm < M
+    rn = tl.program_id(1) * BN + tl.arange(0, BN)
+    a2 = _gemm_rows(h_ptr, w2_ptr, rm, mm, rn, K1, BM, BN, BK)
+    a3 = _gemm_rows(x_ptr, ws_ptr, rm, mm, rn, K2, BM, BN, BK)
+    y2 = (a2 + tl.load(b2_ptr + rn).to(tl.float32)[None, :]).to(tl.bfloat16)
+    y3 = (a3 + tl.load(bs_ptr + rn).to(tl.float32)[None, :]).to(tl.bfloat16)
+    tl.store(
+        out_ptr + rm[:, None] * N + rn[None, :],
+        (y2.to(tl.float32) + y3.to(tl.float32)).to(tl.bfloat16),
+        mask=mm[:, None],
+    )
+
+
+@triton.jit(do_not_specialize=["M"])
+def _k_lin_cat(
+    a_ptr,
+    w_ptr,
+    b_ptr,
+    lg_ptr,
+    nar_ptr,
+    M,
+    K: tl.constexpr,
+    BM: tl.constexpr,
+    BN: tl.constexpr,
+    BK: tl.constexpr,
+):
+    """The two output layers of the mixer in one product: columns 0 .. 159 of [W_mix; W_nar] go to lg (M, 160), 160 .. 175 to
+    nar (M, 16), each bf16(a @ W^T + b)."""
+    rm = tl.program_id(0) * BM + tl.arange(0, BM)
+    mm = rm < M
+    rn = tl.program_id(1) * BN + tl.arange(0, BN)
+    acc = _gemm_rows(a_ptr, w_ptr, rm, mm, rn, K, BM, BN, BK)
+    u = (acc + tl.load(b_ptr + rn).to(tl.float32)[None, :]).to(tl.bfloat16)
+    tl.store(
+        lg_ptr + rm[:, None] * 160 + rn[None, :],
+        u,
+        mask=mm[:, None] & (rn[None, :] < 160),
+    )
+    tl.store(
+        nar_ptr + rm[:, None] * 16 + (rn[None, :] - 160),
+        u,
+        mask=mm[:, None] & (rn[None, :] >= 160),
+    )
+
+
+def _lin(a, w, b, silu: bool, n_split_bn: int = 64):
+    """Triton form of F.linear(a, w, b) (+ silu): a (M, K) bf16 contiguous, w (N, K) bf16, b (N,) bf16."""
+    m, k = a.shape
+    n = w.shape[0]
+    bm, wp = _tiles(m)
+    out = _empty((m, n), dtype=torch.bfloat16, device=a.device)
+    bk = 64 if k % 64 == 0 else 32
+    _kernel(_k_lin, wp, 3, N=n, K=k, SILU=silu, BM=bm, BN=n_split_bn, BK=bk)(
+        (_cdiv(m, bm), n // n_split_bn), a, w, b, out, m
+    )
+    return out
+
+
+def _lin_ok(a, w, b, silu: bool, bn: int) -> bool:
+    """Whether `_lin` gives the bits of F.linear (+ silu) for the shape of a, w."""
+    m, k = a.shape
+    n = w.shape[0]
+    device = a.device
+
+    def pair(g):
+        x = _rand_bf16((m, k), g, device)
+        ref = F.linear(x, w, b)
+        if silu:
+            ref = F.silu(ref)
+        return ref, _lin(x, w, b, silu, bn)
+
+    return _calibrated(("lin", m, n, k, silu), pair, device)
 
 
 @triton.jit
@@ -3703,13 +3865,45 @@ def _k_decode_q(y_ptr, z_ptr, dw_ptr, uw_ptr, out_ptr, R, BR: tl.constexpr):
     tl.store(o + 40, z_med + c19, mask=mi)
 
 
+def _residual_mlp_ref(head, x):
+    return F.linear(F.silu(F.linear(x, head.w1, head.b1)), head.w2, head.b2) + F.linear(
+        x, head.ws, head.bs
+    )
+
+
+def _residual_mlp_tri(head, x):
+    """A ResidualMLP (384 -> 768 -> 1344 and the 384 -> 1344 skip) of the decoder tokens x (M, 384) bf16 as two kernels."""
+    m = x.shape[0]
+    bm, wp = _tiles(m)
+    hid = _empty((m, 768), dtype=torch.bfloat16, device=x.device)
+    _kernel(_k_lin, wp, 3, N=768, K=384, SILU=True, BM=bm, BN=64, BK=64)(
+        (_cdiv(m, bm), 12), x, head.w1, head.b1, hid, m
+    )
+    y = _empty((m, 1344), dtype=torch.bfloat16, device=x.device)
+    _kernel(_k_lin_pair, wp, 3, N=1344, K1=768, K2=384, BM=bm, BN=64, BK=64)(
+        (_cdiv(m, bm), 21), hid, head.w2, head.b2, x, head.ws, head.bs, y, m
+    )
+    return y
+
+
+def _residual_mlp_2(head, x):
+    m = x.shape[0]
+    device = x.device
+
+    def pair(g):
+        xr = _rand_bf16((m, 384), g, device)
+        return _residual_mlp_ref(head, xr), _residual_mlp_tri(head, xr)
+
+    if _calibrated(("mlp2", m), pair, device):
+        return _residual_mlp_tri(head, x)
+    return _residual_mlp_ref(head, x)
+
+
 def decode_forward(model, hlo, z_last, b: int, v: int):
     """`BasinTiny._decode_asinh_quantiles`: the 41 monotone quantiles (B, V, 112, 41) of the base forecast from the final-normed decoder
     tokens hlo (B * V * 4, 384) bf16 and the last z value (B, V, 1)."""
     head = model.head
-    y = F.linear(F.silu(F.linear(hlo, head.w1, head.b1)), head.w2, head.b2) + F.linear(
-        hlo, head.ws, head.bs
-    )
+    y = _residual_mlp_2(head, hlo)
     out = _empty((b, v, 112, 41), dtype=torch.float32, device=hlo.device)
     n = b * v * 112
     _kernel(_k_decode_q, 4, 2, BR=128)(
@@ -3984,7 +4178,10 @@ class FusedHead(pt.SurgicalCopyTrend):
         # softmax convex mixture of the candidates in asinh space
         if h0_lo is None:
             h0_lo = h_origin[:, :1].reshape(rows, -1).float().to(ld)
-        state = F.linear(h0_lo, self.w_state, self.b_state)
+        if _lin_ok(h0_lo, self.w_state, self.b_state, False, 16):
+            state = _lin(h0_lo, self.w_state, self.b_state, False, 16)
+        else:
+            state = F.linear(h0_lo, self.w_state, self.b_state)
         feats = _empty((rows, leads, 332), dtype=ld, device=device)
         d_all = _empty((rows, leads, 9, p), dtype=torch.float32, device=device)
         base_q = base_z_q if base_z_q.stride(-1) == 1 else base_z_q.contiguous()
@@ -4012,13 +4209,8 @@ class FusedHead(pt.SurgicalCopyTrend):
             d_all,
         )
         self._mark("  head: state, features")
-        hid = F.silu(
-            F.linear(
-                F.silu(F.linear(feats, self.w_m0, self.b_m0)), self.w_m1, self.b_m1
-            )
-        )
-        logits = F.linear(hid, self.w_mix, self.b_mix)
-        nar = F.linear(hid, self.w_nar, self.b_nar)
+        h0 = F.silu(F.linear(feats, self.w_m0, self.b_m0))
+        logits, nar = self._mixer_out(h0.view(rows * leads, -1), rows * leads)
         fused = _empty((rows, 112, self.n_q), dtype=torch.float32, device=device)
         _kernel(_k_mix, 2, 2)(
             (rows * leads,),
@@ -4053,6 +4245,41 @@ class FusedHead(pt.SurgicalCopyTrend):
             v,
         )
         return q9
+
+    def _mixer_out(self, h0, m):
+        """logits (M, 160) and nar (M, 16) of the mixer from its first hidden layer h0 (M, 192) bf16."""
+        device = h0.device
+        cat = getattr(self, "_mix_cat", None)
+        if cat is None:
+            cat = self._mix_cat = (
+                torch.cat([self.w_mix, self.w_nar]).contiguous(),
+                torch.cat([self.b_mix, self.b_nar]).contiguous(),
+            )
+
+        def ref(x):
+            hid = F.silu(F.linear(x, self.w_m1, self.b_m1))
+            return F.linear(hid, self.w_mix, self.b_mix), F.linear(
+                hid, self.w_nar, self.b_nar
+            )
+
+        def tri(x):
+            bm, wp = _tiles(m)
+            hid = _lin(x, self.w_m1, self.b_m1, True)
+            lg = _empty((m, 160), dtype=torch.bfloat16, device=device)
+            nar = _empty((m, 16), dtype=torch.bfloat16, device=device)
+            _kernel(_k_lin_cat, wp, 3, K=192, BM=bm, BN=16, BK=64)(
+                (_cdiv(m, bm), 11), hid, cat[0], cat[1], lg, nar, m
+            )
+            return lg, nar
+
+        def pair(g):
+            x = _rand_bf16((m, 192), g, device)
+            r, t = ref(x), tri(x)
+            return torch.cat([r[0], r[1]], dim=1), torch.cat([t[0], t[1]], dim=1)
+
+        if _calibrated(("mixer", m), pair, device):
+            return tri(h0)
+        return ref(h0)
 
     @torch.no_grad()
     def _readout_shared(self, cache, level, usable):
