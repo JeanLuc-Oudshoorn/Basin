@@ -171,27 +171,12 @@ def test_lsum(args):
     return not bad
 
 
-def test_block(args):
-    """The blocks of a forecast chained from the captured input of block 0 (x, then x2 + y of each block as the input of the
-    next), each block's output against the PyTorch block's."""
-    device = torch.device("cuda")
-    pure, tri, model = setup(device)
-    cap = Capture()
+def chain_check(tri, model, device, calls_by_forecast, tw, gw, fw):
+    """Each forecast's captured block calls (input of block 0, then the Triton blocks chained x2 + y) against the PyTorch blocks'
+    outputs. Returns (blocks compared, blocks differing, forecasts whose v_first differs, shapes seen)."""
     n_blocks = len(model.blocks)
-    for i, blk in enumerate(model.blocks):
-        cap.wrap(blk, "forward", i)
-    for name, ctx, cov in pick_requests(args.n):
-        pure.forecast_one(model, device, ctx, cov)
-    tw = [tri.TimeAttnWeights(blk.time_attn, i) for i, blk in enumerate(model.blocks)]
-    gw = {
-        i: tri.GroupAttnWeights(blk.group_attn)
-        for i, blk in enumerate(model.blocks)
-        if blk.group_attn is not None
-    }
-    fw = [tri.FfnWeights(blk.ffn) for blk in model.blocks]
     bad_blocks, bad_v, total, shapes = 0, 0, 0, set()
-    for start in range(0, len(cap.calls), n_blocks):
-        calls = cap.calls[start : start + n_blocks]
+    for calls in calls_by_forecast:
         x = calls[0][1][0].contiguous()
         b, v, s_len, d = x.shape
         grp = calls[0][1][6]
@@ -210,7 +195,7 @@ def test_block(args):
         )
         shapes.add((b, v, s_len))
         y = None
-        for tag, call_args, out in calls:
+        for tag, call_args, out in calls[:n_blocks]:
             x, y = tri.block_forward(plan, tw[tag], gw.get(tag), fw[tag], c, x, y)
             got = (x + y.float().view_as(x)).contiguous()
             nb, n = bits_equal(got, out[0])
@@ -227,8 +212,94 @@ def test_block(args):
                         f"  block {tag} B={b} V={v} S={s_len}: {nb} of {n} values differ"
                     )
                 break  # the later blocks of this forecast would start from a different input
+    return total, bad_blocks, bad_v, shapes
+
+
+def layer_weights(tri, model):
+    tw = [tri.TimeAttnWeights(blk.time_attn, i) for i, blk in enumerate(model.blocks)]
+    gw = {
+        i: tri.GroupAttnWeights(blk.group_attn)
+        for i, blk in enumerate(model.blocks)
+        if blk.group_attn is not None
+    }
+    fw = [tri.FfnWeights(blk.ffn) for blk in model.blocks]
+    return tw, gw, fw
+
+
+def test_block(args):
+    """The blocks of a forecast chained from the captured input of block 0 (x, then x2 + y of each block as the input of the
+    next), each block's output against the PyTorch block's."""
+    device = torch.device("cuda")
+    pure, tri, model = setup(device)
+    cap = Capture()
+    n_blocks = len(model.blocks)
+    for i, blk in enumerate(model.blocks):
+        cap.wrap(blk, "forward", i)
+    for name, ctx, cov in pick_requests(args.n):
+        pure.forecast_one(model, device, ctx, cov)
+    tw, gw, fw = layer_weights(tri, model)
+    forecasts = [
+        cap.calls[start : start + n_blocks]
+        for start in range(0, len(cap.calls), n_blocks)
+    ]
+    total, bad_blocks, bad_v, shapes = chain_check(
+        tri, model, device, forecasts, tw, gw, fw
+    )
     print(
         f"block: {total - bad_blocks} of {total} block outputs bit-identical ({len(shapes)} shapes); v_first differing in {bad_v}"
+    )
+    return bad_blocks == 0 and bad_v == 0
+
+
+def test_block_fuzz(args):
+    """The same on random shapes: batches of 1 to 8 rows, 2 to 8 variates, 2 to 64 context patches (rows x tokens up to 1,024,
+    the limit of the kernels), series with gaps, scale changes and masked variates."""
+    import head_fuzz
+
+    device = torch.device("cuda")
+    pure, tri, model = setup(device)
+    cap = Capture()
+    n_blocks = len(model.blocks)
+    for i, blk in enumerate(model.blocks):
+        cap.wrap(blk, "forward", i)
+    tw, gw, fw = layer_weights(tri, model)
+    rng = np.random.default_rng(args.seed)
+    amp = torch.amp.autocast("cuda", dtype=torch.bfloat16)
+    bad_blocks, bad_v, total, shapes, runs = 0, 0, 0, set(), 0
+    while runs < 4 * args.n:
+        v = int(rng.integers(2, 9))
+        b = int(rng.choice([1, 2, 2, 2, 3, 4, 6, 8]))
+        max_enc = min(64, 1024 // (b * v) - 4)
+        if max_enc < 2:
+            continue
+        n_enc = int(rng.integers(2, max_enc + 1))
+        length = (
+            n_enc * 32 - int(rng.integers(0, 32)) if rng.random() < 0.5 else n_enc * 32
+        )
+        if length < 33:
+            continue
+        x = head_fuzz.random_series(rng, b * v, length).reshape(b, v, length)
+        gaps = rng.random((b, v, length)) < rng.choice([0.0, 0.0, 0.05, 0.3])
+        x = np.where(gaps, np.nan, x).astype(np.float32)
+        vm = None
+        if rng.random() < 0.3:
+            vm = rng.random((b, v)) > 0.25
+            vm[:, 0] = True
+            x[~vm] = np.nan
+        runs += 1
+        cap.calls.clear()
+        with torch.inference_mode(), amp:
+            model(torch.from_numpy(x).to(device), vm)
+        calls = cap.calls[:n_blocks]
+        if len(calls) < n_blocks:
+            continue
+        t, bb, bv, sh = chain_check(tri, model, device, [calls], tw, gw, fw)
+        total += t
+        bad_blocks += bb
+        bad_v += bv
+        shapes |= sh
+    print(
+        f"block fuzz: {total - bad_blocks} of {total} block outputs bit-identical ({len(shapes)} shapes); v_first differing in {bad_v}"
     )
     return bad_blocks == 0 and bad_v == 0
 
@@ -650,6 +721,7 @@ TESTS = {
     "decode": test_decode,
     "decode_fuzz": test_decode_fuzz,
     "prelude": test_prelude,
+    "block_fuzz": test_block_fuzz,
 }
 
 
