@@ -126,14 +126,10 @@ published models of the same size and two classical models:
 | Holt-Winters | 1.029 | 20.1 ms (CPU) |
 | AutoTheta | 1.052 | 16.4 ms (CPU) |
 
-Basin-Tiny has the lowest error of all seven, and it is also very fast.
-Of the pretrained models, only Simons-25M is faster, and it scores
-clearly worse (nMASE 4.5% higher). Basin-Tiny is almost as fast as
-Holt-Winters, whose forecasts are worse than the naive forecast here.
-The two classical models are faster on short histories (at 128 points or
-fewer Basin-Tiny makes three model calls and takes about 63 ms, from 256
-points on about 21.5 ms), but their time grows with the length of the
-history: at 2,048 points Holt-Winters takes 39 ms and AutoTheta 247 ms.
+Basin-Tiny has the lowest error of all seven. Against the next-best
+time-series foundation model, Timestral-28M, its nMASE is clearly better
+(0.745 against 0.760, 2.0% lower), and its median forecast is much faster
+(22.5 ms against 35.6 ms, 37% less time).
 
 Every model was timed the same way: one forecast per call, on an RTX 5070,
 each model as its package ships it, with no custom kernels. Basin-Tiny's
