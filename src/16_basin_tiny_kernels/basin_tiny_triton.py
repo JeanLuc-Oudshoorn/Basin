@@ -1687,7 +1687,7 @@ def _fit(
     return ok2, b2, a2, r2, s0, ok_q, wy_s, c0, c1, c2
 
 
-@triton.jit(do_not_specialize=["T", "SX", "w", "ws"])
+@triton.jit(do_not_specialize=["T", "SX", "w", "ws", "LS"])
 def _k_trends(
     x_ptr,
     o_ptr,
@@ -1709,11 +1709,13 @@ def _k_trends(
     ufs2_ptr,
     arg_ptr,
     meta_ptr,
+    r3_ptr,
     pass_ptr,
     T,
     SX,
     w,
     ws,
+    LS,
     W: tl.constexpr,
     WS: tl.constexpr,
     BATCHED: tl.constexpr,
@@ -1745,8 +1747,8 @@ def _k_trends(
     mu32 = _s1(x32 * o32, 32, 32 * 64 + 1) / n32
     d32 = x32 - mu32
     sd32 = tl.sqrt(_clamp_min(_s1((d32 * d32) * o32, 32, 32 * 64 + 1) / n32, zero))
-    scale = tl.load(scale_ptr + r)
-    loc = tl.load(loc_ptr + r)
+    scale = tl.load(scale_ptr + r * LS)
+    loc = tl.load(loc_ptr + r * LS)
     sc_eff = _clamp_min(_maximum(scale, sd32), eps12)
     # --- last observed value
     last_i = tl.sum(tl.zeros((1,), dtype=tl.int32), axis=0)
@@ -1922,6 +1924,9 @@ def _k_trends(
     tl.store(meta_ptr + r * 8 + 3, ratio0)
     tl.store(meta_ptr + r * 8 + 4, ratio1)
     tl.store(meta_ptr + r * 8 + 5, sc_q)
+    tl.store(r3_ptr + r * 3 + 0, ratio0)
+    tl.store(r3_ptr + r * 3 + 1, ratio1)
+    tl.store(r3_ptr + r * 3 + 2, sc_q)
     tl.store(pass_ptr + r * 4 + 0, p0.to(tl.int8))
     tl.store(pass_ptr + r * 4 + 1, p1.to(tl.int8))
     tl.store(pass_ptr + r * 4 + 2, pq.to(tl.int8))
@@ -2035,7 +2040,12 @@ def trends_forward(sct, x, obs, loc, scale):
                 )
     arg = _empty((rows, 3, 112), dtype=torch.float64, device=dev)
     meta = _empty((rows, 8), dtype=torch.float64, device=dev)
+    r3 = _empty(
+        (rows, 3), dtype=torch.float64, device=dev
+    )  # the three ratios that go through log1p
     passed = _empty((rows, 4), dtype=torch.int8, device=dev)
+    if loc.stride() != scale.stride():
+        loc, scale = loc.contiguous(), scale.contiguous()
     zero_c = c.t_idx  # unused pointers in the batched case
     k = _kernel(
         _k_trends,
@@ -2056,8 +2066,8 @@ def trends_forward(sct, x, obs, loc, scale):
         (rows,),
         x,
         obs.view(torch.uint8),
-        loc.contiguous(),
-        scale.contiguous(),
+        loc,
+        scale,
         kc,
         c.t_idx,
         c.win_masks,
@@ -2074,14 +2084,16 @@ def trends_forward(sct, x, obs, loc, scale):
         c.uf_s2,
         arg,
         meta,
+        r3,
         passed,
         steps,
         x.stride(0),
         w,
         ws,
+        loc.stride(0),
     )
     z3 = torch.asinh(arg)
-    l1p = torch.log1p(meta[:, 3:6].contiguous())
+    l1p = torch.log1p(r3)
     paths = _empty((rows, 7, 3, 16), dtype=torch.float32, device=dev)
     conf = _empty((rows, 7, 7), dtype=torch.float32, device=dev)
     valid = _empty((rows, 7, 3), dtype=torch.bool, device=dev)
