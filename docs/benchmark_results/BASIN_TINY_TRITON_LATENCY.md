@@ -86,6 +86,23 @@ before it, so the figures are not additive.
 * The linear layers with K = 5, 133 and 332 (m16n8k8 instructions, which Triton cannot issue for bf16); float64 `asinh` / `log1p`, softmax and the sums over
   long rows (PyTorch's own order, which depends on the address of the row).
 
+* The out-projection split over the columns plus the norm kernel instead of the fused kernel (bit-identical, 9.8 against 12.6 us at 96 rows, nothing at 288 rows and
+  more, one kernel more), larger K tiles for the down projection (nothing from 96 rows up), and prefetching the next kernel's weights into the L2 cache (works, but in
+  the forward half of the weights are there already: 1.5% of the kernel time at most).
+
+## What comes next: CUDA graphs
+
+The forward of the Triton module can be captured in a CUDA graph as it is (`graph_probe.py`), and the replay returns the very bits of the eager forward in all 10 shapes
+tried. The eager forward takes 2.2 to 2.9 ms; the replay:
+
+| History (steps) | 128 | 256 | 512 | 1,024 | 2,048 |
+|---|---|---|---|---|---|
+| Replay, ms (2 series, 4 variates) | 1.00 | 1.08 | 1.19 | 1.44 | 1.96 |
+| Speed-up over the eager forward | 2.3x | 2.3x | 2.0x | 1.7x | 1.2x |
+
+A replay is limited by the GPU (1.08 ms for 1.02 ms of kernel time at 256 steps), so from there on only the kernels themselves matter: `_k_gate_norm` is a quarter of the
+kernel time (18 launches of 13.6 us), then the down projection, the attention, the float64 kernels of the head and the other layer kernels (`kernel_timeline.py`).
+
 ## Verification: the forecasts do not change
 
 Rule for every commit: the forecast stays **bit-identical** to the research code on the GPU (bf16 autocast, WSL2). The checks (`src/16_basin_tiny_kernels`,

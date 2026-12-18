@@ -132,6 +132,30 @@ and `features_fuzz` (random shapes), `head_fuzz.py` the `--final-only` mode, `ed
 * **Fusing the feed-forward down projection with the next norm**: the fused kernel (one program per 16 rows, K = 992) would run about
   15 us against 8 + 3 us now; with the per-kernel cost of the layers the saving is about 2 us a layer, not tried.
 
+* **The out-projection split over the columns, followed by the norm kernel** (instead of the fused `_k_gate_norm`, 12.6 us whatever the row
+  count): all 72 tile configurations give the same bits, but the best pair (`outproj` + `_k_add_norm`) takes 9.8 us at 96 rows (7.0 + 2.8), 12.2 us at
+  288 rows and 15.3 us at 544 rows against 12.6 to 12.8 us, and costs one more kernel (about 2.5 us of gap in the layer loop): no gain. The 7 us of the
+  split product is the latency of its K loop (an unrolled K, K tiles of 64 and 128: not better).
+* **K tiles of 64 and 128 with a masked tail for the down projection** (K = 992 is 31 x 32; the padded products are +-0.0, and a chain that starts at
+  +0.0 never holds -0.0, so the bits cannot change; checked): 4.1 -> 3.6 us at 24 rows, no change from 96 rows up.
+* **Prefetching the weights of the next kernel into the L2 cache** (PTX `prefetch.global.L2` issued by `_k_up_swiglu` for the weights of `_k_down`): works
+  from Triton and does not touch a bit. With the L2 flushed before each pair, up + down goes from 19.2 to 14.1 us at 48 rows (-27%) and from 19.9 to
+  18.1 us at 144 rows (-9%). In the forward the weights are only partly cold (the 51 MB of layer weights are a little more than the 48 MB L2, so a
+  forward finds about half of them there: `_k_down` takes 7.3 us in the forward, 4.2 us warm, 10.8 to 13.1 us fully cold), and touching all weights right
+  before a forward changed the kernel time by 1.5% (1,022 -> 1,007 us). Not pursued; a lead for the next stage (est. 1 to 3%).
+
+## Evidence for the next stage (CUDA graphs)
+
+`graph_probe.py` captures the forward of the module as it is, without any change to it, and replays it on new data. Every one of the 10 shapes tried (2 series per request, 4 or 6 variates, 128 to 2,048 steps) replays to the very bits of the eager forward; the eager forward takes 2.2 to 2.9 ms, the replay:
+
+| History (steps) | 128 | 256 | 512 | 1,024 | 2,048 |
+|---|---|---|---|---|---|
+| Eager forward, ms (4 variates) | 2.25 | 2.45 | 2.43 | 2.40 | 2.45 |
+| **Graph replay**, ms | **1.00** | **1.08** | **1.19** | **1.44** | **1.96** |
+| Speed-up | 2.3x | 2.3x | 2.0x | 1.7x | 1.2x |
+
+Copying the input in, replaying, copying the result out and synchronising adds about 0.1 ms. A replay is GPU-bound: at 256 steps it takes 1.08 ms for 1.02 ms of kernel time, and at 2,048 steps the kernels themselves are the 1.96 ms. So after the graphs only kernel time counts (`kernel_timeline.py`, 256 steps, 4 variates, 196 kernels): `_k_gate_norm` 246 us (18 launches of 13.6 us, 24% of all kernel time), `_k_down` 88, attention 82 (ATen), `_k_phase_u` 70, `_k_qkvg_time` 63, ATen elementwise kernels 51 (float64 `asinh`), `_k_up_swiglu` 48, `_k_add_norm` 39, `_k_trends` 34, `_k_qkvg_group` 31, the k8 cuBLAS linear layers 27. Leads, by size of the estimated gain: the norm after the out-projection moved into the prologue of the kernel that reads it (the fused kernel is latency-bound by 3 programs that each stream the whole 384 x 384 weight matrix; split over the columns the product alone takes 7 us), the single-program float64 kernels of the head (`_k_trends` 34 us, `_k_f2` 16, `_k_f3` 14, `_k_mix` 13, `_k_decode` 12), the L2 prefetch above.
+
 ## Platform measurements
 
 Measured on this machine (RTX 5070, WSL2, torch 2.12.0+cu130, triton 3.7.0), the facts that decide what helps:

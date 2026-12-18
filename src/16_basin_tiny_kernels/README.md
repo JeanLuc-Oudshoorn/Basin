@@ -35,6 +35,8 @@ quantiles = forecast_one(
 | `tune_tiles.py` | Measures tile, warp and stage choices of the layer kernels (every configuration is checked to give the same bits) and prints the table used by the module. |
 | `profile_triton.py` | CPU time per stage of one Triton forward. |
 | `kernel_inventory.py` | GPU kernels of one forecast by kind and time (profiler). |
+| `kernel_timeline.py` | The kernels of one forecast in launch order with their GPU durations and the idle time before each (profiler); shows which kernels the time is in once launches no longer cost. |
+| `graph_probe.py` | Captures the forward of the Triton module in a CUDA graph (no change to the module needed), replays it on new data and compares bit for bit with the eager forward; reports eager and replay time. |
 | `reduce_order.py` | Probe of the order of the additions in PyTorch's CUDA `sum` (the emulation `_lsum` is derived from it). |
 | `TRITON_LOG.md` | The Triton stage: how the rounding is kept, every change with its effect, what was tried and rejected, measurements, verification. |
 | `requests_set.py` | The fixed request sets: `parity` (260 requests: real NASA and validation cases plus synthetic edge cases) and `bench` (120 real requests, 20 per context length). |
