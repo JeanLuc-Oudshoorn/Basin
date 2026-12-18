@@ -700,10 +700,15 @@ class SurgicalCopyTrend(nn.Module):
         zc = c.zcol.get(rows)
         if zc is None:
             zc = c.zcol[rows] = torch.zeros(
-                2, rows, 1, dtype=torch.float64, device=y.device
+                rows, 1, dtype=torch.float64, device=y.device
             )
-        tn = torch.cat(
-            (zc, torch.stack((y, obs_f)).double().cumsum(dim=-1)), dim=-1
+        # two scans of (R, steps), as in the research code: one scan of the stacked (2, R, steps) tensor can pick another
+        # algorithm for large inputs and add in another order (found on a batched call with 50 rows of 1,663 steps)
+        tn = torch.stack(
+            (
+                torch.cat((zc, y.double().cumsum(dim=-1)), dim=-1),
+                torch.cat((zc, obs_f.double().cumsum(dim=-1)), dim=-1),
+            )
         )  # (2, R, S)
         d = tn[:, :, None, :] - tn.index_select(2, c.first).view(2, rows, n_sp, s)
         cnt = d[1]  # (R, 3, S)
@@ -1278,15 +1283,14 @@ class SurgicalCopyTrend(nn.Module):
             w_work = w_pair[:, :1, :]
             w_sum_cov = w_work.sum(dim=-1, keepdim=True)
             has_mv = (w_sum_cov.squeeze(-1) > 0.04).reshape(rows)
-            # the two coupled score rows (relative and extra) in one batched product
-            ex = torch.stack((rel_bv, ext_bv)).clamp_max(1e4).to(ld)  # (2, B, V, S)
-            mixed = torch.bmm(
-                w_work.to(ld).expand(2, b, 1, v).reshape(2 * b, 1, v),
-                ex.reshape(2 * b, v, s),
-            ).view(2, b, s)
+            # the coupled score rows (relative and extra): two products of batch B each, as in the research code (one
+            # product of batch 2B can round differently in the last bits of the bf16 result: found on a batched call)
+            w_lo = w_work.to(ld)
+            mixed_rel = torch.bmm(w_lo, rel_bv.clamp_max(1e4).to(ld))
+            mixed_ext = torch.bmm(w_lo, ext_bv.clamp_max(1e4).to(ld))
             denom = 1.0 + w_sum_cov
-            rel_mv = (rel_bv[:, 0] + mixed[0]) / denom.squeeze(1)
-            ext_mv = (ext_bv[:, 0] + mixed[1]) / denom.squeeze(1)
+            rel_mv = (rel_bv[:, 0] + mixed_rel[:, 0]) / denom.squeeze(1)
+            ext_mv = (ext_bv[:, 0] + mixed_ext[:, 0]) / denom.squeeze(1)
         else:
             rel_u, ext_u, lvl_u, us_u = rel_all, ext_all, lvl_all, us_all
             f_u, mask_u, km_u, ft_u = f_all, mask_all, km_all, ft_all

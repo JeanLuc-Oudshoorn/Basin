@@ -217,3 +217,24 @@ over all samples; paired A/B against the previous commit where a change is judge
   returns that layout; the `contiguous()` it replaced was never a copy); pinned staging memory for the upload and download
   (about 20 us of a 140 us round trip); putting the sign of the rotate-half into a table in the group attention (no
   operation saved).
+
+### 16. Two more shape-dependent merges undone (found by batched deep parity); head fuzz
+
+* `deep_parity.py --set fuzzbatch` (batches of 2 to 8 requests, up to 2,600 steps, up to 5 covariates, variate masks) found
+  two internal differences that never reached the forecast, both in batched calls:
+  1. the two coupled score rows were one `bmm` of batch 2B instead of two of batch B; for some batch sizes the bf16 result
+     differs in a few values (4 of 32,020 in the case found). Back to two products of batch B.
+  2. the running sums of the pattern lookup were one `cumsum` of a stacked (2, rows, steps) tensor instead of two of
+     (rows, steps); for large inputs (16 rows x 1,280 steps and up) the scan adds in another order, and with data of a wide
+     dynamic range 0.04% of the window values changed (5,472 of 13.3M in the case found). Back to two scans, stacked
+     afterwards.
+* Both are the same family as entry 14: a reduction, scan or matrix product whose tensor shape, batch or memory layout is not
+  the research code's can change the order of additions. The rule is now explicit: elementwise operations can be merged
+  freely; sums, scans, softmax and matrix products keep the research code's shapes.
+* New tool `head_fuzz.py`: random inputs (1 to 20 rows, 1 to 8 variates, 32 to 2,048 steps, gaps, masks, and half of them
+  built in the head's own asinh space with values from 1e-9 to 10, which is what makes float sums order-sensitive) go
+  through the research head and the module's head, and every head function is compared. It flags the old version of
+  this entry's two defects in 17% of its calls (84 of 500) and passes 5,000 calls on GPU and 800 on CPU after the fix;
+  the whole-model fuzz had needed 600 batches to find one of them.
+* Verification after the fix: parity 260/260 and 64/64 (GPU, CPU); batched deep parity 1,700 batches identical
+  (GPU, seeds 5 to 9); head fuzz 5,000 (GPU) and 800 (CPU) identical.

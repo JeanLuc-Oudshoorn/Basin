@@ -107,6 +107,10 @@ def instrument(model, is_research: bool) -> Recorder:
         rec.wrap_module_forward(blk.time_attn, f"b{i:02d}.time_attn")
         if blk.group_attn is not None:
             rec.wrap_module_forward(blk.group_attn, f"b{i:02d}.group_attn")
+            if (
+                not is_research
+            ):  # the module calls forward_v1 itself for a single variate
+                rec.wrap(blk.group_attn, "forward_v1", f"b{i:02d}.group_attn")
         rec.wrap_module_forward(blk.ffn, f"b{i:02d}.ffn")
         rec.wrap_module_forward(blk, f"b{i:02d}.block")
     rec.wrap_dict(
@@ -228,6 +232,45 @@ def request_sets(args):
                 saved["ctx"],
                 saved["cov"] if saved["cov"].shape[0] else None,
             )
+        elif (
+            name == "fuzzbatch"
+        ):  # batches of 2 to 8 requests with the same length and covariate count (and variate masks)
+            import fuzz
+
+            rng = np.random.default_rng(args.seed)
+            for i in range(args.n):
+                n = fuzz.random_length(rng)
+                k = int(
+                    rng.choice([0, 1, 2, 3, 4, 5], p=[0.1, 0.25, 0.2, 0.2, 0.15, 0.1])
+                )
+                b = int(rng.choice([2, 3, 4, 5, 6, 8]))
+                ctx = np.stack(
+                    [fuzz.add_gaps(rng, fuzz.make_series(rng, n)) for _ in range(b)]
+                )[:, None, :]
+                cov = None
+                vm = None
+                if k:
+                    cov = np.stack(
+                        [
+                            np.stack(
+                                [
+                                    fuzz.add_gaps(rng, fuzz.make_series(rng, n))
+                                    for _ in range(k)
+                                ]
+                            )
+                            for _ in range(b)
+                        ]
+                    )
+                    if rng.random() < 0.4:
+                        vm = rng.random((b, 1 + k)) > 0.25
+                        vm[:, 0] = True
+                yield (
+                    f"fuzzbatch#{i} B={b} L={n} K={k}"
+                    + (" mask" if vm is not None else ""),
+                    ctx,
+                    cov,
+                    vm,
+                )
         elif name == "fuzz":
             import fuzz
 
@@ -261,7 +304,7 @@ def main():
         "--set",
         nargs="+",
         default=["parity"],
-        help="parity bench nasa val4 fuzz, or a saved case .npz",
+        help="parity bench nasa val4 fuzz fuzzbatch, or a saved case .npz",
     )
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--n", type=int, default=200, help="fuzz requests")
@@ -290,12 +333,27 @@ def main():
     totals = Counter()
     final_bad = 0
     t0 = time.time()
-    for label, ctx, cov in request_sets(args):
+    from infer_v9 import predict_v9_batch
+
+    for label, ctx, cov, *rest in request_sets(args):
         rec_a.log.clear()
         rec_b.log.clear()
         try:
-            want = make_oracle.oracle_forecast_one(orig, device, ctx, cov)
-            got = mod.forecast_one(model, device, ctx, cov)
+            if ctx.ndim == 3:  # a batch (B, 1, L)
+                vm = rest[0] if rest else None
+                want = predict_v9_batch(
+                    orig,
+                    ctx,
+                    cov,
+                    device,
+                    var_mask_np=vm,
+                    upsample_max_len=128,
+                    upsample_w=0.5,
+                )
+                got = mod.predict_batch(model, ctx, cov, device, var_mask_np=vm)
+            else:
+                want = make_oracle.oracle_forecast_one(orig, device, ctx, cov)
+                got = mod.forecast_one(model, device, ctx, cov)
         except Exception as exc:  # both sides must agree about failing
             print(f"{label}: raised {type(exc).__name__}: {str(exc)[:80]}")
             continue
@@ -307,6 +365,13 @@ def main():
         if bad or not same_final:
             n_bad_req += 1
             totals.update(bad)
+            np.savez(
+                ROOT / "results/basin_tiny_kernels" / f"deepmismatch_{n_bad_req}.npz",
+                ctx=ctx,
+                cov=np.zeros((0, 0), np.float32) if cov is None else cov,
+                vm=np.zeros((0, 0), bool) if not rest or rest[0] is None else rest[0],
+                label=label,
+            )
             if n_bad_req <= args.max_report:
                 print(
                     f"{label}: {sum(bad.values())} internal tensors differ ({dict(bad)}); first: {first}; final forecast identical: {same_final}"

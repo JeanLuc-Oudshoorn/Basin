@@ -29,6 +29,7 @@ quantiles = forecast_one(
 | `parity.py` | Compares the module with the stored forecasts, bit for bit (single requests and batched calls). |
 | `fuzz.py` | Random requests (lengths 2 to 2600, 0 to 7 covariates, gaps, scales, batches, variate masks) through the research code and the module, compared bit for bit. |
 | `deep_parity.py` | Compares the internal tensors of the research code and the module (blocks, attention and feed-forward outputs, features, the copy/trend head's functions), not only the forecast: a last-bit difference inside the model usually does not reach the forecast. The most sensitive check. |
+| `head_fuzz.py` | The copy/trend head alone: random inputs of many shapes (rows, variates, steps, wide dynamic range) through the research head and the module's, every function compared bit for bit. Much faster than whole-model runs at finding shape-dependent differences in sums and scans. |
 | `edge_cases.py` | Float64 and non-contiguous arrays, 1- and 2-step contexts, all-NaN contexts, infinities, a context over the model's maximum length. |
 | `full_eval.py` | Every NASA benchmark case (4,985) and validation case (3,058), forecast by both, compared bit for bit, with the benchmark scores of both. |
 | `unit_head.py` | Replays real inputs of one function of the copy/trend head through the committed version and the working tree; localises a mismatch to one function. |
@@ -69,7 +70,8 @@ python src/16_basin_tiny_kernels/bench_latency.py --device cuda --ref HEAD      
 
 # before a release
 python src/16_basin_tiny_kernels/deep_parity.py --device cuda --set parity bench val4 nasa
-python src/16_basin_tiny_kernels/deep_parity.py --device cuda --set fuzz --n 300 --seed 5
+python src/16_basin_tiny_kernels/deep_parity.py --device cuda --set fuzz fuzzbatch --n 300 --seed 5
+python src/16_basin_tiny_kernels/head_fuzz.py --device cuda --n 5000 --seed 1
 python src/16_basin_tiny_kernels/fuzz.py --device cuda --n 1500
 python src/16_basin_tiny_kernels/edge_cases.py --device cuda
 python src/16_basin_tiny_kernels/full_eval.py --device cuda
