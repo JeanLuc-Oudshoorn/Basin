@@ -7,6 +7,7 @@ head is called directly with random batch sizes (1 to 16 rows), 1 to 8 variates,
 
     python head_fuzz.py --device cuda --n 2000 --seed 1
     python head_fuzz.py --device cpu --threads 6 --n 300
+    python head_fuzz.py --module basin_tiny_triton.py --final-only --n 2000   # the Triton head has other function boundaries
 """
 
 import argparse
@@ -186,6 +187,11 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--max-report", type=int, default=15)
+    ap.add_argument(
+        "--final-only",
+        action="store_true",
+        help="compare the result of the head only, not the functions inside it (for a module whose functions are not the research code's)",
+    )
     args = ap.parse_args()
     device = torch.device(args.device)
     if args.threads:
@@ -214,7 +220,7 @@ def main():
         rec_r.log.clear()
         rec_m.log.clear()
         with torch.inference_mode(), amp:
-            sc_r(
+            out_r = sc_r(
                 inp["h"],
                 inp["base"],
                 inp["x"],
@@ -228,7 +234,7 @@ def main():
                 inp["var_mask"][:, None, :]
                 & ~torch.eye(v, dtype=torch.bool, device=device)[None]
             ).float()
-            sc_m.forward(
+            out_m = sc_m.forward(
                 inp["h"],
                 inp["base"],
                 inp["x"],
@@ -238,7 +244,16 @@ def main():
                 inp["var_mask"],
                 valid_j,
             )
-        n, bad, first = compare_logs(rec_r.log, rec_m.log, device)
+        if args.final_only:
+            same = bool(
+                torch.equal(
+                    out_r.contiguous().view(torch.int32),
+                    out_m.contiguous().view(torch.int32),
+                )
+            )
+            n, bad, first = 1, ({} if same else {"head output": 1}), "head output"
+        else:
+            n, bad, first = compare_logs(rec_r.log, rec_m.log, device)
         n_tensors += n
         if bad:
             bad_calls += 1
