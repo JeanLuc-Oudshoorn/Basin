@@ -924,8 +924,8 @@ def block_forward(p, tw: TimeAttnWeights, gw, fw: FfnWeights, c, x, y_prev):
 # ---------------------------------------------------------------------------------------------------------
 @triton.jit
 def _lsumc(x, R: tl.constexpr, CFG: tl.constexpr):
-    """`_lsum` with the configuration packed as ((vectorised * 4096 + lanes) * 16 + chunks)."""
-    return _lsum(x, R, CFG % 16, (CFG // 16) % 4096, (CFG // 65536) == 1)
+    """`_lsum` with the configuration packed as ((vectorised * 4096 + lanes) * 64 + chunks)."""
+    return _lsum(x, R, CFG % 64, (CFG // 64) % 4096, (CFG // 262144) == 1)
 
 
 @triton.jit
@@ -1097,9 +1097,9 @@ def _k_trends(
     o32 = (tl.load(orr + T - 32 + i32) != 0).to(tl.float64)
     x32 = tl.load(xr + T - 32 + i32)
     n32 = _clamp_min(tl.sum(o32, axis=0), one)
-    mu32 = _s1(x32 * o32, 32, 32 * 16 + 1) / n32
+    mu32 = _s1(x32 * o32, 32, 32 * 64 + 1) / n32
     d32 = x32 - mu32
-    sd32 = tl.sqrt(_clamp_min(_s1((d32 * d32) * o32, 32, 32 * 16 + 1) / n32, zero))
+    sd32 = tl.sqrt(_clamp_min(_s1((d32 * d32) * o32, 32, 32 * 64 + 1) / n32, zero))
     scale = tl.load(scale_ptr + r)
     loc = tl.load(loc_ptr + r)
     sc_eff = _clamp_min(_maximum(scale, sd32), eps12)
@@ -1148,7 +1148,7 @@ def _k_trends(
         tl.load(orr + T - 33) != 0, (tl.load(xr + T - 33) - last_raw) / sc_eff, zero
     )
     n_sc = _clamp_min(tl.sum(o32, axis=0), one)
-    naive = _clamp_min(_s1(tl.abs(t_true - y33) * o32, 32, 32 * 16 + 1) / n_sc, eps6)
+    naive = _clamp_min(_s1(tl.abs(t_true - y33) * o32, 32, 32 * 64 + 1) / n_sc, eps6)
     iws = tl.arange(0, WS)
     mws = iws < ws
     poss = T - 32 - ws + iws
@@ -1244,7 +1244,7 @@ def _k_trends(
         a_k = tl.sum(tl.where(k2i == k, as2, 0.0), axis=0)
         b_k = tl.sum(tl.where(k2i == k, bsc, 0.0), axis=0)
         p_s = a_k + b_k * hg
-        e_s = _s1(tl.abs(p_s - t_true) * o32, 32, 32 * 16 + 1) / n_sc
+        e_s = _s1(tl.abs(p_s - t_true) * o32, 32, 32 * 64 + 1) / n_sc
         rat = _clampf(e_s / naive, zero, ten)
         okk = tl.sum(tl.where(k2i == k, oks2.to(tl.float64), 0.0), axis=0) != 0
         rr = tl.where(okk & ok_n, rat, two)
@@ -1255,7 +1255,7 @@ def _k_trends(
     cqs0 = _clampf(q1, -25.0, 25.0)
     cqs1 = _clampf(q2, -12.0, 12.0)
     p_qs = (q0 + cqs0 * uf_s) + cqs1 * uf_s2
-    e_qs = _s1(tl.abs(p_qs - t_true) * o32, 32, 32 * 16 + 1) / n_sc
+    e_qs = _s1(tl.abs(p_qs - t_true) * o32, 32, 32 * 64 + 1) / n_sc
     sc_q = tl.where(ok_qs & ok_n, _clampf(e_qs / naive, zero, ten), two)
     # --- gates
     ok2_0 = tl.sum(tl.where(k2i == 0, ok2.to(tl.float64), 0.0), axis=0) != 0
@@ -1324,12 +1324,16 @@ def _k_trends_out(z3_ptr, l1p_ptr, meta_ptr, pass_ptr, paths_ptr, conf_ptr, vali
 
 
 def _cfg(n: int, outputs: int) -> int:
-    """Packed `reduce_config` for the kernels: ((vectorised * 4096 + lanes) * 16 + chunks), chunks rounded up to a power of 2."""
+    """Packed `reduce_config` for the kernels: ((vectorised * 4096 + lanes) * 64 + chunks), chunks rounded up to a power of 2."""
     vec, lanes, chunks = reduce_config(n, outputs)
     k = 1
     while k < chunks:
         k *= 2
-    return ((1 if vec else 0) * 4096 + lanes) * 16 + k
+    if k >= 64:
+        raise NotImplementedError(
+            f"reduction of {n} values with {outputs} rows needs {k} chunks per lane"
+        )
+    return ((1 if vec else 0) * 4096 + lanes) * 64 + k
 
 
 def trends_forward(sct, x, obs, loc, scale):
@@ -1758,12 +1762,12 @@ def _k_calm(x_ptr, o_ptr, acl_ptr, kc, calm_ptr, ncp_ptr, T, V):
     x32 = tl.load(xr + T - 32 + i32)
     n16 = _clamp_min(tl.sum(o16, axis=0), one)
     n32 = _clamp_min(tl.sum(o32, axis=0), one)
-    m16 = _s1(x16 * o16, 16, 16 * 16 + 1) / n16
-    m32 = _s1(x32 * o32, 32, 32 * 16 + 1) / n32
+    m16 = _s1(x16 * o16, 16, 16 * 64 + 1) / n16
+    m32 = _s1(x32 * o32, 32, 32 * 64 + 1) / n32
     d16 = x16 - m16
     d32 = x32 - m32
-    sd16 = tl.sqrt(_clamp_min(_s1((d16 * d16) * o16, 16, 16 * 16 + 1) / n16, zero))
-    sd32 = tl.sqrt(_clamp_min(_s1((d32 * d32) * o32, 32, 32 * 16 + 1) / n32, zero))
+    sd16 = tl.sqrt(_clamp_min(_s1((d16 * d16) * o16, 16, 16 * 64 + 1) / n16, zero))
+    sd32 = tl.sqrt(_clamp_min(_s1((d32 * d32) * o32, 32, 32 * 64 + 1) / n32, zero))
     asw = tl.load(acl_ptr + b * V)
     calm16 = _clampf(sd16 / asw, zero, ten).to(tl.float32)
     calm32 = _clampf(sd32 / asw, zero, ten).to(tl.float32)
@@ -2245,10 +2249,10 @@ def _k_f3(
     both = ob & obprev
     df = tl.where(both, xp - xprev, zero)
     np_obs = _clamp_min(tl.sum(od, axis=1), one)
-    lmean = tl.reshape(_lsumc(xp * od, PB, 32 * 16 + 1), [PB]) / np_obs
+    lmean = tl.reshape(_lsumc(xp * od, PB, 32 * 64 + 1), [PB]) / np_obs
     dl = xp - lmean[:, None]
     lvar = _clamp_min(
-        tl.reshape(_lsumc((dl * dl) * od, PB, 32 * 16 + 1), [PB]) / np_obs, zero
+        tl.reshape(_lsumc((dl * dl) * od, PB, 32 * 64 + 1), [PB]) / np_obs, zero
     )
     lstd = tl.sqrt(lvar)
     lsc = _clamp_min(_maximum(lstd, p_mase), eps)
