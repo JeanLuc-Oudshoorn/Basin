@@ -387,6 +387,59 @@ def _k_phase_in(x_ptr, y_ptr, R, N, S, eps, LANES64: tl.constexpr, BM: tl.conste
         )
 
 
+@triton.jit(do_not_specialize=["R", "N", "S", "eps"])
+def _k_phase_u(
+    x_ptr,
+    sig_ptr,
+    u_ptr,
+    z_ptr,
+    R,
+    N,
+    S,
+    eps,
+    NS: tl.constexpr,
+    LANES64: tl.constexpr,
+    BM: tl.constexpr,
+):
+    """u[i, h] = sum_k yin[i, k] * sig[h, k] for the encoder tokens i = (b, v, n) of x (B, V, S, 384), yin = x * rsqrt(mean(x^2) + eps)
+    (`_k_phase_in` followed by the float32 product of the group attention's phase). The sum has the order of the cuBLAS kernel for
+    this shape: NS slices of 384 / NS values, each a sequential chain of fused multiply-adds (an fp32 `tl.dot` over chunks of 32 in
+    order), the slices added in order. The accumulator of a slice starts from a value read from memory (z_ptr, zero): with a
+    constant zero Triton rewrites `u + dot(a, b, 0)` into `dot(a, b, u)`, which continues the chain of the previous slices."""
+    i = tl.program_id(0) * BM + tl.arange(0, BM)
+    mm = i < R
+    xr = (i // N) * S + (i % N)
+    xp = x_ptr + xr * 384
+    rstd = tl.rsqrt(
+        _sumsq_xy(xp, xp, mm, BM, False, LANES64) * 0.0026041667442768812 + eps
+    )
+    kk = tl.arange(0, 32)
+    hh = tl.arange(0, 16)
+    u = tl.zeros((BM, 16), dtype=tl.float32)
+    for j in tl.static_range(NS):
+        acc = tl.zeros((BM, 16), dtype=tl.float32) + tl.load(z_ptr)
+        for c in tl.static_range(12 // NS):
+            k0 = (j * (12 // NS) + c) * 32
+            xt = tl.load(
+                x_ptr + xr[:, None] * 384 + (k0 + kk)[None, :],
+                mask=mm[:, None],
+                other=0.0,
+            )
+            sg = tl.load(
+                sig_ptr + hh[None, :] * 384 + (k0 + kk)[:, None],
+                mask=hh[None, :] < 6,
+                other=0.0,
+            )
+            acc = tl.dot(xt * rstd[:, None], sg, acc, input_precision="ieee")
+        if j == 0:
+            u = acc
+        else:
+            u = u + acc
+    tl.store(
+        u_ptr + i[:, None] * 6 + hh[None, :], u, mask=mm[:, None] & (hh[None, :] < 6)
+    )
+
+
 @triton.jit(do_not_specialize=["B", "V", "N", "S"])
 def _k_phase(u_ptr, csm_ptr, cnt_ptr, ph_ptr, B, V, N, S):
     """The causal (cos, sin) of every token for one (batch, variate, head): the running sum over the encoder patches of
@@ -1321,6 +1374,11 @@ def make_plan(b: int, v: int, n_enc: int, hp: int, device) -> SimpleNamespace:
     p.phase_in = _kernel(_k_phase_in, 4, 3, LANES64=r_in < 16, BM=16)
     p.grid_phase_in = (_cdiv(r_in, 16),)
     p.phase = _kernel(_k_phase, 2, 2)
+    # the float32 phase product inside the norm kernel: the number of K slices of the cuBLAS kernel depends on the row count
+    # (12 slices of 32 for 17 .. 250 rows, 6 for 257 .. 400, ...); `_phase_u_setup` finds it by comparison on first use
+    p.phase_u = None
+    p.fuse_u = None
+    p.zero1 = torch.zeros(1, dtype=f32, device=device)
     p.grid_phase = (b * v * 6,)
     r_dec = b * v * hp
     p.r_dec = r_dec
@@ -1366,6 +1424,37 @@ def make_plan(b: int, v: int, n_enc: int, hp: int, device) -> SimpleNamespace:
     p.masks = _kernel(_k_masks, 4, 2, BS=_next_pow2(s), BI=16)
     p.grid_masks = (b * v, _cdiv(s, 16))
     return p
+
+
+def _phase_u_setup(p, gw, s: int) -> bool:
+    """Choose the slice count of `_k_phase_u` that gives the bits of `_k_phase_in` + bmm (float32 results) for the row count of
+    this plan; False if none does (up to 16 rows cuBLAS uses another kernel), then the ATen product stays."""
+    dev = p.xa.device
+    r = p.r_in
+    if r <= 16:
+        return False
+    order = (12, 6, 4, 3, 2, 1) if r <= 254 else (6, 4, 3, 12, 2, 1)
+    for ns in order:
+        launcher = _kernel(_k_phase_u, 4, 3, NS=ns, LANES64=r < 16, BM=16)
+
+        def pair(g):
+            x = torch.randn((p.b * p.v * s, 384), generator=g, device=dev)
+            yin = torch.empty((r, 384), dtype=torch.float32, device=dev)
+            p.phase_in(p.grid_phase_in, x, yin, r, p.n_enc, s, gw.eps)
+            ref = torch.empty((1, r, 6), dtype=torch.float32, device=dev)
+            torch.bmm(
+                yin.view(1, r, 384), gw.sig_t3, out=ref
+            )  # out= is no autocast operation
+            got = torch.empty_like(ref)
+            launcher(
+                p.grid_phase_in, x, gw.signal32, got, p.zero1, r, p.n_enc, s, gw.eps
+            )
+            return ref, got
+
+        if _calibrated(("phase_u", r, ns), pair, dev):
+            p.phase_u = launcher
+            return True
+    return False
 
 
 def block_forward(p, tw: TimeAttnWeights, gw, fw: FfnWeights, c, x, y_prev):
@@ -1433,9 +1522,24 @@ def block_forward(p, tw: TimeAttnWeights, gw, fw: FfnWeights, c, x, y_prev):
         p.gate_norm_to_group(
             p.grid_gn, att, qg, tw.out_w, x1, gw.norm_w, x1g, p.hg, m, v, s, gw.eps
         )
-        p.phase_in(p.grid_phase_in, x1g, p.yin, p.r_in, p.n_enc, s, gw.eps)
-        # the float32 product of the PyTorch version (an einsum, which runs as this bmm); the out= form is no autocast operation
-        torch.bmm(p.yin3, gw.sig_t3, out=p.u3)
+        if p.fuse_u is None:
+            p.fuse_u = _phase_u_setup(p, gw, s)
+        if p.fuse_u:
+            p.phase_u(
+                p.grid_phase_in,
+                x1g,
+                gw.signal32,
+                p.u3,
+                p.zero1,
+                p.r_in,
+                p.n_enc,
+                s,
+                gw.eps,
+            )
+        else:
+            p.phase_in(p.grid_phase_in, x1g, p.yin, p.r_in, p.n_enc, s, gw.eps)
+            # the float32 product of the PyTorch version (an einsum, which runs as this bmm); the out= form is no autocast operation
+            torch.bmm(p.yin3, gw.sig_t3, out=p.u3)
         p.phase(p.grid_phase, p.u3, c.csm, c.cnt, p.ph, p.b, v, p.n_enc, s)
         p.qkvg_group(
             p.grid_qkvg_group,
