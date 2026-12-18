@@ -4800,6 +4800,11 @@ class BasinTinyTriton(pt.BasinTiny):
     a single variate, very small or very large batches) run the code of the pure PyTorch version."""
 
     MAX_ROWS = 1024  # rows of a projection (rows x tokens) the matrix-product kernels were compared with cuBLAS for
+    # The first forward of every shape (batch, variates, patches, variate mask) is also run through the pure PyTorch code on two
+    # synthetic series and the results compared bit for bit; a shape that differs runs the pure code from then on. The kernels
+    # add up in the order of the cuBLAS kernels of the GPU they were written on (RTX 5070, torch 2.12, CUDA 13): on another GPU
+    # or library version this finds out whether that still holds. It costs about 50 ms once per shape; set to False to skip it.
+    self_check = True
     marks = None  # a list: forward appends (label, time) at the stage boundaries (for the CPU-time breakdown of profile_triton.py)
 
     def _mark(self, label: str):
@@ -4824,6 +4829,7 @@ class BasinTinyTriton(pt.BasinTiny):
             }
             self.ff_w = [FfnWeights(blk.ffn) for blk in self.blocks]
             self._tplans = pt._Cache(16)
+            self._verified = {}
             ref = float(self.cfg.logn_ref_time)
             # tensor / python scalar multiplies by the float32 reciprocal of the scalar
             self._inv_ref = float(np.float32(1.0) / np.float32(ref))
@@ -4840,6 +4846,42 @@ class BasinTinyTriton(pt.BasinTiny):
             self.tri and v > 1 and 16 <= rows * s <= self.MAX_ROWS and b * s * v >= 16
         )
 
+    def _pure_forward_of(self, context, var_mask_np):
+        """The forward of `basin_tiny_pytorch.py` (no Triton kernel at all), whatever the state of this model."""
+        saved = (self.tri, self.surgical_copy.__class__)
+        self.tri, self.surgical_copy.__class__ = False, pt.SurgicalCopyTrend
+        try:
+            return pt.BasinTiny.forward(self, context, var_mask_np)
+        finally:
+            self.tri, self.surgical_copy.__class__ = saved
+
+    def _verify(self, b: int, v: int, n_enc: int, var_mask_np, device) -> bool:
+        """Whether the Triton forward and the pure forward give the same bits for two synthetic series of this shape (a wave with
+        noise, a random walk with a padded start), the variates of the mask absent."""
+        g = torch.Generator(device=device)
+        g.manual_seed(8675309 + 1009 * b + 31 * v + n_enc)
+        p = self.cfg.patch_size
+        ok = True
+        for kind, pad in (("wave", 0), ("walk", 11)):
+            n = n_enc * p - pad
+            t = torch.arange(n, device=device, dtype=torch.float32)
+            noise = torch.randn((b, v, n), generator=g, device=device)
+            if kind == "wave":
+                amp = 1.0 + torch.rand((b, v, 1), generator=g, device=device)
+                ctx = amp * torch.sin(0.21 * t)[None, None, :] + 0.1 * noise
+            else:
+                ctx = torch.cumsum(noise, dim=-1)
+            if var_mask_np is not None:
+                absent = torch.from_numpy(~np.asarray(var_mask_np, dtype=bool)).to(
+                    device
+                )
+                ctx = torch.where(absent[:, :, None], torch.nan, ctx)
+            ctx = ctx.contiguous()
+            fast = self._forward_fast(ctx, var_mask_np)
+            ref = self._pure_forward_of(ctx, var_mask_np)
+            ok &= _same_bits(fast, ref)
+        return bool(ok)
+
     def forward(
         self, context: torch.Tensor, var_mask_np: np.ndarray | None = None
     ) -> torch.Tensor:
@@ -4847,18 +4889,43 @@ class BasinTinyTriton(pt.BasinTiny):
         if not self.tri:
             return super().forward(context, var_mask_np)
         cfg = self.cfg
-        device = context.device
-        hp = self.n_out_patches
-
-        self._mark("start")
         # the number of context patches (the features stage truncates to the longest context)
         n_enc = -(
             -min(context.shape[-1], cfg.max_context_patches * cfg.patch_size)
             // cfg.patch_size
         )
-        s = n_enc + hp
-        if not self._tri_ok(b, v, s):
+        if not self._tri_ok(b, v, n_enc + self.n_out_patches):
             return super().forward(context, var_mask_np)
+        if self.self_check:
+            key = (
+                b,
+                v,
+                n_enc,
+                None if var_mask_np is None else var_mask_np.tobytes(),
+            )
+            ok = self._verified.get(key)
+            if ok is None:
+                if len(self._verified) > 4096:
+                    self._verified.clear()
+                ok = self._verified[key] = self._verify(
+                    b, v, n_enc, var_mask_np, context.device
+                )
+            if not ok:
+                return self._pure_forward_of(context, var_mask_np)
+        return self._forward_fast(context, var_mask_np)
+
+    def _forward_fast(self, context: torch.Tensor, var_mask_np) -> torch.Tensor:
+        b, v, _ = context.shape
+        cfg = self.cfg
+        device = context.device
+        hp = self.n_out_patches
+
+        self._mark("start")
+        n_enc = -(
+            -min(context.shape[-1], cfg.max_context_patches * cfg.patch_size)
+            // cfg.patch_size
+        )
+        s = n_enc + hp
         _STREAM[0] = torch.cuda.current_stream().cuda_stream
         plan_t = self._tplans.get((b, v, n_enc))
         if plan_t is None:
