@@ -1773,6 +1773,306 @@ def _k_calm(x_ptr, o_ptr, acl_ptr, kc, calm_ptr, ncp_ptr, T, V):
     tl.store(ncp_ptr + b, (calm32 >= 0.06).to(tl.int8))
 
 
+# ---------------------------------------------------------------------------------------------------------
+# Mixing of the candidates: feature assembly, softmax-weighted sum, narrowing, decode of the reported quantiles
+# ---------------------------------------------------------------------------------------------------------
+@triton.jit(do_not_specialize=["bs0"])
+def _k_feats(
+    state_ptr,
+    leadw_ptr,
+    base_ptr,
+    bs0,
+    rel_a_ptr,
+    abs_a_ptr,
+    spr_a_ptr,
+    conf_a_ptr,
+    rel_b_ptr,
+    spr_b_ptr,
+    conf_b_ptr,
+    trp_ptr,
+    trc_ptr,
+    vu_ptr,
+    vmv_ptr,
+    vtr_ptr,
+    sc_ptr,
+    calm_ptr,
+    feats_ptr,
+    dall_ptr,
+):
+    """The 332 inputs of the mixing network of one (batch row, lead) as bf16, and the candidate moves d_all (9 x 16) as float32.
+    Candidates: 0-2 univariate relative read-outs, 3 the absolute one, 4-5 multivariate, 6-8 the trend fits."""
+    pid = tl.program_id(0)
+    r = pid // 7
+    ld_ = pid % 7
+    out = feats_ptr + pid * 332
+    j = tl.arange(0, 16)
+    c64 = tl.arange(0, 64)
+    st = tl.load(state_ptr + r * 48 + c64, mask=c64 < 48, other=0.0).to(tl.float32)
+    tl.store(out + c64, st.to(tl.bfloat16), mask=c64 < 48)
+    lw = tl.load(leadw_ptr + ld_ * 12 + j, mask=j < 12, other=0.0)
+    tl.store(out + 48 + j, lw.to(tl.bfloat16), mask=j < 12)
+    med = tl.load(base_ptr + r * bs0 + (16 * ld_ + j) * 41 + 20)
+    tl.store(out + 60 + j, _clampf(med, -10.0, 10.0).to(tl.bfloat16))
+    vu = tl.load(vu_ptr + pid).to(tl.float32)
+    vmv = tl.load(vmv_ptr + pid).to(tl.float32)
+    for k in tl.static_range(9):
+        if k < 3:
+            cand = tl.load(rel_a_ptr + (pid * 3 + k) * 16 + j)
+            vk = vu
+        elif k == 3:
+            cand = tl.load(abs_a_ptr + (pid * 3 + 2) * 16 + j).to(tl.float32)
+            vk = vu
+        elif k < 6:
+            cand = tl.load(rel_b_ptr + (pid * 2 + (k - 4)) * 16 + j)
+            vk = vmv
+        else:
+            cand = tl.load(trp_ptr + (pid * 3 + (k - 6)) * 16 + j)
+            vk = tl.load(vtr_ptr + pid * 3 + (k - 6)).to(tl.float32)
+        d = _clampf((cand - med) * vk, -8.0, 8.0)
+        tl.store(dall_ptr + (pid * 9 + k) * 16 + j, d)
+        if k < 3:
+            off = 76 + k * 16
+        elif k == 3:
+            off = 124
+        elif k < 6:
+            off = 200 + (k - 4) * 16
+        else:
+            off = 272 + (k - 6) * 16
+        tl.store(out + off + j, d.to(tl.bfloat16))
+    for k in tl.static_range(3):
+        spr = tl.load(spr_a_ptr + (pid * 3 + k) * 16 + j) * vu
+        tl.store(out + 140 + k * 16 + j, spr.to(tl.bfloat16))
+    c4 = tl.arange(0, 16)
+    conf = tl.load(conf_a_ptr + pid * 12 + c4, mask=c4 < 12, other=0.0)
+    tl.store(out + 188 + c4, conf.to(tl.bfloat16), mask=c4 < 12)
+    for k in tl.static_range(2):
+        spr = tl.load(spr_b_ptr + (pid * 2 + k) * 16 + j) * vmv
+        tl.store(out + 232 + k * 16 + j, spr.to(tl.bfloat16))
+    conf_b = tl.load(conf_b_ptr + pid * 8 + c4, mask=c4 < 8, other=0.0)
+    tl.store(out + 264 + c4, conf_b.to(tl.bfloat16), mask=c4 < 8)
+    trc = tl.load(trc_ptr + pid * 7 + c4, mask=c4 < 7, other=0.0)
+    tl.store(out + 320 + c4, trc.to(tl.bfloat16), mask=c4 < 7)
+    scv = tl.load(sc_ptr + r * 2 + c4, mask=c4 < 2, other=0.0)
+    tl.store(out + 327 + c4, scv.to(tl.bfloat16), mask=c4 < 2)
+    cv = tl.load(calm_ptr + r * 3 + c4, mask=c4 < 3, other=0.0)
+    tl.store(out + 329 + c4, cv.to(tl.bfloat16), mask=c4 < 3)
+
+
+@triton.jit
+def _cand_ok(k: tl.constexpr, vu, vmv, vtr_ptr, pid):
+    """Whether candidate k (0 base, 1-4 univariate, 5-6 multivariate, 7-9 trends) is valid."""
+    if k == 0:
+        return vu * 0 + 1
+    elif k < 5:
+        return vu
+    elif k < 7:
+        return vmv
+    else:
+        return tl.load(vtr_ptr + pid * 3 + (k - 7))
+
+
+@triton.jit
+def _wd(k: tl.constexpr, logits_ptr, dall_ptr, pid, j, ok, neg, mx, ssum):
+    """0 + softmax_weight(k) * move(k - 1): the term of the sums over the candidates (each accumulator starts at 0)."""
+    x = tl.load(logits_ptr + (pid * 10 + k) * 16 + j).to(tl.float32)
+    w = tl.div_rn(libdevice.exp(tl.where(ok != 0, x, neg) - mx), ssum)
+    return 0.0 + w * tl.load(dall_ptr + (pid * 9 + (k - 1)) * 16 + j)
+
+
+@triton.jit
+def _k_mix(
+    logits_ptr,
+    nar_ptr,
+    dall_ptr,
+    vu_ptr,
+    vmv_ptr,
+    vtr_ptr,
+    base_ptr,
+    bs0,
+    out_ptr,
+):
+    """Softmax over the ten candidates (the invalid ones at -1e9 in bf16), the weighted sum of the moves, the narrowing towards
+    the median, and the fused quantiles (16 steps x 41) of one (batch row, lead)."""
+    pid = tl.program_id(0)
+    r = pid // 7
+    ld_ = pid % 7
+    j = tl.arange(0, 16)
+    neg = tl.full((1,), -1e9, dtype=tl.float32).to(tl.bfloat16).to(tl.float32)
+    vu = tl.load(vu_ptr + pid)
+    vmv = tl.load(vmv_ptr + pid)
+    mx = tl.full((16,), float("-inf"), dtype=tl.float32)
+    for k in tl.static_range(10):
+        ok = _cand_ok(k, vu, vmv, vtr_ptr, pid)
+        x = tl.load(logits_ptr + (pid * 10 + k) * 16 + j).to(tl.float32)
+        mx = tl.maximum(mx, tl.where(ok != 0, x, neg))
+    ssum = tl.zeros((16,), dtype=tl.float32)
+    for k in tl.static_range(10):
+        ok = _cand_ok(k, vu, vmv, vtr_ptr, pid)
+        x = tl.load(logits_ptr + (pid * 10 + k) * 16 + j).to(tl.float32)
+        e = libdevice.exp(tl.where(ok != 0, x, neg) - mx)
+        if k == 0:
+            ssum = e
+        else:
+            ssum = ssum + e
+    a0 = _wd(
+        1,
+        logits_ptr,
+        dall_ptr,
+        pid,
+        j,
+        _cand_ok(1, vu, vmv, vtr_ptr, pid),
+        neg,
+        mx,
+        ssum,
+    )
+    a1 = _wd(
+        2,
+        logits_ptr,
+        dall_ptr,
+        pid,
+        j,
+        _cand_ok(2, vu, vmv, vtr_ptr, pid),
+        neg,
+        mx,
+        ssum,
+    )
+    a2 = _wd(
+        3,
+        logits_ptr,
+        dall_ptr,
+        pid,
+        j,
+        _cand_ok(3, vu, vmv, vtr_ptr, pid),
+        neg,
+        mx,
+        ssum,
+    )
+    a3 = _wd(
+        4,
+        logits_ptr,
+        dall_ptr,
+        pid,
+        j,
+        _cand_ok(4, vu, vmv, vtr_ptr, pid),
+        neg,
+        mx,
+        ssum,
+    )
+    a4 = _wd(
+        5,
+        logits_ptr,
+        dall_ptr,
+        pid,
+        j,
+        _cand_ok(5, vu, vmv, vtr_ptr, pid),
+        neg,
+        mx,
+        ssum,
+    )
+    a5 = _wd(
+        6,
+        logits_ptr,
+        dall_ptr,
+        pid,
+        j,
+        _cand_ok(6, vu, vmv, vtr_ptr, pid),
+        neg,
+        mx,
+        ssum,
+    )
+    a6 = _wd(
+        7,
+        logits_ptr,
+        dall_ptr,
+        pid,
+        j,
+        _cand_ok(7, vu, vmv, vtr_ptr, pid),
+        neg,
+        mx,
+        ssum,
+    )
+    a7 = _wd(
+        8,
+        logits_ptr,
+        dall_ptr,
+        pid,
+        j,
+        _cand_ok(8, vu, vmv, vtr_ptr, pid),
+        neg,
+        mx,
+        ssum,
+    )
+    a8 = _wd(
+        9,
+        logits_ptr,
+        dall_ptr,
+        pid,
+        j,
+        _cand_ok(9, vu, vmv, vtr_ptr, pid),
+        neg,
+        mx,
+        ssum,
+    )
+    # sum(dim=2) of the groups of 3, 1, 2 and 3 candidates: four accumulators added in order, the missing ones are 0
+    g0 = ((a0 + a1) + a2) + 0.0
+    g1 = ((a3 + 0.0) + 0.0) + 0.0
+    g2 = ((a4 + a5) + 0.0) + 0.0
+    g3 = ((a6 + a7) + a8) + 0.0
+    move = ((g0 + g1) + g2) + g3
+    vt0 = tl.load(vtr_ptr + pid * 3 + 0)
+    vt1 = tl.load(vtr_ptr + pid * 3 + 1)
+    vt2 = tl.load(vtr_ptr + pid * 3 + 2)
+    anyact = tl.maximum(tl.maximum(vu, vmv), tl.maximum(vt0, tl.maximum(vt1, vt2))).to(
+        tl.float32
+    )
+    nl = tl.load(nar_ptr + pid * 16 + j).to(tl.float32)
+    g_nar = tl.div_rn(1.0, 1.0 + libdevice.exp(-nl)).to(tl.bfloat16).to(tl.float32)
+    narrow = (anyact * g_nar) * 0.800000011920929
+    q = tl.arange(0, 64)
+    mq = q < 41
+    row = 16 * ld_ + j
+    base = tl.load(
+        base_ptr + r * bs0 + row[:, None] * 41 + q[None, :], mask=mq[None, :], other=0.0
+    )
+    med = tl.load(base_ptr + r * bs0 + row * 41 + 20)
+    fused = (base + move[:, None]) - narrow[:, None] * (base - med[:, None])
+    tl.store(
+        out_ptr + (r * 112 + row[:, None]) * 41 + q[None, :], fused, mask=mq[None, :]
+    )
+
+
+@triton.jit(do_not_specialize=["R", "V", "ls0", "ls1"])
+def _k_decode(
+    fused_ptr, base_ptr, loc_ptr, scale_ptr, ls0, ls1, out_ptr, R, V, BR: tl.constexpr
+):
+    """The 9 reported quantiles (columns 4, 8, ..., 36 of the 41) of every (batch, variate, step): float64 sinh(clamp(z, +-12)) *
+    scale + loc, as float32, made monotone with a running maximum. Variate 0 is read from the fused quantiles, the others from
+    the base ones. Rows i = (b * V + v) * 112 + step."""
+    i = tl.program_id(0) * BR + tl.arange(0, BR)
+    mi = i < R
+    bv = i // 112
+    step = i % 112
+    v = bv % V
+    b = bv // V
+    loc = tl.load(loc_ptr + b * ls0 + v * ls1, mask=mi, other=0.0)
+    scale = tl.load(scale_ptr + b * ls0 + v * ls1, mask=mi, other=0.0)
+    run = tl.zeros((BR,), dtype=tl.float32)
+    for c in tl.static_range(9):
+        zf = tl.load(
+            fused_ptr + (b * 112 + step) * 41 + 4 + 4 * c, mask=mi & (v == 0), other=0.0
+        )
+        zb = tl.load(base_ptr + i * 41 + 4 + 4 * c, mask=mi & (v != 0), other=0.0)
+        z = tl.where(v == 0, zf, zb).to(tl.float64)
+        z = tl.where(z < -12.0, -12.0, tl.where(z > 12.0, 12.0, z))
+        qv = (libdevice.sinh(z) * scale + loc).to(tl.float32)
+        if c == 0:
+            run = qv
+        else:
+            take = (qv != qv) | ((run == run) & (qv >= run))
+            run = tl.where(take, qv, run)
+        tl.store(out_ptr + i * 9 + c, run, mask=mi)
+
+
 class FusedHead(pt.SurgicalCopyTrend):
     """The copy/trend head with the stages that have Triton kernels replaced one by one (the other stages and the order of
     the stages are the PyTorch code)."""
@@ -1786,6 +2086,33 @@ class FusedHead(pt.SurgicalCopyTrend):
                 x_raw_work, obs_work, anchor_loc, anchor_scale
             )
         return trends_forward(self, x_raw_work, obs_work, anchor_loc, anchor_scale)
+
+    def _pure_forward(
+        self,
+        h_origin,
+        base_z_q,
+        x_ctx,
+        obs_ctx,
+        anchor_loc,
+        anchor_scale,
+        var_mask,
+        valid_j_f,
+        final,
+    ):
+        fused = super().forward(
+            h_origin,
+            base_z_q,
+            x_ctx,
+            obs_ctx,
+            anchor_loc,
+            anchor_scale,
+            var_mask,
+            valid_j_f,
+        )
+        if not final:
+            return fused
+        q9 = pt.BasinTiny._invert_asinh(fused[..., 4:37:4], anchor_loc, anchor_scale)
+        return q9.cummax(dim=-1).values
 
     def _k64(self, device):
         k = getattr(self, "_k64_cache", None)
@@ -1806,12 +2133,14 @@ class FusedHead(pt.SurgicalCopyTrend):
         var_mask: torch.Tensor,  # (B, V) bool
         valid_j_f: torch.Tensor
         | None = None,  # (B, V, V) float32, cached by the caller
+        final: bool = False,
     ) -> torch.Tensor:
-        """Inference only: the fused forecast is computed for the target variate (the others keep the base forecast)."""
+        """Inference only: the fused forecast is computed for the target variate (the others keep the base forecast). With `final` the
+        result is the model's output, the nine reported quantiles of every variate (B, V, 112, 9) after the decode and cummax."""
         b, v, steps = x_ctx.shape
         device = h_origin.device
         if not self._triton_ok(steps, device) or v < 2:
-            return super().forward(
+            return self._pure_forward(
                 h_origin,
                 base_z_q,
                 x_ctx,
@@ -1820,6 +2149,7 @@ class FusedHead(pt.SurgicalCopyTrend):
                 anchor_scale,
                 var_mask,
                 valid_j_f,
+                final,
             )
         p, leads = self.patch, self.leads
         ld = self.ld
@@ -1944,11 +2274,10 @@ class FusedHead(pt.SurgicalCopyTrend):
             second_ = self._readout_all(
                 readout_cache, scored[:, nu_:], lvl_u, us_u, sharp[nu_:], shared_ro
             )
-            rel_out_a, abs_out_a, spr_out_a, conf_out_a = (
-                torch.cat((first_[i], second_[i]), dim=2) for i in range(4)
-            )
             valid_raw, ahead = first_[4], first_[5]
-            mean_sc = torch.cat((first_[6], second_[6]), dim=2)
+            mean_sc_u = first_[
+                6
+            ]  # (rows, 7, 3): the sharpest univariate candidate is the last one
         else:
             rel_out_a, abs_out_a, spr_out_a, conf_out_a, valid_raw, ahead, mean_sc = (
                 self._readout_all(readout_cache, scored, lvl_u, us_u, sharp)
@@ -2007,13 +2336,13 @@ class FusedHead(pt.SurgicalCopyTrend):
                 dim=1,
             )
             # copy if the hold-out beats naive (< 0.90) or the sharp match is very tight (< 0.08)
-            sc_pass = (has_sc & (err_sc < 0.90)) | (mean_sc[:, 0, nu - 1] < 0.08)
+            sc_pass = (has_sc & (err_sc < 0.90)) | (mean_sc_u[:, 0, nu - 1] < 0.08)
         else:
             # short context (< 224): only genuinely tight matches (< 0.12)
             self_check = self._const(
                 ("z2", rows, device), lambda: torch.zeros(rows, 2, device=device)
             )
-            sc_pass = mean_sc[:, 0, nu - 1] < 0.12
+            sc_pass = mean_sc_u[:, 0, nu - 1] < 0.12
         analog_gate = (not_calm_plateau & sc_pass)[:, None]
         valid_u = valid_raw & analog_gate
         if multi:
@@ -2028,120 +2357,75 @@ class FusedHead(pt.SurgicalCopyTrend):
         tr_paths, tr_conf, valid_tr = self._compute_unchoked_trends(xw, ow, alw, asw)
 
         # softmax convex mixture of the candidates in asinh space
-        base_z_w = base_z_q[:, :1].reshape(rows, leads, p, self.n_q).float()
-        med = base_z_w[..., self.median_idx]
-        med_k = med[:, :, None, :]
-
-        cand_valid = torch.cat(
-            (
-                self._const(
-                    ("t", rows, device),
-                    lambda: torch.ones(rows, leads, 1, dtype=torch.bool, device=device),
-                ),
-                valid_u[:, :, None].expand(rows, leads, self.n_u_rel + self.n_u_abs),
-                valid_mv[:, :, None].expand(rows, leads, self.n_mv),
-                valid_tr,
-            ),
-            dim=2,
-        )[..., None]  # (R, 7, 10, 1)
-        vall = cand_valid[:, :, 1:].float()  # validity of the 9 candidates' moves
-        if multi:
-            cand = torch.cat(
-                (
-                    rel_out_a[:, :, :nu],
-                    abs_out_a[:, :, nu - 1 : nu],
-                    rel_out_a[:, :, nu:],
-                    tr_paths,
-                ),
-                dim=2,
-            )
-        else:
-            cand = torch.cat(
-                (
-                    rel_out_a[:, :, :nu],
-                    abs_out_a[:, :, nu - 1 : nu],
-                    self._const(
-                        ("zc", rows, device),
-                        lambda: torch.zeros(rows, leads, self.n_mv, p, device=device),
-                    ),
-                    tr_paths,
-                ),
-                dim=2,
-            )
-        d_all = ((cand - med_k) * vall).clamp(-8.0, 8.0)  # (R, 7, 9, 16)
-        vu, vmv = vall[:, :, :1], vall[:, :, 4:5]
-        if multi:
-            spr_mv, conf_mv = spr_out_a[:, :, nu:], conf_out_a[:, :, nu:]
-        else:
-            spr_mv = self._const(
-                ("zc", rows, device),
-                lambda: torch.zeros(rows, leads, self.n_mv, p, device=device),
-            )
-            conf_mv = self._const(
-                ("zf", rows, device),
-                lambda: torch.zeros(rows, leads, self.n_mv, 4, device=device),
-            )
-
         state = F.linear(
             h_origin[:, :1].reshape(rows, -1).float().to(ld), self.w_state, self.b_state
-        )[:, None, :].expand(rows, leads, 48)
-        feats = torch.cat(
-            [
-                state,
-                t.lead_w[None].expand(rows, leads, 12),
-                med.clamp(-10.0, 10.0),
-                d_all[:, :, :nu].flatten(2),
-                d_all[:, :, nu : nu + 1].flatten(2),
-                (spr_out_a[:, :, :nu] * vu).flatten(2),
-                conf_out_a[:, :, :nu].flatten(2),
-                d_all[:, :, nu + 1 : nu + 1 + self.n_mv].flatten(2),
-                (spr_mv * vmv).flatten(2),
-                conf_mv.flatten(2),
-                d_all[:, :, nu + 1 + self.n_mv :].flatten(2),
-                tr_conf,
-                self_check[:, None, :].expand(rows, leads, 2),
-                calm_feats[:, None, :].expand(rows, leads, 3),
-            ],
-            dim=-1,
+        )
+        feats = torch.empty((rows, leads, 332), dtype=ld, device=device)
+        d_all = torch.empty((rows, leads, 9, p), dtype=torch.float32, device=device)
+        base_q = base_z_q if base_z_q.stride(-1) == 1 else base_z_q.contiguous()
+        _kernel(_k_feats, 2, 2)(
+            (rows * leads,),
+            state,
+            t.lead_w,
+            base_q,
+            base_q.stride(0),
+            first_[0],
+            first_[1],
+            first_[2],
+            first_[3],
+            second_[0],
+            second_[2],
+            second_[3],
+            tr_paths,
+            tr_conf,
+            valid_u.view(torch.uint8),
+            valid_mv.view(torch.uint8),
+            valid_tr.view(torch.uint8),
+            self_check,
+            calm_feats,
+            feats,
+            d_all,
         )
         hid = F.silu(
             F.linear(
-                F.silu(F.linear(feats.to(ld), self.w_m0, self.b_m0)),
-                self.w_m1,
-                self.b_m1,
+                F.silu(F.linear(feats, self.w_m0, self.b_m0)), self.w_m1, self.b_m1
             )
         )
-        logits = F.linear(hid, self.w_mix, self.b_mix).view(
-            rows, leads, self.n_cands, p
+        logits = F.linear(hid, self.w_mix, self.b_mix)
+        nar = F.linear(hid, self.w_nar, self.b_nar)
+        fused = torch.empty((rows, 112, self.n_q), dtype=torch.float32, device=device)
+        _kernel(_k_mix, 2, 2)(
+            (rows * leads,),
+            logits,
+            nar,
+            d_all,
+            valid_u.view(torch.uint8),
+            valid_mv.view(torch.uint8),
+            valid_tr.view(torch.uint8),
+            base_q,
+            base_q.stride(0),
+            fused,
         )
-        logits = logits.masked_fill(~cand_valid, -1e9)
-        w_mix = torch.softmax(logits, dim=2)
-
-        o1 = 1
-        o2 = o1 + self.n_u_rel
-        o3 = o2 + self.n_u_abs
-        o4 = o3 + self.n_mv
-        o5 = o4 + self.n_tr
-        wd = w_mix[:, :, 1:] * d_all  # (R, 7, 9, 16)
-        move = (
-            wd[:, :, : o2 - o1].sum(dim=2)
-            + wd[:, :, o2 - o1 : o3 - o1].sum(dim=2)
-            + wd[:, :, o3 - o1 : o4 - o1].sum(dim=2)
-            + wd[:, :, o4 - o1 : o5 - o1].sum(dim=2)
+        if not final:
+            return torch.cat(
+                (fused.view(b, 1, self.horizon, self.n_q), base_z_q[:, 1:]), dim=1
+            )
+        # the decode of the nine reported quantiles of every variate and the running maximum over them
+        q9 = torch.empty((b, v, self.horizon, 9), dtype=torch.float32, device=device)
+        n_dec = b * v * self.horizon
+        _kernel(_k_decode, 2, 2, BR=64)(
+            (_cdiv(n_dec, 64),),
+            fused,
+            base_q,
+            anchor_loc,
+            anchor_scale,
+            anchor_loc.stride(0),
+            anchor_loc.stride(1),
+            q9,
+            n_dec,
+            v,
         )
-
-        any_active = (valid_u | valid_mv | valid_tr.any(dim=-1)).float()[:, :, None]
-        g_nar = torch.sigmoid(F.linear(hid, self.w_nar, self.b_nar)).view(
-            rows, leads, p
-        )
-        narrow = (any_active * g_nar)[..., None] * 0.80
-        fused_z = (
-            base_z_w + move[..., None] - narrow * (base_z_w - med[..., None])
-        ).reshape(b, 1, self.horizon, self.n_q)
-
-        if v == 1:
-            return fused_z
-        return torch.cat((fused_z, base_z_q[:, 1:]), dim=1)
+        return q9
 
     @torch.no_grad()
     def _readout_shared(self, cache, level, usable):
@@ -2406,7 +2690,7 @@ class BasinTinyTriton(pt.BasinTiny):
         scale_last = anc_scale[:, :, -1]
         last_s_steps = n_enc * cfg.patch_size
 
-        fused_z_last = self.surgical_copy.forward(
+        out = self.surgical_copy.forward(
             h_dec[:, :, -1].mean(dim=2),
             base_z_last,
             st["x_padded"][..., :last_s_steps],
@@ -2415,11 +2699,9 @@ class BasinTinyTriton(pt.BasinTiny):
             scale_last,
             stat.var_mask,
             stat.valid_j_f,
+            final=True,
         )
         self._mark("copy/trend head")
-        q9 = self._invert_asinh(fused_z_last[..., 4:37:4], loc_last, scale_last)
-        out = q9.cummax(dim=-1).values
-        self._mark("sinh decode")
         return out
 
 
