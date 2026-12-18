@@ -131,6 +131,11 @@ time-series foundation model, Timestral-28M, its nMASE is clearly better
 (0.745 against 0.760, 2.0% lower), and its median forecast is much faster
 (22.5 ms against 35.6 ms, 37% less time).
 
+The NASA datasets are on average hard to forecast. Both classical
+models, Holt-Winters and AutoTheta, score worse than the naive forecast
+(nMASE above 1), and they fall far behind every pretrained model, whose
+error is 24–29% lower.
+
 Every model was timed the same way: one forecast per call, on an RTX 5070,
 each model as its package ships it, with no custom kernels. Basin-Tiny's
 optimised version (Triton kernels replayed as CUDA graphs) gives the same
