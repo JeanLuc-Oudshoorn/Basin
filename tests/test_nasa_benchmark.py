@@ -38,6 +38,12 @@ def table(rows=5000, columns=8, name="t", unit="u", kind=CONTINUOUS, seed=0):
     return Table("demo", name, kind, unit, names, values, "1 s", "demo.mat")
 
 
+def load_npz(path):
+    """The arrays of an .npz file, with the file closed again (Windows)."""
+    with np.load(path) as saved:
+        return dict(saved)
+
+
 class Sources(unittest.TestCase):
     def test_regrid_averages_fills_and_cuts(self):
         # Two rows per second for 10 s, a pause of a minute, then one row per 2 s.
@@ -377,7 +383,7 @@ class Cases(unittest.TestCase):
             self.assertNotIn("reused_from", record["models"]["naive"])
             # The copied forecasts are those of the first run; the scores match.
             copied, made = (
-                dict(np.load(r / "forecasts/holtwinters.npz")) for r in (again, first)
+                load_npz(r / "forecasts/holtwinters.npz") for r in (again, first)
             )
             self.assertTrue(np.array_equal(copied["quantiles"], made["quantiles"]))
             self.assertTrue(np.array_equal(copied["seconds"], made["seconds"]))
