@@ -215,87 +215,11 @@ def _silu_bf16(u):
 
 
 # ---------------------------------------------------------------------------------------------------------
-# Feed-forward block: x + W3 (gate * silu(up)),  [gate | up] = W12 (rmsnorm(x) * w)
+# Layer constants and weights. A block runs as: residual add + norm, [q | k | v | gate] projection with the q/k preparation
+# (norm, RoPE, length scale, value residual) in its epilogue, attention (PyTorch's memory-efficient kernel, called directly),
+# gated output projection; then the group attention the same way for every other block, and the feed-forward block
+# x + W3 (gate * silu(up)), [gate | up] = W12 (rmsnorm(x) * w)
 # ---------------------------------------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------------------------------------
-# Time attention: rmsnorm + [q | k | v | gate] projection, q/k norm + RoPE + length scale + value residual, attention
-# (PyTorch's memory-efficient kernel, called directly), gated output projection + residual
-# ---------------------------------------------------------------------------------------------------------
-@triton.jit(do_not_specialize=["M", "S", "eps"])
-def _k_qkv_prep(
-    qg_ptr,
-    cos_ptr,
-    sin_ptr,
-    ls_ptr,
-    qkw_ptr,
-    alpha_ptr,
-    oma_ptr,
-    vfirst_ptr,
-    out_ptr,
-    vout_ptr,
-    M,
-    S,
-    eps,
-    LAYER0: tl.constexpr,
-    BR: tl.constexpr,
-):
-    """From the [q | k | v | gate] projection qg (M, 1536) bf16 to q, k, v (3, M, 384) bf16 in (row, head, channel) order:
-    q, k: RMSNorm per head (rounded to bf16), times the weight, partial RoPE on the first 32 channels, q times the length
-          scale of its token, rounded to bf16;
-    v:    layer 0 unchanged, later layers bf16(bf16((1 - a) * v) + bf16(a * v_first)) with a the layer's per-head gate."""
-    pid_m = tl.program_id(0)
-    pid_h = tl.program_id(1)
-    kind = pid_h // 6
-    h = pid_h % 6
-    rm = pid_m * BR + tl.arange(0, BR)
-    mm = rm < M
-    c = tl.arange(0, 64)
-    base_in = qg_ptr + rm[:, None] * 1536 + kind * 384 + h * 64
-    out_base = out_ptr + kind * M * 384 + rm[:, None] * 384 + h * 64
-    if kind < 2:
-        t = tl.arange(0, 32)
-        a0 = tl.load(base_in + t[None, :], mask=mm[:, None], other=0.0).to(tl.float32)
-        a1 = tl.load(base_in + 32 + t[None, :], mask=mm[:, None], other=0.0).to(
-            tl.float32
-        )
-        ss = _tree32(a0 * a0 + a1 * a1)
-        rms = tl.rsqrt(ss * 0.015625 + eps)
-        w = tl.load(qkw_ptr + kind * 64 + c)
-        f = tl.load(base_in + c[None, :], mask=mm[:, None], other=0.0).to(tl.float32)
-        z = (f * rms[:, None]).to(tl.bfloat16).to(tl.float32) * w[None, :]
-        cp = tl.where(c < 32, (c + 16) % 32, c)
-        fp = tl.load(base_in + cp[None, :], mask=mm[:, None], other=0.0).to(tl.float32)
-        wp = tl.load(qkw_ptr + kind * 64 + cp)
-        zp = (fp * rms[:, None]).to(tl.bfloat16).to(tl.float32) * wp[None, :]
-        srow = rm % S
-        rmask = mm[:, None] & (c[None, :] < 32)
-        cs = tl.load(cos_ptr + srow[:, None] * 32 + c[None, :], mask=rmask, other=0.0)
-        sn = tl.load(sin_ptr + srow[:, None] * 32 + c[None, :], mask=rmask, other=0.0)
-        val = tl.where(c[None, :] < 32, z * cs + zp * sn, z)
-        if kind == 0:
-            ls = tl.load(ls_ptr + rm, mask=mm, other=1.0)
-            val = val * ls[:, None]
-        tl.store(out_base + c[None, :], val.to(tl.bfloat16), mask=mm[:, None])
-    else:
-        v = tl.load(base_in + c[None, :], mask=mm[:, None], other=0.0)
-        vout = vout_ptr + rm[:, None] * 384 + h * 64
-        if LAYER0:
-            tl.store(vout + c[None, :], v, mask=mm[:, None])
-        else:
-            a = tl.load(alpha_ptr + h)
-            o = tl.load(oma_ptr + h)
-            vf = tl.load(
-                vfirst_ptr + rm[:, None] * 384 + h * 64 + c[None, :],
-                mask=mm[:, None],
-                other=0.0,
-            ).to(tl.float32)
-            t1 = (v.to(tl.float32) * o).to(tl.bfloat16).to(tl.float32)
-            t2 = (a * vf).to(tl.bfloat16).to(tl.float32)
-            tl.store(vout + c[None, :], (t1 + t2).to(tl.bfloat16), mask=mm[:, None])
-
-
 def _splitk_rows(m: int) -> bool:
     """Rows for which cuBLAS computes the K = 992 product in eight bf16-rounded slices of 128 (RTX 5070, cuBLAS of torch
     2.12 + CUDA 13; measured by `triton_unit.py`, which re-checks it)."""
@@ -393,40 +317,180 @@ def _k_phase(u_ptr, csm_ptr, cnt_ptr, ph_ptr, B, V, N, S):
                 tl.store(ph_ptr + base + 32 + c, sin_v)
 
 
-@triton.jit(do_not_specialize=["M", "V", "eps"])
-def _k_group_prep(qg_ptr, ph_ptr, qkw_ptr, out_ptr, M, V, eps, BR: tl.constexpr):
-    """q and k of the group attention (M, 384) bf16 from the projection qg (M, 1536): RMSNorm per head (rounded to bf16), times
-    the weight, rotated by the phase of its token / head / variate (both halves of the 64 channels use the 32 phases)."""
+# ---------------------------------------------------------------------------------------------------------
+# Projection [q | k | v | gate] with the preparation of q and k in the epilogue: a program computes one head of one kind (64
+# columns) for BM rows, so everything the preparation needs (the norm over the head, the partner channels of the rotation)
+# is in its registers; the partner channels come from a second accumulator over the permuted weight rows (the same
+# arithmetic as the column itself, so the same bits)
+# ---------------------------------------------------------------------------------------------------------
+@triton.jit
+def _gemm_rows(
+    a_ptr,
+    w_ptr,
+    rm,
+    mm,
+    wrow,
+    K: tl.constexpr,
+    BM: tl.constexpr,
+    BN: tl.constexpr,
+    BK: tl.constexpr,
+):
+    """Float32 accumulator [BM, BN] of the rows rm of a (M, K) bf16 times the rows `wrow` of W (N, K) bf16, K in order."""
+    acc = tl.zeros((BM, BN), dtype=tl.float32)
+    for k in range(0, K, BK):
+        rk = k + tl.arange(0, BK)
+        a = tl.load(a_ptr + rm[:, None] * K + rk[None, :], mask=mm[:, None], other=0.0)
+        b = tl.load(w_ptr + wrow[:, None] * K + rk[None, :])
+        acc = tl.dot(a, tl.trans(b), acc)
+    return acc
+
+
+@triton.jit
+def _head_rms(f, eps, BM: tl.constexpr):
+    """rsqrt(mean(f^2) + eps) per row of the head f [BM, 64] (float32 values of bf16), summed in the order of `_tree32`: lane t
+    holds channels t and 32 + t."""
+    x3 = tl.reshape(f, [BM, 2, 32])
+    sel = tl.arange(0, 2)[None, :, None]
+    a0 = tl.sum(tl.where(sel == 0, x3, 0.0), axis=1)
+    a1 = tl.sum(tl.where(sel == 1, x3, 0.0), axis=1)
+    ss = _tree32(a0 * a0 + a1 * a1)
+    return tl.rsqrt(ss * 0.015625 + eps)
+
+
+@triton.jit(do_not_specialize=["M", "S", "eps"])
+def _k_qkvg_time(
+    a_ptr,
+    w_ptr,
+    cos_ptr,
+    sin_ptr,
+    ls_ptr,
+    qkw_ptr,
+    alpha_ptr,
+    oma_ptr,
+    vfirst_ptr,
+    qkv_ptr,
+    vout_ptr,
+    g_ptr,
+    M,
+    S,
+    eps,
+    LAYER0: tl.constexpr,
+    BM: tl.constexpr,
+    BK: tl.constexpr,
+):
+    """h (M, 384) bf16 -> q, k, v (3, M, 384) in (row, head, channel) order and the gate (columns 1152 .. 1535 of g, M x 1536):
+    q, k: bf16 projection, RMSNorm per head (rounded to bf16), times the weight, partial RoPE on the first 32 channels, q times
+          the length scale of its token, rounded to bf16;
+    v:    layer 0 the bf16 projection, later layers bf16(bf16((1 - a) * v) + bf16(a * v_first)), a the layer's per-head gate;
+    gate: the bf16 projection."""
     pid_m = tl.program_id(0)
-    pid_h = tl.program_id(1)
-    kind = pid_h // 6
-    h = pid_h % 6
-    rm = pid_m * BR + tl.arange(0, BR)
+    pid_n = tl.program_id(1)
+    kind = pid_n // 6
+    h = pid_n % 6
+    rm = pid_m * BM + tl.arange(0, BM)
     mm = rm < M
     c = tl.arange(0, 64)
-    base_in = qg_ptr + rm[:, None] * 1536 + kind * 384 + h * 64
-    t = tl.arange(0, 32)
-    a0 = tl.load(base_in + t[None, :], mask=mm[:, None], other=0.0).to(tl.float32)
-    a1 = tl.load(base_in + 32 + t[None, :], mask=mm[:, None], other=0.0).to(tl.float32)
-    ss = _tree32(a0 * a0 + a1 * a1)
-    rms = tl.rsqrt(ss * 0.015625 + eps)
-    w = tl.load(qkw_ptr + kind * 64 + c)
-    f = tl.load(base_in + c[None, :], mask=mm[:, None], other=0.0).to(tl.float32)
-    z = (f * rms[:, None]).to(tl.bfloat16).to(tl.float32) * w[None, :]
-    cp = (c + 32) % 64
-    fp = tl.load(base_in + cp[None, :], mask=mm[:, None], other=0.0).to(tl.float32)
-    wp = tl.load(qkw_ptr + kind * 64 + cp)
-    zp = (fp * rms[:, None]).to(tl.bfloat16).to(tl.float32) * wp[None, :]
-    zp = tl.where(c[None, :] < 32, -zp, zp)
-    pbase = ph_ptr + (((rm // V) * 6 + h) * V + (rm % V)) * 64
-    cs = tl.load(pbase[:, None] + (c % 32)[None, :], mask=mm[:, None], other=0.0)
-    sn = tl.load(pbase[:, None] + 32 + (c % 32)[None, :], mask=mm[:, None], other=0.0)
-    val = z * cs + zp * sn
-    tl.store(
-        out_ptr + kind * M * 384 + rm[:, None] * 384 + h * 64 + c[None, :],
-        val.to(tl.bfloat16),
-        mask=mm[:, None],
-    )
+    acc = _gemm_rows(a_ptr, w_ptr, rm, mm, pid_n * 64 + c, 384, BM, 64, BK)
+    f_bf = acc.to(tl.bfloat16)
+    if kind < 2:
+        cp = tl.where(c < 32, (c + 16) % 32, c)
+        acc_p = _gemm_rows(a_ptr, w_ptr, rm, mm, pid_n * 64 + cp, 384, BM, 64, BK)
+        f = f_bf.to(tl.float32)
+        fp = acc_p.to(tl.bfloat16).to(tl.float32)
+        rms = _head_rms(f, eps, BM)
+        w = tl.load(qkw_ptr + kind * 64 + c)
+        z = (f * rms[:, None]).to(tl.bfloat16).to(tl.float32) * w[None, :]
+        wp = tl.load(qkw_ptr + kind * 64 + cp)
+        zp = (fp * rms[:, None]).to(tl.bfloat16).to(tl.float32) * wp[None, :]
+        srow = rm % S
+        rmask = mm[:, None] & (c[None, :] < 32)
+        cs = tl.load(cos_ptr + srow[:, None] * 32 + c[None, :], mask=rmask, other=0.0)
+        sn = tl.load(sin_ptr + srow[:, None] * 32 + c[None, :], mask=rmask, other=0.0)
+        val = tl.where(c[None, :] < 32, z * cs + zp * sn, z)
+        if kind == 0:
+            ls = tl.load(ls_ptr + rm, mask=mm, other=1.0)
+            val = val * ls[:, None]
+        tl.store(
+            qkv_ptr + kind * M * 384 + rm[:, None] * 384 + h * 64 + c[None, :],
+            val.to(tl.bfloat16),
+            mask=mm[:, None],
+        )
+    elif kind == 2:
+        vout = vout_ptr + rm[:, None] * 384 + h * 64
+        if LAYER0:
+            tl.store(vout + c[None, :], f_bf, mask=mm[:, None])
+        else:
+            a = tl.load(alpha_ptr + h)
+            o = tl.load(oma_ptr + h)
+            vf = tl.load(
+                vfirst_ptr + rm[:, None] * 384 + h * 64 + c[None, :],
+                mask=mm[:, None],
+                other=0.0,
+            ).to(tl.float32)
+            t1 = (f_bf.to(tl.float32) * o).to(tl.bfloat16).to(tl.float32)
+            t2 = (a * vf).to(tl.bfloat16).to(tl.float32)
+            tl.store(vout + c[None, :], (t1 + t2).to(tl.bfloat16), mask=mm[:, None])
+    else:
+        tl.store(
+            g_ptr + rm[:, None] * 1536 + pid_n * 64 + c[None, :],
+            f_bf,
+            mask=mm[:, None],
+        )
+
+
+@triton.jit(do_not_specialize=["M", "V", "eps"])
+def _k_qkvg_group(
+    a_ptr,
+    w_ptr,
+    ph_ptr,
+    qkw_ptr,
+    qk_ptr,
+    qgg_ptr,
+    M,
+    V,
+    eps,
+    BM: tl.constexpr,
+    BK: tl.constexpr,
+):
+    """Group attention: h (M, 384) bf16 -> q and k (2, M, 384) (RMSNorm per head rounded to bf16, times the weight, rotated by the
+    phase of the row's token / head / variate) and the raw bf16 projection of v and the gate in columns 768 .. 1535 of qgg."""
+    pid_m = tl.program_id(0)
+    pid_n = tl.program_id(1)
+    kind = pid_n // 6
+    h = pid_n % 6
+    rm = pid_m * BM + tl.arange(0, BM)
+    mm = rm < M
+    c = tl.arange(0, 64)
+    acc = _gemm_rows(a_ptr, w_ptr, rm, mm, pid_n * 64 + c, 384, BM, 64, BK)
+    f_bf = acc.to(tl.bfloat16)
+    if kind < 2:
+        cp = (c + 32) % 64
+        acc_p = _gemm_rows(a_ptr, w_ptr, rm, mm, pid_n * 64 + cp, 384, BM, 64, BK)
+        f = f_bf.to(tl.float32)
+        fp = acc_p.to(tl.bfloat16).to(tl.float32)
+        rms = _head_rms(f, eps, BM)
+        w = tl.load(qkw_ptr + kind * 64 + c)
+        z = (f * rms[:, None]).to(tl.bfloat16).to(tl.float32) * w[None, :]
+        wp = tl.load(qkw_ptr + kind * 64 + cp)
+        zp = (fp * rms[:, None]).to(tl.bfloat16).to(tl.float32) * wp[None, :]
+        zp = tl.where(c[None, :] < 32, -zp, zp)
+        pbase = ph_ptr + (((rm // V) * 6 + h) * V + (rm % V)) * 64
+        cs = tl.load(pbase[:, None] + (c % 32)[None, :], mask=mm[:, None], other=0.0)
+        sn = tl.load(
+            pbase[:, None] + 32 + (c % 32)[None, :], mask=mm[:, None], other=0.0
+        )
+        val = z * cs + zp * sn
+        tl.store(
+            qk_ptr + kind * M * 384 + rm[:, None] * 384 + h * 64 + c[None, :],
+            val.to(tl.bfloat16),
+            mask=mm[:, None],
+        )
+    else:
+        tl.store(
+            qgg_ptr + rm[:, None] * 1536 + pid_n * 64 + c[None, :],
+            f_bf,
+            mask=mm[:, None],
+        )
 
 
 class GroupAttnWeights:
@@ -534,33 +598,6 @@ def _k_add_norm(
         wn = tl.load(nw_ptr + k + c)
         h = ((x1 * rstd[:, None]) * wn[None, :]).to(tl.bfloat16)
         tl.store(h_ptr + hr[:, None] * 384 + off, h, mask=mm[:, None])
-
-
-@triton.jit(do_not_specialize=["M"])
-def _k_gemm(
-    a_ptr,
-    w_ptr,
-    out_ptr,
-    M,
-    N: tl.constexpr,
-    K: tl.constexpr,
-    BM: tl.constexpr,
-    BN: tl.constexpr,
-    BK: tl.constexpr,
-):
-    """out = bf16(a @ W^T) for a (M, K) bf16, W (N, K) bf16: one fp32 accumulator over K in order, as cuBLAS does it."""
-    rm = tl.program_id(0) * BM + tl.arange(0, BM)
-    mm = rm < M
-    rn = tl.program_id(1) * BN + tl.arange(0, BN)
-    acc = tl.zeros((BM, BN), dtype=tl.float32)
-    for k in range(0, K, BK):
-        rk = k + tl.arange(0, BK)
-        a = tl.load(a_ptr + rm[:, None] * K + rk[None, :], mask=mm[:, None], other=0.0)
-        b = tl.load(w_ptr + rn[:, None] * K + rk[None, :])
-        acc = tl.dot(a, tl.trans(b), acc)
-    tl.store(
-        out_ptr + rm[:, None] * N + rn[None, :], acc.to(tl.bfloat16), mask=mm[:, None]
-    )
 
 
 @triton.jit(do_not_specialize=["M"])
@@ -894,11 +931,10 @@ def make_plan(b: int, v: int, n_enc: int, hp: int, device) -> SimpleNamespace:
     )
     p.grid_norm = (nm,)
     gm = _cdiv(m, bm)
-    p.gemm_qkvg = _kernel(_k_gemm, wp, 3, N=1536, K=384, BM=bm, BN=64, BK=64)
+    p.qkvg0 = _kernel(_k_qkvg_time, wp, 3, LAYER0=True, BM=bm, BK=64)
+    p.qkvg = _kernel(_k_qkvg_time, wp, 3, LAYER0=False, BM=bm, BK=64)
+    p.qkvg_group = _kernel(_k_qkvg_group, wp, 3, BM=bm, BK=64)
     p.grid_qkvg = (gm, 1536 // 64)
-    p.prep0 = _kernel(_k_qkv_prep, 4, 3, LAYER0=True, BR=16)
-    p.prep = _kernel(_k_qkv_prep, 4, 3, LAYER0=False, BR=16)
-    p.grid_prep = (_cdiv(m, 16), 18)
     p.gate_gemm = _kernel(_k_gate_gemm, wp, 3, BM=bm, BN=64, BK=64)
     p.grid_out = (gm, 384 // 64)
     p.up = _kernel(_k_up_swiglu, wp, 3, BM=bm, BN=32, BK=64)
@@ -909,8 +945,6 @@ def make_plan(b: int, v: int, n_enc: int, hp: int, device) -> SimpleNamespace:
     p.grid_phase_in = (_cdiv(r_in, 16),)
     p.phase = _kernel(_k_phase, 2, 2)
     p.grid_phase = (b * v * 6,)
-    p.group_prep = _kernel(_k_group_prep, 4, 3, BR=16)
-    p.grid_gprep = (_cdiv(m, 16), 12)
     r_dec = b * v * hp
     p.r_dec = r_dec
     p.final_norm = _kernel(_k_final_norm, 2, 2, HP=hp, LANES64=r_dec < 16, BM=hp)
@@ -968,11 +1002,11 @@ def block_forward(p, tw: TimeAttnWeights, gw, fw: FfnWeights, c, x, y_prev):
         x1 = p.xb
         p.add_norm(p.grid_norm, x, y_prev, tw.norm_w, x1, p.h, m, v, s, tw.eps)
     qg = p.qg
-    p.gemm_qkvg(p.grid_qkvg, p.h, tw.qkvg_w, qg, m)
     if tw.layer0:
-        p.prep0(
-            p.grid_prep,
-            qg,
+        p.qkvg0(
+            p.grid_qkvg,
+            p.h,
+            tw.qkvg_w,
             c.cos,
             c.sin,
             c.ls,
@@ -982,15 +1016,17 @@ def block_forward(p, tw: TimeAttnWeights, gw, fw: FfnWeights, c, x, y_prev):
             p.vfirst,
             p.qkv,
             p.vfirst,
+            qg,
             m,
             s,
             tw.eps,
         )
         v4 = p.v4_first
     else:
-        p.prep(
-            p.grid_prep,
-            qg,
+        p.qkvg(
+            p.grid_qkvg,
+            p.h,
+            tw.qkvg_w,
             c.cos,
             c.sin,
             c.ls,
@@ -1000,6 +1036,7 @@ def block_forward(p, tw: TimeAttnWeights, gw, fw: FfnWeights, c, x, y_prev):
             p.vfirst,
             p.qkv,
             p.vplane,
+            qg,
             m,
             s,
             tw.eps,
@@ -1021,8 +1058,9 @@ def block_forward(p, tw: TimeAttnWeights, gw, fw: FfnWeights, c, x, y_prev):
         # the float32 product of the PyTorch version (an einsum, which runs as this bmm); the out= form is no autocast operation
         torch.bmm(p.yin3, gw.sig_t3, out=p.u3)
         p.phase(p.grid_phase, p.u3, c.csm, c.cnt, p.ph, p.b, v, p.n_enc, s)
-        p.gemm_qkvg(p.grid_qkvg, p.hg, gw.qkvg_w, p.qgg, m)
-        p.group_prep(p.grid_gprep, p.qgg, p.ph, gw.qk_w, p.qk, m, v, gw.eps)
+        p.qkvg_group(
+            p.grid_qkvg, p.hg, gw.qkvg_w, p.ph, gw.qk_w, p.qk, p.qgg, m, v, gw.eps
+        )
         attg = torch.ops.aten._efficient_attention_forward(
             p.q4g, p.k4g, p.v4g, c.vbias, None, None, None, None, 0.0, 0, False
         )[0]
