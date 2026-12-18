@@ -2414,12 +2414,265 @@ def features_forward(model, context: torch.Tensor) -> dict:
     }
 
 
+# ---------------------------------------------------------------------------------------------------------
+# Coupling of the variates: recent-vs-global gated cross-variate correlation of the (z, observed) series
+# ---------------------------------------------------------------------------------------------------------
+@triton.jit(do_not_specialize=["Lw", "OFF", "LZ", "z_ptr", "m_ptr"])
+def _k_c_pair(
+    z_ptr,
+    m_ptr,
+    OFF,
+    LZ,
+    Lw,
+    yn_ptr,
+    dyn_ptr,
+    std_ptr,
+    N: tl.constexpr,
+    C1: tl.constexpr,
+    C2: tl.constexpr,
+):
+    """`_corr_pair` of the window [OFF, OFF + Lw) of one row of z and m (length LZ), with every sum in the order of PyTorch's CUDA
+    reduction: the normalised centred series yn (bf16, Lw values), the normalised centred differences dyn (bf16, Lw - 1 values) and
+    the standard deviation. C1: configuration of the sums over Lw values, C2 over Lw - 1."""
+    row = tl.program_id(0)
+    i = tl.arange(0, N)
+    mk = i < Lw
+    z = tl.where(mk, tl.load(z_ptr + row * LZ + OFF + i, mask=mk, other=0.0), 0.0)
+    m = tl.where(mk, tl.load(m_ptr + row * LZ + OFF + i, mask=mk, other=0.0), 0.0)
+    n_m = _clamp_min(tl.sum(m, axis=0), 1.0)
+    mu = _s1(z * m, N, C1) / n_m
+    yc = tl.where(mk, (z - mu) * m, 0.0)
+    ss = _s1(yc * yc, N, C1)
+    den = _clamp_min(tl.sqrt_rn(ss), 1e-6)
+    tl.store(yn_ptr + row * Lw + i, tl.div_rn(yc, den).to(tl.bfloat16), mask=mk)
+    tl.store(std_ptr + row, tl.sqrt_rn(tl.div_rn(ss, n_m)))
+    # differences
+    md = i < Lw - 1
+    z0 = tl.load(z_ptr + row * LZ + OFF + i, mask=md, other=0.0)
+    z1 = tl.load(z_ptr + row * LZ + OFF + i + 1, mask=md, other=0.0)
+    m0 = tl.load(m_ptr + row * LZ + OFF + i, mask=md, other=0.0)
+    m1 = tl.load(m_ptr + row * LZ + OFF + i + 1, mask=md, other=0.0)
+    dm = tl.where(md, m1 * m0, 0.0)
+    dy = tl.where(md, (z1 - z0) * dm, 0.0)
+    dmu = _s1(dy, N, C2) / _clamp_min(tl.sum(dm, axis=0), 1.0)
+    dyc = tl.where(md, (dy - dmu) * dm, 0.0)
+    dss = _s1(dyc * dyc, N, C2)
+    dden = _clamp_min(tl.sqrt_rn(dss), 1e-6)
+    tl.store(
+        dyn_ptr + row * (Lw - 1) + i, tl.div_rn(dyc, dden).to(tl.bfloat16), mask=md
+    )
+
+
+@triton.jit(do_not_specialize=["L", "z_ptr", "m_ptr"])
+def _k_c_g1(
+    z_ptr,
+    m_ptr,
+    yn_ptr,
+    dy_ptr,
+    dms_ptr,
+    std_ptr,
+    L,
+    N: tl.constexpr,
+    C1: tl.constexpr,
+):
+    """First part of the global `_corr_pair` for a long window (the sums over L - 1 values stay ATen calls): yn, the standard
+    deviation, the differences dy and the count of valid differences."""
+    row = tl.program_id(0)
+    i = tl.arange(0, N)
+    mk = i < L
+    z = tl.where(mk, tl.load(z_ptr + row * L + i, mask=mk, other=0.0), 0.0)
+    m = tl.where(mk, tl.load(m_ptr + row * L + i, mask=mk, other=0.0), 0.0)
+    n_m = _clamp_min(tl.sum(m, axis=0), 1.0)
+    mu = _s1(z * m, N, C1) / n_m
+    yc = tl.where(mk, (z - mu) * m, 0.0)
+    ss = _s1(yc * yc, N, C1)
+    den = _clamp_min(tl.sqrt_rn(ss), 1e-6)
+    tl.store(yn_ptr + row * L + i, tl.div_rn(yc, den).to(tl.bfloat16), mask=mk)
+    tl.store(std_ptr + row, tl.sqrt_rn(tl.div_rn(ss, n_m)))
+    md = i < L - 1
+    z0 = tl.load(z_ptr + row * L + i, mask=md, other=0.0)
+    z1 = tl.load(z_ptr + row * L + i + 1, mask=md, other=0.0)
+    m0 = tl.load(m_ptr + row * L + i, mask=md, other=0.0)
+    m1 = tl.load(m_ptr + row * L + i + 1, mask=md, other=0.0)
+    dm = tl.where(md, m1 * m0, 0.0)
+    tl.store(dy_ptr + row * (L - 1) + i, tl.where(md, (z1 - z0) * dm, 0.0), mask=md)
+    tl.store(dms_ptr + row, tl.sum(dm, axis=0))
+
+
+@triton.jit(do_not_specialize=["L", "m_ptr", "dy_ptr"])
+def _k_c_g2(m_ptr, dy_ptr, s3_ptr, dms_ptr, p4_ptr, L, N: tl.constexpr):
+    """dyc = (dy - mean) * dm and its square (the product that is summed over the L - 1 differences)."""
+    row = tl.program_id(0)
+    i = tl.arange(0, N)
+    md = i < L - 1
+    m0 = tl.load(m_ptr + row * L + i, mask=md, other=0.0)
+    m1 = tl.load(m_ptr + row * L + i + 1, mask=md, other=0.0)
+    dm = tl.where(md, m1 * m0, 0.0)
+    dy = tl.load(dy_ptr + row * (L - 1) + i, mask=md, other=0.0)
+    dmu = tl.load(s3_ptr + row) / _clamp_min(tl.load(dms_ptr + row), 1.0)
+    dyc = tl.where(md, (dy - dmu) * dm, 0.0)
+    tl.store(p4_ptr + row * (L - 1) + i, dyc * dyc, mask=md)
+
+
+@triton.jit(do_not_specialize=["L", "m_ptr", "dy_ptr"])
+def _k_c_g3(m_ptr, dy_ptr, s3_ptr, dms_ptr, s4_ptr, dyn_ptr, L, N: tl.constexpr):
+    """dyn = bf16(dyc / max(sqrt(sum of squares), 1e-6))."""
+    row = tl.program_id(0)
+    i = tl.arange(0, N)
+    md = i < L - 1
+    m0 = tl.load(m_ptr + row * L + i, mask=md, other=0.0)
+    m1 = tl.load(m_ptr + row * L + i + 1, mask=md, other=0.0)
+    dm = tl.where(md, m1 * m0, 0.0)
+    dy = tl.load(dy_ptr + row * (L - 1) + i, mask=md, other=0.0)
+    dmu = tl.load(s3_ptr + row) / _clamp_min(tl.load(dms_ptr + row), 1.0)
+    dyc = (dy - dmu) * dm
+    den = _clamp_min(tl.sqrt_rn(tl.load(s4_ptr + row)), 1e-6)
+    tl.store(dyn_ptr + row * (L - 1) + i, tl.div_rn(dyc, den).to(tl.bfloat16), mask=md)
+
+
+@triton.jit
+def _clamp01_abs(x):
+    """abs(x).clamp(0, 1) of a bf16 value held in float32."""
+    a = tl.abs(x)
+    return tl.where(a > 1.0, 1.0, a)
+
+
+@triton.jit
+def _maxnan(a, b):
+    r = tl.where(a > b, a, b)
+    r = tl.where(a != a, a, r)
+    return tl.where(b != b, b, r)
+
+
+@triton.jit
+def _minnan(a, b):
+    r = tl.where(a < b, a, b)
+    r = tl.where(a != a, a, r)
+    return tl.where(b != b, b, r)
+
+
+@triton.jit(do_not_specialize=["V"])
+def _k_c_combine(
+    clg_ptr,
+    cdg_ptr,
+    stdg_ptr,
+    clr_ptr,
+    cdr_ptr,
+    stdr_ptr,
+    vj_ptr,
+    out_ptr,
+    V,
+    HAS_R: tl.constexpr,
+    VP: tl.constexpr,
+):
+    """w_pair[b, i, j] = 0.5 * (corr_max * valid[b, i, j])^2 with corr_max the larger of the level and the difference correlation of
+    the whole history, lowered towards the recent one where the variate is active recently (all in bf16 as PyTorch computes it)."""
+    b = tl.program_id(0)
+    ii = tl.arange(0, VP)
+    mi = ii < V
+    m2 = mi[:, None] & mi[None, :]
+    off = b * V * V + ii[:, None] * V + ii[None, :]
+    clg = tl.load(clg_ptr + off, mask=m2, other=0.0).to(tl.float32)
+    cdg = tl.load(cdg_ptr + off, mask=m2, other=0.0).to(tl.float32)
+    cmax = _maxnan(_clamp01_abs(clg), _clamp01_abs(cdg))
+    if HAS_R:
+        clr = tl.load(clr_ptr + off, mask=m2, other=0.0).to(tl.float32)
+        cdr = tl.load(cdr_ptr + off, mask=m2, other=0.0).to(tl.float32)
+        crmax = _maxnan(_clamp01_abs(clr), _clamp01_abs(cdr))
+        sg = tl.load(stdg_ptr + b * V + ii, mask=mi, other=0.0)
+        sr = tl.load(stdr_ptr + b * V + ii, mask=mi, other=0.0)
+        active = sr > 0.2 * _clamp_min(sg, 1e-6)
+        mixed = (0.25 * cmax).to(tl.bfloat16).to(tl.float32) + (0.75 * crmax).to(
+            tl.bfloat16
+        ).to(tl.float32)
+        mixed = mixed.to(tl.bfloat16).to(tl.float32)
+        cmax = tl.where(active[None, :], _minnan(cmax, mixed), cmax)
+    vj = tl.load(vj_ptr + off, mask=m2, other=0.0)
+    t = cmax * vj
+    tl.store(out_ptr + off, 0.5 * (t * t), mask=m2)
+
+
+def _tile_of(n: int, outputs: int) -> int:
+    """Width of the tile `_lsum` needs for rows of n values summed with `outputs` rows: chunks * lanes (* 4 when vectorised)."""
+    vec, lanes, chunks = reduce_config(n, outputs)
+    kk = 1
+    while kk < chunks:
+        kk *= 2
+    return kk * lanes * (4 if vec else 1)
+
+
+def coupling_forward(y_bv, m, valid_j_f):
+    """`SurgicalCopyTrend._compute_cov_coupling` for z values y_bv (B, V, L) and observed flags m (B, V, L), float32, V > 1: the
+    gated correlation of the variates of every batch row, (B, V, V) float32. Returns None when the layout of the sums is not covered."""
+    b, v, l = y_bv.shape  # noqa: E741
+    dev = y_bv.device
+    rows = b * v
+    n1 = _tile_of(l, rows)
+    if n1 < l or (l - 1 < 128 and _tile_of(l - 1, rows) != n1) or n1 > 2048:
+        return None
+    c1 = _cfg(l, rows)
+    bf = torch.bfloat16
+    yn_g = torch.empty((b, v, l), dtype=bf, device=dev)
+    dyn_g = torch.empty((b, v, l - 1), dtype=bf, device=dev)
+    std_g = torch.empty((b, v), dtype=torch.float32, device=dev)
+    if l - 1 < 128:
+        _kernel(_k_c_pair, 4, 2, N=n1, C1=c1, C2=_cfg(l - 1, rows))(
+            (rows,), y_bv, m, 0, l, l, yn_g, dyn_g, std_g
+        )
+    else:
+        dy = torch.empty((b, v, l - 1), dtype=torch.float32, device=dev)
+        dms = torch.empty((b, v), dtype=torch.float32, device=dev)
+        _kernel(_k_c_g1, 4, 2, N=n1, C1=c1)((rows,), y_bv, m, yn_g, dy, dms, std_g, l)
+        s3 = dy.sum(dim=-1, keepdim=True)
+        p4 = torch.empty((b, v, l - 1), dtype=torch.float32, device=dev)
+        _kernel(_k_c_g2, 4, 2, N=n1)((rows,), m, dy, s3, dms, p4, l)
+        s4 = p4.sum(dim=-1, keepdim=True)
+        _kernel(_k_c_g3, 4, 2, N=n1)((rows,), m, dy, s3, dms, s4, dyn_g, l)
+    cl_g = torch.bmm(yn_g, yn_g.transpose(1, 2))
+    cd_g = torch.bmm(dyn_g, dyn_g.transpose(1, 2))
+    has_r = l >= 128
+    if l > 128:
+        n2 = _tile_of(128, rows)
+        if _tile_of(127, rows) != n2:
+            return None
+        yn_r = torch.empty((b, v, 128), dtype=bf, device=dev)
+        dyn_r = torch.empty((b, v, 127), dtype=bf, device=dev)
+        std_r = torch.empty((b, v), dtype=torch.float32, device=dev)
+        _kernel(_k_c_pair, 4, 2, N=n2, C1=_cfg(128, rows), C2=_cfg(127, rows))(
+            (rows,), y_bv, m, l - 128, l, 128, yn_r, dyn_r, std_r
+        )
+        cl_r = torch.bmm(yn_r, yn_r.transpose(1, 2))
+        cd_r = torch.bmm(dyn_r, dyn_r.transpose(1, 2))
+    else:
+        cl_r, cd_r, std_r = cl_g, cd_g, std_g
+    out = torch.empty((b, v, v), dtype=torch.float32, device=dev)
+    vp = 1
+    while vp < v:
+        vp *= 2
+    _kernel(_k_c_combine, 2, 2, HAS_R=has_r, VP=vp)(
+        (b,), cl_g, cd_g, std_g, cl_r, cd_r, std_r, valid_j_f, out, v
+    )
+    return out
+
+
 class FusedHead(pt.SurgicalCopyTrend):
     """The copy/trend head with the stages that have Triton kernels replaced one by one (the other stages and the order of
     the stages are the PyTorch code)."""
 
     def _triton_ok(self, steps: int, device) -> bool:
         return device.type == "cuda" and self.ld == torch.bfloat16 and steps >= 64
+
+    @torch.no_grad()
+    def _compute_cov_coupling(self, y_bv, m, var_mask, valid_j_f=None):
+        if (
+            valid_j_f is not None
+            and self._triton_ok(y_bv.shape[-1], y_bv.device)
+            and y_bv.shape[1] > 1
+        ):
+            out = coupling_forward(y_bv, m, valid_j_f)
+            if out is not None:
+                return out
+        return super()._compute_cov_coupling(y_bv, m, var_mask, valid_j_f)
 
     def _compute_unchoked_trends(self, x_raw_work, obs_work, anchor_loc, anchor_scale):
         if not self._triton_ok(x_raw_work.shape[1], x_raw_work.device):
