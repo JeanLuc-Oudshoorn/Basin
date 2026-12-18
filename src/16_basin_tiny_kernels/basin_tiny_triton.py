@@ -1439,6 +1439,268 @@ def trends_forward(sct, x, obs, loc, scale):
     return paths, conf, valid
 
 
+# ---------------------------------------------------------------------------------------------------------
+# Analog read-out: for every lead the candidate positions are weighted by a softmax of their match scores
+# ---------------------------------------------------------------------------------------------------------
+@triton.jit(
+    do_not_specialize=[
+        "S",
+        "us_s0",
+        "cs0",
+        "cs1",
+        "cs2",
+        "us_ptr",
+        "comp_ptr",
+        "lend_ptr",
+        "valid_ptr",
+        "notok_ptr",
+    ]
+)
+def _k_ro_valid(
+    us_ptr,
+    us_s0,
+    comp_ptr,
+    cs0,
+    cs1,
+    cs2,
+    lend_ptr,
+    valid_ptr,
+    notok_ptr,
+    S,
+    BS: tl.constexpr,
+):
+    """ok[r, l, s] = usable[r, s] & complete[r, l, s] & lead_end[l, s]; valid[r, l] = any_s ok; not_ok = ~ok. One program per (r, l)."""
+    pid = tl.program_id(0)
+    r = pid // 7
+    ld_ = pid % 7
+    anyok = tl.sum(tl.zeros((1,), dtype=tl.int32), axis=0)
+    for s0 in range(0, S, BS):
+        s = s0 + tl.arange(0, BS)
+        m = s < S
+        us = tl.load(us_ptr + r * us_s0 + s, mask=m, other=0) != 0
+        cp = tl.load(comp_ptr + r * cs0 + ld_ * cs1 + s * cs2, mask=m, other=0) != 0
+        le = tl.load(lend_ptr + ld_ * S + s, mask=m, other=0) != 0
+        ok = us & cp & le & m
+        anyok = tl.maximum(anyok, tl.max(ok.to(tl.int32), axis=0))
+        tl.store(notok_ptr + pid * S + s, (~ok).to(tl.int8), mask=m)
+    tl.store(valid_ptr + pid, (anyok > 0).to(tl.int8))
+
+
+@triton.jit(
+    do_not_specialize=[
+        "S",
+        "a_s0",
+        "l_s0",
+        "ahead_ptr",
+        "level_ptr",
+        "back_ptr",
+        "mo_ptr",
+        "mo2_ptr",
+        "lvl_lo_ptr",
+        "back_lo_ptr",
+    ]
+)
+def _k_ro_moved(
+    ahead_ptr,
+    a_s0,
+    level_ptr,
+    l_s0,
+    back_ptr,
+    mo_ptr,
+    mo2_ptr,
+    lvl_lo_ptr,
+    back_lo_ptr,
+    S,
+    BS: tl.constexpr,
+):
+    """moved[r, s, l, p] = ahead[r, s, 16 l + p] - level[r, s]; bf16 of it and of its square; bf16 of level and of back."""
+    r = tl.program_id(0)
+    s = tl.program_id(1) * BS + tl.arange(0, BS)
+    ms = s < S
+    j = tl.arange(0, 128)
+    mj = j < 112
+    lvl = tl.load(level_ptr + r * l_s0 + s, mask=ms, other=0.0)
+    a = tl.load(
+        ahead_ptr + r * a_s0 + s[:, None] + j[None, :],
+        mask=ms[:, None] & mj[None, :],
+        other=0.0,
+    )
+    moved = a - lvl[:, None]
+    m2 = ms[:, None] & mj[None, :]
+    tl.store(
+        mo_ptr + (r * S + s[:, None]) * 112 + j[None, :], moved.to(tl.bfloat16), mask=m2
+    )
+    tl.store(
+        mo2_ptr + (r * S + s[:, None]) * 112 + j[None, :],
+        (moved * moved).to(tl.bfloat16),
+        mask=m2,
+    )
+    tl.store(lvl_lo_ptr + r * S + s, lvl.to(tl.bfloat16), mask=ms)
+    if r == 0:
+        bk = tl.load(back_ptr + s, mask=ms, other=0.0)
+        tl.store(back_lo_ptr + s, bk.to(tl.bfloat16), mask=ms)
+
+
+@triton.jit(
+    do_not_specialize=[
+        "S",
+        "sc_s0",
+        "sc_s1",
+        "sc_ptr",
+        "notok_ptr",
+        "sharp_ptr",
+        "t_ptr",
+        "n_s0",
+        "n_s1",
+        "n_s2",
+    ]
+)
+def _k_ro_t(
+    sc_ptr,
+    sc_s0,
+    sc_s1,
+    notok_ptr,
+    n_s0,
+    n_s1,
+    n_s2,
+    sharp_ptr,
+    t_ptr,
+    S,
+    K: tl.constexpr,
+    BS: tl.constexpr,
+):
+    """t[r, l, k, s] = (-sharp[k]) * (masked - nearest) with masked = where(not_ok[r, l, s], 1e9, scored[r, k, s]) and nearest the
+    minimum of masked over s. One program per (r, l, k)."""
+    pid = tl.program_id(0)
+    k = pid % K
+    rl = pid // K
+    r = rl // 7
+    lead = rl % 7
+    big = 1e9
+    near = tl.full((BS,), 1e30, dtype=tl.float32)
+    nanf = tl.zeros((BS,), dtype=tl.int32)
+    for s0 in range(0, S, BS):
+        s = s0 + tl.arange(0, BS)
+        m = s < S
+        sc = tl.load(sc_ptr + r * sc_s0 + k * sc_s1 + s, mask=m, other=0.0)
+        no = (
+            tl.load(notok_ptr + r * n_s0 + lead * n_s1 + s * n_s2, mask=m, other=0) != 0
+        )
+        mk = tl.where(no, big, sc)
+        near = tl.minimum(near, tl.where(m, mk, near))
+        nanf = nanf | ((mk != mk) & m).to(tl.int32)
+    nearest = tl.where(tl.max(nanf, axis=0) > 0, float("nan"), tl.min(near, axis=0))
+    sh = -tl.load(sharp_ptr + k)
+    for s0 in range(0, S, BS):
+        s = s0 + tl.arange(0, BS)
+        m = s < S
+        sc = tl.load(sc_ptr + r * sc_s0 + k * sc_s1 + s, mask=m, other=0.0)
+        no = (
+            tl.load(notok_ptr + r * n_s0 + lead * n_s1 + s * n_s2, mask=m, other=0) != 0
+        )
+        mk = tl.where(no, big, sc)
+        tl.store(t_ptr + pid * S + s, sh * (mk - nearest), mask=m)
+
+
+@triton.jit(
+    do_not_specialize=[
+        "S",
+        "sc_s0",
+        "sc_s1",
+        "sm_ptr",
+        "valid_ptr",
+        "sc_ptr",
+        "wlo_ptr",
+        "pn_ptr",
+        "pm_ptr",
+    ]
+)
+def _k_ro_wt(
+    sm_ptr,
+    valid_ptr,
+    sc_ptr,
+    sc_s0,
+    sc_s1,
+    wlo_ptr,
+    pn_ptr,
+    pm_ptr,
+    S,
+    K: tl.constexpr,
+    BS: tl.constexpr,
+):
+    """wt = softmax * valid; wt as bf16; the products wt * log(max(wt, 1e-12)) and wt * scored that are summed over s."""
+    pid = tl.program_id(0)
+    k = pid % K
+    rl = pid // K
+    r = rl // 7
+    v = tl.load(valid_ptr + rl).to(tl.float32)
+    for s0 in range(0, S, BS):
+        s = s0 + tl.arange(0, BS)
+        m = s < S
+        wt = tl.load(sm_ptr + pid * S + s, mask=m, other=0.0) * v
+        tl.store(wlo_ptr + pid * S + s, wt.to(tl.bfloat16), mask=m)
+        lg = libdevice.log(tl.where(wt < 1e-12, 1e-12, wt))
+        tl.store(pn_ptr + pid * S + s, wt * lg, mask=m)
+        sc = tl.load(sc_ptr + r * sc_s0 + k * sc_s1 + s, mask=m, other=0.0)
+        tl.store(pm_ptr + pid * S + s, wt * sc, mask=m)
+
+
+@triton.jit
+def _bf(x):
+    """Round a float32 value to bf16 and back (the result of a bf16 PyTorch operation computed in float32)."""
+    return x.to(tl.bfloat16).to(tl.float32)
+
+
+@triton.jit(do_not_specialize=["R", "lvl_s0", "lvl_ptr"])
+def _k_ro_out(
+    first_ptr,
+    second_ptr,
+    bl_ptr,
+    mb_ptr,
+    nsum_ptr,
+    msc_ptr,
+    lvl_ptr,
+    lvl_s0,
+    valid_ptr,
+    rel_ptr,
+    abs_ptr,
+    spr_ptr,
+    conf_ptr,
+    R,
+    K: tl.constexpr,
+):
+    """The outputs of one read-out from the three contractions and the two sums. One program per (r, l, k)."""
+    pid = tl.program_id(0)
+    rl = pid // K
+    r = rl // 7
+    j = tl.arange(0, 16)
+    f = tl.load(first_ptr + pid * 16 + j).to(tl.float32)
+    s2 = tl.load(second_ptr + pid * 16 + j).to(tl.float32)
+    bl = tl.load(bl_ptr + pid).to(tl.float32)
+    level_at = tl.load(lvl_ptr + r * lvl_s0)
+    tl.store(rel_ptr + pid * 16 + j, f + level_at)
+    tl.store(abs_ptr + pid * 16 + j, (f + bl).to(tl.bfloat16))
+    sq = (
+        f * f
+    )  # `square` is a float32 operation under autocast: the whole chain is float32
+    d = s2 - sq
+    cm = tl.where(d < 1e-10, 1e-10, d)
+    tl.store(spr_ptr + pid * 16 + j, libdevice.log1p(tl.sqrt_rn(cm)))
+    msc = tl.load(msc_ptr + pid)
+    n_eff = libdevice.exp(-tl.load(nsum_ptr + pid))
+    mb = tl.load(mb_ptr + pid).to(tl.float32)
+    q = _bf(
+        tl.div_rn(mb, 16.0)
+    )  # a bf16 division; log1p is a float32 operation under autocast
+    # tensor / 5.0 is a multiplication by float32(1 / 5) in PyTorch (division by a CPU scalar)
+    c2 = libdevice.log1p(q) * 0.20000000298023224
+    v = tl.load(valid_ptr + rl).to(tl.float32)
+    tl.store(conf_ptr + pid * 4 + 0, libdevice.log1p(msc))
+    tl.store(conf_ptr + pid * 4 + 1, libdevice.log(n_eff))
+    tl.store(conf_ptr + pid * 4 + 2, c2)
+    tl.store(conf_ptr + pid * 4 + 3, v)
+
+
 class FusedHead(pt.SurgicalCopyTrend):
     """The copy/trend head with the stages that have Triton kernels replaced one by one (the other stages and the order of
     the stages are the PyTorch code)."""
@@ -1452,6 +1714,130 @@ class FusedHead(pt.SurgicalCopyTrend):
                 x_raw_work, obs_work, anchor_loc, anchor_scale
             )
         return trends_forward(self, x_raw_work, obs_work, anchor_loc, anchor_scale)
+
+    @torch.no_grad()
+    def _readout_shared(self, cache, level, usable):
+        ahead, ahead_p, complete, lead_end, back = cache
+        rows, s, leads, p = ahead_p.shape
+        if not self._triton_ok(s - 1, level.device):
+            return super()._readout_shared(cache, level, usable)
+        dev = level.device
+        valid = torch.empty((rows, leads), dtype=torch.bool, device=dev)
+        not_ok = torch.empty((rows, leads, 1, s), dtype=torch.bool, device=dev)
+        us = usable.view(torch.uint8)
+        cp = complete.view(torch.uint8)
+        _kernel(_k_ro_valid, 2, 2, BS=512)(
+            (rows * leads,),
+            us,
+            us.stride(0),
+            cp,
+            cp.stride(0),
+            cp.stride(1),
+            cp.stride(2),
+            lead_end.view(torch.uint8),
+            valid.view(torch.int8),
+            not_ok.view(torch.int8),
+            s,
+        )
+        moved_lo = torch.empty((rows, s, leads, p), dtype=torch.bfloat16, device=dev)
+        moved2_lo = torch.empty((rows, s, leads, p), dtype=torch.bfloat16, device=dev)
+        level_lo = torch.empty((rows, s), dtype=torch.bfloat16, device=dev)
+        back_lo = torch.empty((s,), dtype=torch.bfloat16, device=dev)
+        _kernel(_k_ro_moved, 4, 2, BS=16)(
+            (rows, _cdiv(s, 16)),
+            ahead,
+            ahead.stride(0),
+            level,
+            level.stride(0),
+            back,
+            moved_lo,
+            moved2_lo,
+            level_lo,
+            back_lo,
+            s,
+        )
+        return SimpleNamespace(
+            valid=valid,
+            not_ok=not_ok,
+            moved_lo=moved_lo,
+            moved2_lo=moved2_lo,
+            level_lo=level_lo,
+            back_lo=back_lo,
+        )
+
+    @torch.no_grad()
+    def _readout_all(self, cache, scored, level, usable, sharp, shared=None):
+        ahead, ahead_p, complete, lead_end, back = cache
+        rows, s, leads, p = ahead_p.shape
+        if not self._triton_ok(s - 1, level.device):
+            return super()._readout_all(cache, scored, level, usable, sharp, shared)
+        k_cnt = scored.shape[1]
+        dev = level.device
+        if shared is None:
+            shared = self._readout_shared(cache, level, usable)
+        valid = shared.valid
+        t = torch.empty((rows, leads, k_cnt, s), dtype=torch.float32, device=dev)
+        n_rows = rows * leads * k_cnt
+        _kernel(_k_ro_t, 4, 2, K=k_cnt, BS=512)(
+            (n_rows,),
+            scored,
+            scored.stride(0),
+            scored.stride(1),
+            shared.not_ok.view(torch.uint8),
+            shared.not_ok.stride(0),
+            shared.not_ok.stride(1),
+            shared.not_ok.stride(3),
+            sharp,
+            t,
+            s,
+        )
+        sm = torch.softmax(t, dim=-1)
+        wt_lo = torch.empty((rows, leads, k_cnt, s), dtype=torch.bfloat16, device=dev)
+        pn = torch.empty((rows, leads, k_cnt, s), dtype=torch.float32, device=dev)
+        pm = torch.empty((rows, leads, k_cnt, s), dtype=torch.float32, device=dev)
+        _kernel(_k_ro_wt, 4, 2, K=k_cnt, BS=512)(
+            (n_rows,),
+            sm,
+            valid.view(torch.int8),
+            scored,
+            scored.stride(0),
+            scored.stride(1),
+            wt_lo,
+            pn,
+            pm,
+            s,
+        )
+        first = torch.einsum("rlks,rslp->rlkp", wt_lo, shared.moved_lo).contiguous()
+        second = torch.einsum("rlks,rslp->rlkp", wt_lo, shared.moved2_lo).contiguous()
+        base_lvl = torch.einsum("rlks,rs->rlk", wt_lo, shared.level_lo).contiguous()
+        mean_back = torch.einsum("rlks,s->rlk", wt_lo, shared.back_lo).contiguous()
+        nsum = pn.sum(dim=-1)
+        mean_score = pm.sum(dim=-1)
+        level_at = level[:, -1:]
+        rel_out = torch.empty((rows, leads, k_cnt, p), dtype=torch.float32, device=dev)
+        abs_out = torch.empty((rows, leads, k_cnt, p), dtype=torch.bfloat16, device=dev)
+        spread_out = torch.empty(
+            (rows, leads, k_cnt, p), dtype=torch.float32, device=dev
+        )
+        conf_out = torch.empty((rows, leads, k_cnt, 4), dtype=torch.float32, device=dev)
+        _kernel(_k_ro_out, 2, 2, K=k_cnt)(
+            (n_rows,),
+            first,
+            second,
+            base_lvl,
+            mean_back,
+            nsum,
+            mean_score,
+            level_at,
+            level_at.stride(0),
+            valid.view(torch.int8),
+            rel_out,
+            abs_out,
+            spread_out,
+            conf_out,
+            rows,
+        )
+        return rel_out, abs_out, spread_out, conf_out, valid, ahead, mean_score
 
 
 # ---------------------------------------------------------------------------------------------------------

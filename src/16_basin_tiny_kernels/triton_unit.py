@@ -51,8 +51,9 @@ def bits_equal(a: torch.Tensor, b: torch.Tensor) -> tuple[int, int]:
 class Capture:
     """Record (tag, args, result) of a method of the PyTorch model while it forecasts."""
 
-    def __init__(self):
+    def __init__(self, clone: bool = True):
         self.calls = []
+        self.clone = clone
 
     def wrap(self, obj, name, tag):
         orig = getattr(obj, name)
@@ -63,7 +64,8 @@ class Capture:
                 (
                     tag,
                     tuple(
-                        a.detach().clone() if torch.is_tensor(a) else a for a in args
+                        a.detach().clone() if (self.clone and torch.is_tensor(a)) else a
+                        for a in args
                     ),
                     out,
                 )
@@ -370,6 +372,64 @@ def test_trends_fuzz(args):
     return bad == 0
 
 
+def deep_compare(a, b, path="out", bad=None):
+    """Paths of the leaves of a and b (tensors, tuples, lists, namespaces, numbers) that are not bit-identical."""
+    from types import SimpleNamespace
+
+    bad = [] if bad is None else bad
+    if torch.is_tensor(a):
+        if not torch.is_tensor(b) or a.shape != b.shape or a.dtype != b.dtype:
+            bad.append(
+                f"{path}: {tuple(a.shape)} {a.dtype} vs {getattr(b, 'shape', None)} {getattr(b, 'dtype', None)}"
+            )
+        elif a.dtype == torch.bool or not a.dtype.is_floating_point:
+            n = int((a != b).sum())
+            if n:
+                bad.append(f"{path}: {n} of {a.numel()} differ")
+        else:
+            n, tot = bits_equal(a, b)
+            if n:
+                bad.append(f"{path}: {n} of {tot} differ")
+    elif isinstance(a, (tuple, list)):
+        if len(a) != len(b):
+            bad.append(f"{path}: length {len(a)} vs {len(b)}")
+        else:
+            for i, (x, y) in enumerate(zip(a, b)):
+                deep_compare(x, y, f"{path}[{i}]", bad)
+    elif isinstance(a, SimpleNamespace):
+        for k in vars(a):
+            deep_compare(getattr(a, k), getattr(b, k), f"{path}.{k}", bad)
+    elif a != b and not (a != a and b != b):
+        bad.append(f"{path}: {a} vs {b}")
+    return bad
+
+
+def test_stage(args, method):
+    """One stage method of the copy/trend head: the Triton head against the PyTorch head on the captured arguments."""
+    device = torch.device("cuda")
+    pure, tri, model = setup(device)
+    tmodel = tri.load_model(CKPT, device)
+    sct, tsct = model.surgical_copy, tmodel.surgical_copy
+    cap = Capture(clone=False)
+    cap.wrap(sct, method, 0)
+    for name, ctx, cov in pick_requests(args.n):
+        pure.forecast_one(model, device, ctx, cov)
+    bad_calls, total = 0, 0
+    for _, call_args, out in cap.calls:
+        with torch.autocast(
+            "cuda", dtype=torch.bfloat16
+        ):  # the context of the forecast pipeline
+            got = getattr(tsct, method)(*call_args)
+        bad = deep_compare(got, out)
+        total += 1
+        if bad:
+            bad_calls += 1
+            if bad_calls <= 4:
+                print(f"  call {total}: " + "; ".join(bad[:5]))
+    print(f"{method}: {total - bad_calls} of {total} calls bit-identical")
+    return bad_calls == 0
+
+
 TESTS = {
     "lsum": test_lsum,
     "block": test_block,
@@ -393,7 +453,10 @@ def main():
     names = list(TESTS) if args.tests == ["all"] else args.tests
     ok = True
     for name in names:
-        ok &= bool(TESTS[name](args))
+        if name.startswith("stage:"):
+            ok &= bool(test_stage(args, name[6:]))
+        else:
+            ok &= bool(TESTS[name](args))
     sys.exit(0 if ok else 1)
 
 
