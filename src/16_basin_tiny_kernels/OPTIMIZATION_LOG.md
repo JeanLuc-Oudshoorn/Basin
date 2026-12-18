@@ -238,3 +238,13 @@ over all samples; paired A/B against the previous commit where a change is judge
   the whole-model fuzz had needed 600 batches to find one of them.
 * Verification after the fix: parity 260/260 and 64/64 (GPU, CPU); batched deep parity 1,700 batches identical
   (GPU, seeds 5 to 9); head fuzz 5,000 (GPU) and 800 (CPU) identical.
+
+### 17. alpha * v_first of all layers in one kernel, validity mask folded into the clock table (kept: GPU -0.2%)
+
+* The value-residual mix of layers 1 to 11 needs `alpha_l * v_first` (bf16 products, rounded one by one); `v_first` is the same for
+  all of them, so one broadcast product `alpha_all * v_first` (11 layers at once, same rounding) replaces 11 products.
+* In the group attention's phase computation `(u * m) * cs` became `u * (cs * m)` with `cs * m` built once per forward: for a 0/1
+  mask the two are identical, including the sign of zeros and NaN/inf in `u` (checked by hand and by deep parity).
+* 15 kernels fewer (1,593 -> 1,578 per forecast). GPU paired A/B against the previous commit: ratio 0.998 over 20 passes
+  (per pass 0.991 to 1.011): a gain of a few tenths of a percent, kept because it is consistent and costs two lines.
+  Parity 260/260 and 64/64 (GPU, CPU), deep parity 850 requests (parity set, fuzz, batched fuzz; GPU and CPU) identical.

@@ -301,6 +301,8 @@ class PartialRoPETimeAttention(nn.Module):
         attn_mask: torch.Tensor,  # (R, 1, S, S) bool (True = allowed)
         logn_scale: torch.Tensor,  # (R, 1, S, 1)
         v_first: torch.Tensor | None,
+        alpha_v_first: torch.Tensor
+        | None = None,  # this layer's alpha * v_first, from one product for all layers
     ) -> tuple[torch.Tensor, torch.Tensor]:
         r, s, d = x.shape
         nh, hd, rd = self.num_heads, self.head_dim, self.rope_dim
@@ -339,7 +341,7 @@ class PartialRoPETimeAttention(nn.Module):
         if v_first is None:
             v_first = v
         elif self.v_res_logit is not None:
-            v = self.one_minus_alpha * v + self.alpha * v_first
+            v = self.one_minus_alpha * v + alpha_v_first
         attended = F.scaled_dot_product_attention(qk[0], qk[1], v, attn_mask=attn_mask)
         attended = attended.transpose(1, 2).contiguous().view(r, s, d)
         gated = attended * torch.sigmoid(gate)
@@ -400,8 +402,7 @@ class CausalSeriesPhaseGroupAttention(nn.Module):
             u = torch.einsum(
                 "bvnd,hd->bvnh", x_enc * rms, self.signal32
             )  # (B, V, N, H)
-        u = u * grp.m
-        ri = (u[None, ..., None] * grp.cs).cumsum(
+        ri = (u[None, ..., None] * grp.csm).cumsum(
             dim=3
         ) / grp.cnt  # (2, B, V, N, H, 32)
         ri[0].add_(1.0)
@@ -483,10 +484,12 @@ class BasinTinyBlock(nn.Module):
         )
         self.ffn = SwiGLU(cfg.d_model, cfg.d_ff, cfg.dropout)
 
-    def forward(self, x, cos, sin, time_mask, logn_scale, v_first, grp):
+    def forward(
+        self, x, cos, sin, time_mask, logn_scale, v_first, grp, alpha_v_first=None
+    ):
         b, v, s, d = x.shape
         flat, v_first = self.time_attn.forward(
-            x.view(b * v, s, d), cos, sin, time_mask, logn_scale, v_first
+            x.view(b * v, s, d), cos, sin, time_mask, logn_scale, v_first, alpha_v_first
         )
         x = flat.view(b, v, s, d)
         if self.group_attn is not None:
@@ -1606,6 +1609,8 @@ class BasinTiny(nn.Module):
                 blk.group_attn.prepare(self.ld)
             blk.ffn.prepare(self.ld)
         self.final_w = self.final_norm.weight.detach()
+        # value-residual gates of layers 1 ..: (L - 1, 1, H, 1, 1), so that alpha * v_first of all layers is one product
+        self.alpha_all = torch.stack([blk.time_attn.alpha for blk in self.blocks[1:]])
         self.ninf = torch.tensor(float("-inf"), dtype=self.ld, device=device)
         self._plans = _Cache()  # shape-only constants per number of context patches
         self._kc = _Cache(256)  # layout-dependent constants
@@ -1944,20 +1949,33 @@ class BasinTiny(nn.Module):
             m_ctx = valid.float()[..., None]  # (B, V, N, 1)
             grp = SimpleNamespace(
                 n_enc=n_enc,
-                m=m_ctx,
                 cnt=m_ctx.cumsum(dim=2).clamp_min(1.0)[
                     None, ..., None
                 ],  # (1, B, V, N, 1, 1)
-                cs=plan.cs,
+                # the validity mask folded into the clock table: (u * m) * cs == u * (cs * m) for a 0/1 mask, signs
+                # of zeros and NaN/inf included
+                csm=plan.cs * m_ctx[None, ..., None],
                 full_idx=plan.full_idx,
                 vmask=stat.gbias,
             )
 
         v_first = None
-        for block in self.blocks:
+        alpha_v_first = None
+        for i, block in enumerate(self.blocks):
             x, v_first = block.forward(
-                x, plan.cos, plan.sin, time_bias, logn_scale, v_first, grp
+                x,
+                plan.cos,
+                plan.sin,
+                time_bias,
+                logn_scale,
+                v_first,
+                grp,
+                None if alpha_v_first is None else alpha_v_first[i - 1],
             )
+            if (
+                i == 0
+            ):  # alpha * v_first of every later layer in one kernel (the same products, rounded alike)
+                alpha_v_first = self.alpha_all * v_first
 
         xd = x[:, :, n_enc:, :]
         h_dec = (
