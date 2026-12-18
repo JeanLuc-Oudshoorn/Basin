@@ -30,15 +30,20 @@ deviation); they differ in what you need to install and how fast they run.
 
 | Version | Requirements | Set-up effort | Platform | Median latency per forecast* |
 |---|---|---|---|---|
-| **Full custom** (this repository) | CUDA toolkit, C compiler, custom RWKV-7 kernels | High | NVIDIA GPU, Linux / WSL2 | **7.9 ms** (CUDA graph replay) |
-| **FLA** (`basin-rwkv7-fla`) | `torch`, `safetensors`, `flash-linear-attention` (Triton) | Moderate | NVIDIA GPU, Linux / WSL2 | 43.6 ms |
-| **Pure PyTorch** (`basin-rwkv7-pytorch`) | `torch`, `safetensors` | Minimal | CPU or GPU, any OS including Windows | 61.9 ms on GPU, 213 ms on CPU |
+| **Full custom** (`basin_tiny_full.py`) | `torch`, `triton` (the Triton kernels recorded as CUDA graphs; independent parts of the model run at the same time) | Moderate | NVIDIA GPU, Linux / WSL2 | 1.5 ms on GPU |
+| **Triton** (`basin-tiny-triton`) | `torch`, `safetensors`, `triton` (custom Triton kernels; no `flash-linear-attention` needed) | Moderate | NVIDIA GPU, Linux / WSL2 | 3.3 ms on GPU |
+| **Pure PyTorch** (`basin-rwkv7-pytorch`) | `torch`, `safetensors` | Minimal | CPU or GPU, any OS including Windows | 21.3 ms on GPU, 70.9 ms on CPU |
 
-<sub>*Measured on an RTX 5070. See the
-[portable models report](docs/audits/2026-11-13/portable_models/REPORT.md).</sub>
+<sub>*Basin-Tiny (29.6M parameters). One forecast of the next 112 steps from a history of 64 to 2,048 steps
+with 0 to 5 covariates, history in and quantiles out (transfers included), median of 120 real requests, on an RTX 5070
+(WSL2, bf16) and, for the pure PyTorch version, on a Ryzen 5 7600X3D (Windows, fp32, 6 threads). The Triton version gives the
+same forecasts as the pure PyTorch version, bit for bit. See the
+[Basin-Tiny PyTorch latency report](docs/benchmark_results/BASIN_TINY_PYTORCH_LATENCY.md) and the
+[Basin-Tiny Triton latency report](docs/benchmark_results/BASIN_TINY_TRITON_LATENCY.md); the full custom version gives the same forecasts too, bit for bit
+([report](docs/benchmark_results/BASIN_TINY_FULL_LATENCY.md)).</sub>
 
 If you just want to try Basin, use the **pure PyTorch** version. Switch to
-FLA or the full custom build when forecast latency matters.
+the Triton or the full custom build when forecast latency matters.
 
 ### 1. Get the model
 
@@ -50,7 +55,7 @@ FLA or the full custom build when forecast latency matters.
 
 ```bash
 pip install torch safetensors                 # pure PyTorch version
-pip install torch safetensors flash-linear-attention   # FLA version (Linux + NVIDIA GPU)
+pip install torch safetensors triton          # Triton version (Linux + NVIDIA GPU; the Linux builds of torch already bring triton)
 ```
 
 ### 3. Forecast
@@ -74,8 +79,8 @@ forecast.point  # [target, horizon]: median forecast
 forecast.quantiles  # [target, horizon, 9]: quantiles 0.1 to 0.9
 ```
 
-For the FLA version, import `BasinFLA` from `modeling_basin_fla` and load it
-on `device="cuda"`; the interface is the same. Both portable versions run in
+For the Triton version, import `BasinTriton` from `modeling_basin_triton` and
+load it on `device="cuda"`; the interface is the same. Both portable versions run in
 the precision the model was trained and evaluated in (bfloat16, with float32
 inside the recurrence). Pass `dtype=torch.float32` for full precision.
 
