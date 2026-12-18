@@ -196,7 +196,8 @@ def _lsum(x, R: tl.constexpr, K: tl.constexpr, L: tl.constexpr, VEC: tl.constexp
         v = tl.sum(v, axis=1)
     else:
         v = tl.reshape(v, [R])
-    return v
+    # PyTorch's accumulators start at +0.0, so a sum of only -0.0 values is +0.0
+    return v + 0.0
 
 
 @triton.jit
@@ -2073,6 +2074,346 @@ def _k_decode(
         tl.store(out_ptr + i * 9 + c, run, mask=mi)
 
 
+# ---------------------------------------------------------------------------------------------------------
+# Causal per-patch features of the context (float64 statistics, odd-symmetric asinh channels)
+# ---------------------------------------------------------------------------------------------------------
+@triton.jit
+def _max_combine(a, b):
+    return tl.maximum(a, b)
+
+
+@triton.jit(do_not_specialize=["V", "PAD", "LP", "cs0", "cs1", "L"])
+def _k_f1(
+    ctx_ptr,
+    cs0,
+    cs1,
+    V,
+    L,
+    PAD,
+    LP,
+    obs_ptr,
+    xd_ptr,
+    xo_ptr,
+    cw_ptr,
+    lsi_ptr,
+    BLK: tl.constexpr,
+):
+    """One program per row: the observed flags, the zero-filled values, their product (input of the running sum), the running count
+    of observed values (integers: the scan is exact) and the running last observed index. The left padding of the context is NaN."""
+    row = tl.program_id(0)
+    b = row // V
+    v = row % V
+    carry_w = tl.sum(tl.zeros((1,), dtype=tl.float64), axis=0)
+    carry_i = tl.sum(tl.zeros((1,), dtype=tl.int32), axis=0)
+    for s0 in range(0, LP, BLK):
+        i = s0 + tl.arange(0, BLK)
+        m = i < LP
+        src = i - PAD
+        x = tl.load(
+            ctx_ptr + b * cs0 + v * cs1 + src, mask=(src >= 0) & m, other=float("nan")
+        ).to(tl.float64)
+        obs = (x - x) == 0.0
+        xd = tl.where(obs, x, 0.0)
+        od = obs.to(tl.float64)
+        cw = tl.cumsum(od, axis=0) + carry_w
+        carry_w = carry_w + tl.sum(tl.where(m, od, 0.0), axis=0)
+        li = tl.maximum(
+            tl.associative_scan(tl.where(obs, i, 0), 0, _max_combine), carry_i
+        )
+        carry_i = tl.max(tl.where(m, li, 0), axis=0)
+        o = row * LP + i
+        tl.store(obs_ptr + o, obs.to(tl.int8), mask=m)
+        tl.store(xd_ptr + o, xd, mask=m)
+        tl.store(xo_ptr + o, xd * od, mask=m)
+        tl.store(cw_ptr + o, cw, mask=m)
+        tl.store(lsi_ptr + o, li, mask=m)
+
+
+@triton.jit(do_not_specialize=["LP"])
+def _k_f2(
+    cx_ptr, cw_ptr, xd_ptr, obs_ptr, m2_ptr, da_ptr, dc_ptr, LP, BLK: tl.constexpr
+):
+    """Inputs of the running sums of squares and of absolute steps, and the running count of valid steps (exact)."""
+    row = tl.program_id(0)
+    carry = tl.sum(tl.zeros((1,), dtype=tl.float64), axis=0)
+    for s0 in range(0, LP, BLK):
+        i = s0 + tl.arange(0, BLK)
+        m = i < LP
+        o = row * LP + i
+        first = i == 0
+        mp = m & (i >= 1)
+        cx = tl.load(cx_ptr + o, mask=m, other=0.0)
+        cw = tl.load(cw_ptr + o, mask=m, other=0.0)
+        cxp = tl.load(cx_ptr + o - 1, mask=mp, other=0.0)
+        cwp = tl.load(cw_ptr + o - 1, mask=mp, other=0.0)
+        xd = tl.load(xd_ptr + o, mask=m, other=0.0)
+        xdp = tl.load(xd_ptr + o - 1, mask=mp, other=0.0)
+        ob = tl.load(obs_ptr + o, mask=m, other=0) != 0
+        obp = (tl.load(obs_ptr + o - 1, mask=mp, other=0) != 0) & mp
+        od = ob.to(tl.float64)
+        means = cx / _clamp_min(cw, 1.0)
+        shifted = tl.where(first, 0.0, cxp / _clamp_min(cwp, 1.0))
+        tl.store(m2_ptr + o, ((xd - shifted) * (xd - means)) * od, mask=m)
+        both = ob & obp
+        both_d = both.to(tl.float64)
+        diffs = tl.where(both, xd - xdp, 0.0)
+        tl.store(da_ptr + o, tl.abs(diffs) * both_d, mask=m)
+        dc = tl.cumsum(both_d, axis=0) + carry
+        carry = carry + tl.sum(tl.where(m, both_d, 0.0), axis=0)
+        tl.store(dc_ptr + o, dc, mask=m)
+
+
+@triton.jit(do_not_specialize=["LP", "N", "R"])
+def _k_f3(
+    cx_ptr,
+    cw_ptr,
+    m2_ptr,
+    da_ptr,
+    dc_ptr,
+    lsi_ptr,
+    xd_ptr,
+    obs_ptr,
+    kc,
+    args_ptr,
+    loc_ptr,
+    scale_ptr,
+    last_ptr,
+    fs_ptr,
+    valid_ptr,
+    LP,
+    N,
+    R,
+    PB: tl.constexpr,
+):
+    """Per patch (one program per row and block of PB patches): the end-of-patch statistics (running mean, standard deviation,
+    mean absolute step, last value), the local statistics of its 32 values, the arguments of the four asinh channels and the
+    frame statistics that do not need an asinh. args[row, patch, :] = [causal value 32 | causal step 32 | local value 32 | location shift]."""
+    row = tl.program_id(0)
+    pn = tl.program_id(1) * PB + tl.arange(0, PB)
+    mp_ = pn < N
+    eps = tl.load(kc + 0)
+    big = tl.load(kc + 1)
+    big4 = tl.load(kc + 2)
+    one = tl.load(kc + 3)
+    zero = tl.load(kc + 4)
+    five = tl.load(kc + 5)
+    six = tl.load(kc + 6)
+    third = tl.load(kc + 7)
+    fourth = tl.load(kc + 8)
+    eighth = tl.load(kc + 9)
+    k32 = tl.arange(0, 32)
+    # end-of-patch statistics for patch n (cur) and for the previous patch (prv: patch 0 uses itself)
+    prev_n = tl.where(pn > 0, pn - 1, pn)
+    for which in tl.static_range(2):
+        if which == 0:
+            e = row * LP + pn * 32 + 31
+        else:
+            e = row * LP + prev_n * 32 + 31
+        cx = tl.load(cx_ptr + e, mask=mp_, other=0.0)
+        cw = tl.load(cw_ptr + e, mask=mp_, other=1.0)
+        m2 = tl.load(m2_ptr + e, mask=mp_, other=0.0)
+        da = tl.load(da_ptr + e, mask=mp_, other=0.0)
+        dcn = tl.load(dc_ptr + e, mask=mp_, other=1.0)
+        den = _clamp_min(cw, one)
+        loc_w = cx / den
+        var = _clamp_min(m2 / _clamp_min(den - one, one), zero)
+        raw_std = tl.sqrt(var)
+        raw_mase = da / _clamp_min(dcn, one)
+        scale_w = tl.where(raw_std > eps, raw_std, one)
+        mase_w = tl.where(raw_mase > eps, raw_mase, scale_w)
+        if which == 0:
+            p_loc = loc_w
+            p_scale = scale_w
+            p_mase = mase_w
+            p_cum = cw
+            li = tl.load(lsi_ptr + e, mask=mp_, other=0)
+            lv = tl.load(xd_ptr + row * LP + li, mask=mp_, other=0.0)
+            last_val = tl.where(cw > 0, lv, zero)
+        else:
+            prev_loc = loc_w
+            prev_scale = scale_w
+    # the 32 values of the patch
+    pos = pn[:, None] * 32 + k32[None, :]
+    o = row * LP + pos
+    m2d = mp_[:, None]
+    xp = tl.load(xd_ptr + o, mask=m2d, other=0.0)
+    ob = (tl.load(obs_ptr + o, mask=m2d, other=0) != 0) & m2d
+    od = ob.to(tl.float64)
+    mprev = m2d & (pos >= 1)
+    xprev = tl.load(xd_ptr + o - 1, mask=mprev, other=0.0)
+    obprev = (tl.load(obs_ptr + o - 1, mask=mprev, other=0) != 0) & mprev
+    both = ob & obprev
+    df = tl.where(both, xp - xprev, zero)
+    np_obs = _clamp_min(tl.sum(od, axis=1), one)
+    lmean = tl.reshape(_lsumc(xp * od, PB, 32 * 16 + 1), [PB]) / np_obs
+    dl = xp - lmean[:, None]
+    lvar = _clamp_min(
+        tl.reshape(_lsumc((dl * dl) * od, PB, 32 * 16 + 1), [PB]) / np_obs, zero
+    )
+    lstd = tl.sqrt(lvar)
+    lsc = _clamp_min(_maximum(lstd, p_mase), eps)
+    base = args_ptr + (row * N + pn[:, None]) * 128
+    sc = p_scale[:, None]
+    tl.store(
+        base + k32[None, :], _clampf((xp - p_loc[:, None]) / sc, -big, big), mask=m2d
+    )
+    tl.store(base + 32 + k32[None, :], _clampf(df / sc, -big, big), mask=m2d)
+    tl.store(
+        base + 64 + k32[None, :],
+        _clampf((xp - lmean[:, None]) / lsc[:, None], -big, big),
+        mask=m2d,
+    )
+    ls_arg = _clampf((p_loc - prev_loc) / (p_scale + eps), -big4, big4)
+    tl.store(args_ptr + (row * N + pn) * 128 + 96, ls_arg, mask=mp_)
+    ro = row * N + pn
+    tl.store(loc_ptr + ro, p_loc, mask=mp_)
+    tl.store(scale_ptr + ro, p_scale, mask=mp_)
+    tl.store(last_ptr + ro, last_val, mask=mp_)
+    # frame statistics (float64 arithmetic, then rounded to float32); tensor / 3.0 is a multiplication by the reciprocal
+    lsd = (
+        _clampf(libdevice.log((p_scale + eps) / (prev_scale + eps)), -five, five)
+        * third
+    )
+    snr = _clampf(libdevice.log((p_scale + eps) / (p_mase + eps)), -six, six) * fourth
+    calm = _clampf(libdevice.log((lstd + eps) / (p_scale + eps)), -six, six) * fourth
+    nob = libdevice.log1p(p_cum) * eighth
+    tl.store(fs_ptr + ro * 5 + 0, lsd.to(tl.float32), mask=mp_)
+    tl.store(fs_ptr + ro * 5 + 2, snr.to(tl.float32), mask=mp_)
+    tl.store(fs_ptr + ro * 5 + 3, calm.to(tl.float32), mask=mp_)
+    tl.store(fs_ptr + ro * 5 + 4, nob.to(tl.float32), mask=mp_)
+    tl.store(valid_ptr + ro, (tl.sum(od, axis=1) > 0).to(tl.int8), mask=mp_)
+
+
+@triton.jit(do_not_specialize=["LP", "N"])
+def _k_f4(az_ptr, xd_ptr, obs_ptr, kc, fs_ptr, patches_ptr, LP, N):
+    """The patch features (B, V, N, 133) float32: the four value channels (asinh of the arguments where observed) and the five frame
+    statistics, the location shift (asinh / 3) being the one that needed the asinh."""
+    pid = tl.program_id(0)
+    row = pid // N
+    n = pid % N
+    third = tl.load(kc + 7)
+    k32 = tl.arange(0, 32)
+    pos = n * 32 + k32
+    o = row * LP + pos
+    ob = tl.load(obs_ptr + o) != 0
+    prevok = pos >= 1
+    obp = (tl.load(obs_ptr + o - 1, mask=prevok, other=0) != 0) & prevok
+    both = ob & obp
+    base_az = az_ptr + pid * 128
+    out = patches_ptr + pid * 133
+    tl.store(out + k32, tl.where(ob, tl.load(base_az + k32), 0.0).to(tl.float32))
+    tl.store(
+        out + 32 + k32, tl.where(both, tl.load(base_az + 32 + k32), 0.0).to(tl.float32)
+    )
+    tl.store(
+        out + 64 + k32, tl.where(ob, tl.load(base_az + 64 + k32), 0.0).to(tl.float32)
+    )
+    tl.store(out + 96 + k32, ob.to(tl.float32))
+    c8 = tl.arange(0, 8)
+    ms = c8 < 5
+    fs = tl.load(fs_ptr + pid * 5 + c8, mask=ms, other=0.0)
+    shift = (tl.load(base_az + 96) * third).to(tl.float32)
+    fs = tl.where(c8 == 1, shift, fs)
+    tl.store(fs_ptr + pid * 5 + c8, fs, mask=ms)
+    tl.store(out + 128 + c8, fs, mask=ms)
+
+
+def features_forward(model, context: torch.Tensor) -> dict:
+    """`BasinTiny._compute_causal_patch_features` for context (B, V, L) float32 (NaN = missing): the strictly causal float64
+    statistics per patch and the patch features. The running sums of float64 values that are not integers (the three
+    `cumsum` calls) stay ATen calls, the counts are scanned in the kernels (integers add exactly in any order)."""
+    cfg = model.cfg
+    p = cfg.patch_size
+    b, v, l_raw = context.shape
+    dev = context.device
+    max_len = cfg.max_context_patches * p
+    if l_raw > max_len:
+        context = context[..., -max_len:]
+        l_raw = max_len
+    pad = (-l_raw) % p
+    lp = l_raw + pad
+    n = lp // p
+    rows = b * v
+    kc = getattr(model, "_feat_k", None)
+    if kc is None or kc.device != dev:
+        kc = model._feat_k = torch.tensor(
+            [1e-12, 1e5, 1e4, 1.0, 0.0, 5.0, 6.0, 1.0 / 3.0, 0.25, 0.125],
+            dtype=torch.float64,
+            device=dev,
+        )
+    f64 = torch.float64
+    obs = torch.empty((b, v, lp), dtype=torch.bool, device=dev)
+    xd = torch.empty((b, v, lp), dtype=f64, device=dev)
+    xo = torch.empty((b, v, lp), dtype=f64, device=dev)
+    cw = torch.empty((b, v, lp), dtype=f64, device=dev)
+    lsi = torch.empty((b, v, lp), dtype=torch.int32, device=dev)
+    obs8 = obs.view(torch.int8)
+    _kernel(_k_f1, 4, 2, BLK=1024)(
+        (rows,),
+        context,
+        context.stride(0),
+        context.stride(1),
+        v,
+        l_raw,
+        pad,
+        lp,
+        obs8,
+        xd,
+        xo,
+        cw,
+        lsi,
+    )
+    cx = xo.cumsum(dim=-1)
+    m2in = torch.empty((b, v, lp), dtype=f64, device=dev)
+    dain = torch.empty((b, v, lp), dtype=f64, device=dev)
+    dc = torch.empty((b, v, lp), dtype=f64, device=dev)
+    _kernel(_k_f2, 4, 2, BLK=1024)((rows,), cx, cw, xd, obs8, m2in, dain, dc, lp)
+    m2 = m2in.cumsum(dim=-1)
+    cda = dain.cumsum(dim=-1)
+    args = torch.empty((b, v, n, 128), dtype=f64, device=dev)
+    loc = torch.empty((b, v, n), dtype=f64, device=dev)
+    scale = torch.empty((b, v, n), dtype=f64, device=dev)
+    last = torch.empty((b, v, n), dtype=f64, device=dev)
+    fs = torch.empty((b, v, n, 5), dtype=torch.float32, device=dev)
+    valid = torch.empty((b, v, n), dtype=torch.bool, device=dev)
+    pb = 8
+    _kernel(_k_f3, 4, 2, PB=pb)(
+        (rows, _cdiv(n, pb)),
+        cx,
+        cw,
+        m2,
+        cda,
+        dc,
+        lsi,
+        xd,
+        obs8,
+        kc,
+        args,
+        loc,
+        scale,
+        last,
+        fs,
+        valid.view(torch.int8),
+        lp,
+        n,
+        rows,
+    )
+    az = torch.asinh(args)
+    patches = torch.empty((b, v, n, 133), dtype=torch.float32, device=dev)
+    _kernel(_k_f4, 2, 2)((rows * n,), az, xd, obs8, kc, fs, patches, lp, n)
+    return {
+        "patches": patches,
+        "frame_stats": fs,
+        "ctx_valid": valid,
+        "p_loc": loc,
+        "p_scale": scale,
+        "p_last_val": last,
+        "x_padded": xd,
+        "obs_padded": obs,
+        "n_enc": n,
+    }
+
+
 class FusedHead(pt.SurgicalCopyTrend):
     """The copy/trend head with the stages that have Triton kernels replaced one by one (the other stages and the order of
     the stages are the PyTorch code)."""
@@ -2584,6 +2925,11 @@ class BasinTinyTriton(pt.BasinTiny):
             }
             self.ff_w = [FfnWeights(blk.ffn) for blk in self.blocks]
             self._tplans = pt._Cache(16)
+
+    def _compute_causal_patch_features(self, context: torch.Tensor):
+        if not self.tri:
+            return super()._compute_causal_patch_features(context)
+        return features_forward(self, context)
 
     def _tri_ok(self, b: int, v: int, s: int) -> bool:
         rows = b * v

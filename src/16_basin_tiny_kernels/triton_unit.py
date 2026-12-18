@@ -396,6 +396,9 @@ def deep_compare(a, b, path="out", bad=None):
         else:
             for i, (x, y) in enumerate(zip(a, b)):
                 deep_compare(x, y, f"{path}[{i}]", bad)
+    elif isinstance(a, dict):
+        for k in a:
+            deep_compare(a[k], b[k], f"{path}[{k!r}]", bad)
     elif isinstance(a, SimpleNamespace):
         for k in vars(a):
             deep_compare(getattr(a, k), getattr(b, k), f"{path}.{k}", bad)
@@ -410,6 +413,10 @@ def test_stage(args, method):
     pure, tri, model = setup(device)
     tmodel = tri.load_model(CKPT, device)
     sct, tsct = model.surgical_copy, tmodel.surgical_copy
+    if method.startswith(
+        "model."
+    ):  # a method of the model rather than of the copy/trend head
+        sct, tsct, method = model, tmodel, method[6:]
     cap = Capture(clone=False)
     cap.wrap(sct, method, 0)
     for name, ctx, cov in pick_requests(args.n):
