@@ -1,6 +1,6 @@
 """Tests of the graph layer of `basin_tiny_full.py` (the kernels themselves are those of `basin_tiny_triton.py`, tested there).
 
-    python full_unit.py [stress] [streams] [pool] [copyengine] [--module basin_tiny_full.py] [--rounds 6]
+    python full_unit.py [stress] [streams] [pool] [copyengine] [guard] [--module basin_tiny_full.py] [--rounds 6]
 
 stress   a graph keeps reading and writing the buffers it was captured with, so nothing it addresses may be freed or reused: with a
          cache of 4 graphs, a cache of 3 plans, eager requests of other shapes between the replays, and the free GPU memory
@@ -9,6 +9,8 @@ streams  eager requests that go through the pure code or the Triton kernels, bet
          disturbed by the stream the graphs were captured on
 pool     the graphs of a full cache are dropped together, and the graphs captured after that are not affected
 copyengine  the path without zero copy (staging buffers on the device and transfers of the copy engine) gives the same bits
+guard    the guard split in two (its bounds formed from the history while the GPU runs the request, the clamp after) gives the bits of
+         `basin_tiny_pytorch.guard_np` for random and extreme histories and quantiles
 """
 
 import argparse
@@ -173,10 +175,71 @@ def test_copy_engine(mod, model) -> bool:
     return bad == 0 and model.graph_stats["replays"] >= 7
 
 
+def test_guard(mod) -> bool:
+    """`_guard_apply(q, *_guard_bounds(ctx))` against `guard_np(q, ctx)`: the same bits for random and extreme histories and quantiles, for
+    a C-ordered and for the transposed view of a (112, 9) array the one-call and the three-call results are clamped from."""
+    rng = np.random.default_rng(13)
+    bad = 0
+    n_cases = 4000
+    for case in range(n_cases):
+        n = int(rng.integers(2, 3000))
+        scale = np.float32(10.0 ** rng.uniform(-6, 6))
+        ctx = (
+            rng.standard_normal(n) * scale
+            + np.float32(rng.choice([0.0, 1.0, -7.0]) * scale)
+        ).astype(np.float32)
+        kind = case % 12
+        if kind == 1:
+            ctx[:] = np.float32(rng.standard_normal())  # constant
+        elif kind == 2:
+            ctx[rng.random(n) < 0.5] = np.nan
+        elif kind == 3:
+            ctx[:] = np.nan
+        elif kind == 4:
+            ctx[rng.random(n) < 0.1] = np.inf
+            ctx[rng.random(n) < 0.1] = -np.inf
+        elif kind == 5:
+            ctx = np.abs(ctx)  # nothing below zero
+        elif kind == 6:
+            ctx = -np.abs(ctx)  # nothing above zero
+        elif kind == 7:
+            ctx = (np.float32(3e38) * rng.choice([-1.0, 1.0], n)).astype(
+                np.float32
+            )  # the spread overflows
+        elif kind == 8:
+            ctx[:] = np.inf
+        elif kind == 9:
+            ctx[:] = 0.0
+        elif kind == 10:
+            ctx = ctx.astype(np.float64)  # a float64 history, as the callers may pass
+        q = (rng.standard_normal((9, 112)) * 10.0 ** rng.uniform(-3, 8)).astype(
+            np.float32
+        )
+        if case % 5 == 0:
+            q[rng.random(q.shape) < 0.1] = np.nan
+            q[rng.random(q.shape) < 0.05] = np.inf
+            q[rng.random(q.shape) < 0.05] = -np.inf
+        want = mod.pt.guard_np(q, ctx)
+        got = mod._guard_apply(q, *mod._guard_bounds(ctx))
+        # the three-call result is the transposed view of a (112, 9) array
+        q_t = np.ascontiguousarray(q.T)
+        got_t = mod._guard_apply(q_t.T, *mod._guard_bounds(ctx))
+        if not (
+            same_bits(got, want)
+            and same_bits(got_t, want)
+            and got.shape == want.shape == (9, 112)
+        ):
+            bad += 1
+            if bad <= 5:
+                print(f"  MISMATCH case {case} (kind {kind}, n {n})")
+    print(f"guard: {n_cases - bad} of {n_cases} identical")
+    return bad == 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument(
-        "tests", nargs="*", default=["stress", "streams", "pool", "copyengine"]
+        "tests", nargs="*", default=["guard", "stress", "streams", "pool", "copyengine"]
     )
     ap.add_argument("--module", default=str(HERE / "basin_tiny_full.py"))
     ap.add_argument("--rounds", type=int, default=6)
@@ -185,6 +248,9 @@ def main():
     mod = load_module(Path(args.module), "full_under_test")
     ok = True
     for name in args.tests:
+        if name == "guard":
+            ok &= test_guard(mod)
+            continue
         model = mod.load_model(CKPT, DEVICE)
         if name == "stress":
             ok &= test_stress(mod, model, args.rounds)

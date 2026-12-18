@@ -71,6 +71,35 @@ def _is_float_array(a) -> bool:
     return isinstance(a, np.ndarray) and a.dtype in _FLOAT_DTYPES
 
 
+def _guard_bounds(ctx: np.ndarray):
+    """The two bounds of `basin_tiny_pytorch.guard_np` (they depend on the history only, so the host forms them while the GPU runs
+    the request): the same float32 operations in the same order."""
+    history = np.asarray(ctx, dtype=np.float32)
+    finite = np.isfinite(history)
+    largest = np.float32(np.finfo(np.float32).max)
+    with np.errstate(all="ignore"):
+        low = np.where(finite, history, largest).min()
+        high = np.where(finite, history, -largest).max()
+        spread = high - low
+        reach = np.float32(pt.GUARD_REACH)
+        lower = low - reach * spread
+        upper = high + reach * spread
+        lower = np.maximum(lower, np.float32(0)) if low >= 0 else lower
+        upper = np.minimum(upper, np.float32(0)) if high <= 0 else upper
+        if not finite.any():
+            lower, upper = np.float32(-np.inf), np.float32(np.inf)
+    return lower, upper
+
+
+def _guard_apply(q: np.ndarray, lower, upper) -> np.ndarray:
+    """`guard_np` for the quantiles q (9, 112) float32 and the bounds of `_guard_bounds`: a new C-contiguous (9, 112) array."""
+    bounded = np.empty(q.shape, dtype=np.float32)
+    with np.errstate(all="ignore"):
+        np.maximum(q, lower, out=bounded)
+        np.minimum(bounded, upper, out=bounded)
+    return bounded
+
+
 @triton.jit(do_not_specialize=["N"])
 def _k_copy(src_ptr, dst_ptr, N, BLK: tl.constexpr):
     """dst[i] = src[i] for the float32 values i < N (a kernel, where `copy_` between a device tensor and host memory would be a
@@ -833,6 +862,39 @@ class BasinTinyFull(tri.BasinTinyTriton):
     ) -> np.ndarray | None:
         """(1, 9, 112) float32 quantiles before the guard for one request, or None if the request is not one for a graph.
         ctx (L,), cov (K, L) or None (a request without covariates: one masked NaN covariate row)."""
+        found = self._lookup(ctx, cov, multi)
+        if found is None:
+            return None
+        key, v, ent = found
+        if ent is not None:
+            return self._replay(ent, ctx, cov, multi)
+        return self._first(key, ctx, cov, multi, v)
+
+    def forecast_request(
+        self, ctx: np.ndarray, cov: np.ndarray | None, multi: bool
+    ) -> np.ndarray | None:
+        """(9, 112) float32 guarded quantiles for one request (what `basin_tiny_pytorch.forecast_one` returns), or None if the
+        request is not one for a graph. The bounds of the guard, which depend on the history only, are formed on the host while
+        the GPU runs the request; the result is clamped straight from the page-locked buffer."""
+        found = self._lookup(ctx, cov, multi)
+        if found is None:
+            return None
+        key, v, ent = found
+        if ent is None:
+            q = self._first(key, ctx, cov, multi, v)
+            return None if q is None else pt.guard_np(q[0], ctx)
+        self._fill(ent, ctx, cov, multi)
+        ent.graph.replay()
+        try:
+            lower, upper = _guard_bounds(ctx)
+        finally:  # the request must be finished before its page-locked buffers are used again, whatever happened on the host
+            torch.cuda.current_stream().synchronize()
+        self.graph_stats["replays"] += 1
+        out = ent.host_out_np
+        return _guard_apply(out[0].T if multi else out[0], lower, upper)
+
+    def _lookup(self, ctx: np.ndarray, cov: np.ndarray | None, multi: bool):
+        """(key, number of variates, graph entry or None) of a request for a graph, or None if it is not one."""
         n_len = ctx.shape[0]
         if (
             not self.use_graphs
@@ -858,9 +920,10 @@ class BasinTinyFull(tri.BasinTinyTriton):
         else:
             n_enc = -(-min(n_len, hist_max) // self.cfg.patch_size)
             key = ("one", n_enc, v, cov is None)
-        ent = self._graph_entry(key)
-        if ent is not None:
-            return self._replay(ent, ctx, cov, multi)
+        return key, v, self._graph_entry(key)
+
+    def _first(self, key, ctx, cov, multi: bool, v: int) -> np.ndarray | None:
+        """The first request of a shape: run it eagerly and record its graph (None if the shape cannot be recorded)."""
         if self._bad.get(key, 0) >= 2:
             return None
         if len(self._graphs) >= self.graph_cache:
@@ -1027,7 +1090,7 @@ def forecast_one(
     ):
         no_cov = cov is None or cov.shape[0] == 0
         multi = ctx.shape[0] <= pt.UPSAMPLE_MAX_LEN
-        q = model.graph_request(ctx, None if no_cov else cov, multi)
+        q = model.forecast_request(ctx, None if no_cov else cov, multi)
         if q is not None:
-            return pt.guard_np(q[0], ctx)
+            return q
     return tri.forecast_one(model, device, ctx, cov)
