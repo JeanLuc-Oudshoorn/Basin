@@ -31,6 +31,7 @@ quantiles = forecast_one(
 | `basin_tiny_pytorch.py` | The model and the forecast pipeline in one file. Eager PyTorch only (`torch`, `numpy`), CPU or GPU. |
 | `basin_tiny_triton.py` | The same model with the layers, the copy/trend head, the prelude and the decode as Triton kernels (about 60), GPU only; imports `basin_tiny_pytorch.py` for the pipeline and for the configurations it was not verified for. |
 | `triton_unit.py` | Unit and stage tests of the Triton kernels: exact-order sums (`lsum`), chained blocks (`block`), trends, pattern lookup, the head's functions one by one on captured real inputs (`stage:NAME`), decode, prelude. |
+| `quick_check.sh` | The gate that ran before every commit of the Triton module (about 4 minutes): parity, whole-model fuzz, head fuzz (`--final-only`), unit / stage / block / features tests. |
 | `tune_tiles.py` | Measures tile, warp and stage choices of the layer kernels (every configuration is checked to give the same bits) and prints the table used by the module. |
 | `profile_triton.py` | CPU time per stage of one Triton forward. |
 | `kernel_inventory.py` | GPU kernels of one forecast by kind and time (profiler). |
@@ -41,7 +42,7 @@ quantiles = forecast_one(
 | `parity.py` | Compares the module with the stored forecasts, bit for bit (single requests and batched calls). |
 | `fuzz.py` | Random requests (lengths 2 to 2600, 0 to 7 covariates, gaps, scales, batches, variate masks) through the research code and the module, compared bit for bit. |
 | `deep_parity.py` | Compares the internal tensors of the research code and the module (blocks, attention and feed-forward outputs, features, the copy/trend head's functions), not only the forecast: a last-bit difference inside the model usually does not reach the forecast. The most sensitive check. |
-| `head_fuzz.py` | The copy/trend head alone: random inputs of many shapes (rows, variates, steps, wide dynamic range) through the research head and the module's, every function compared bit for bit. Much faster than whole-model runs at finding shape-dependent differences in sums and scans. |
+| `head_fuzz.py` | The copy/trend head alone: random inputs of many shapes (rows, variates, steps, wide dynamic range) through the research head and the module's, every function compared bit for bit (`--final-only`: its result only, for the Triton head, whose functions are not the research code's). Much faster than whole-model runs at finding shape-dependent differences in sums, scans and rounding; the most sensitive test of the Triton version. |
 | `edge_cases.py` | Float64 and non-contiguous arrays, 1- and 2-step contexts, all-NaN contexts, infinities, a context over the model's maximum length. |
 | `full_eval.py` | Every NASA benchmark case (4,985) and validation case (3,058), forecast by both, compared bit for bit, with the benchmark scores of both. |
 | `unit_head.py` | Replays real inputs of one function of the copy/trend head through the committed version and the working tree; localises a mismatch to one function. |
