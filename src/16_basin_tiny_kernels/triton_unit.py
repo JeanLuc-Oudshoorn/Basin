@@ -230,16 +230,164 @@ def test_block(args):
     return bad_blocks == 0 and bad_v == 0
 
 
+def strided_row(t: torch.Tensor) -> torch.Tensor:
+    """t (B, ...) as row 0 of a (B, 2, ...) tensor, like the target-variate rows of the model (non-contiguous)."""
+    big = torch.zeros((t.shape[0], 2, *t.shape[1:]), dtype=t.dtype, device=t.device)
+    big[:, 0] = t
+    return big[:, 0]
+
+
+def test_trends(args):
+    """The trend candidates (linear 32, damped linear 128, quadratic) with their hold-out gates."""
+    device = torch.device("cuda")
+    pure, tri, model = setup(device)
+    sct = model.surgical_copy
+    cap = Capture()
+    cap.wrap(sct, "_compute_unchoked_trends", 0)
+    for name, ctx, cov in pick_requests(args.n):
+        pure.forecast_one(model, device, ctx, cov)
+    bad, total, steps_seen = 0, 0, set()
+    for _, (x, obs, loc, scale), out in cap.calls:
+        if x.shape[1] < 64:  # shorter contexts run the PyTorch code
+            continue
+        got = tri.trends_forward(
+            sct, strided_row(x), strided_row(obs), strided_row(loc), strided_row(scale)
+        )
+        names = ("paths", "conf", "valid")
+        ok = True
+        for nm, g, ref in zip(names, got, out):
+            nb, n = (
+                bits_equal(g, ref.contiguous())
+                if g.dtype != torch.bool
+                else (int((g != ref).sum()), g.numel())
+            )
+            if nb:
+                ok = False
+                if bad < 6:
+                    print(
+                        f"  steps={x.shape[1]} rows={x.shape[0]}: {nm}: {nb} of {n} differ"
+                    )
+        steps_seen.add(x.shape[1])
+        total += 1
+        bad += not ok
+    print(
+        f"trends: {total - bad} of {total} calls bit-identical ({len(steps_seen)} context lengths)"
+    )
+    return bad == 0
+
+
+def random_trend_inputs(rng, rows: int, steps: int, device):
+    """Rows of raw float64 values with gaps, trends, steps, constants, huge offsets and scales, all-missing rows."""
+    x = torch.zeros(rows, steps, dtype=torch.float64)
+    obs = torch.ones(rows, steps, dtype=torch.bool)
+    for r in range(rows):
+        kind = int(rng.integers(0, 9))
+        scale = 10.0 ** float(rng.uniform(-8, 8))
+        offset = float(rng.standard_normal()) * 10.0 ** float(rng.uniform(-3, 8))
+        t = torch.arange(steps, dtype=torch.float64)
+        if kind == 0:
+            y = torch.cumsum(torch.from_numpy(rng.standard_normal(steps)), 0) * scale
+        elif kind == 1:
+            y = torch.from_numpy(rng.standard_normal(steps)) * scale
+        elif kind == 2:
+            y = (
+                t * scale * float(rng.standard_normal())
+                + torch.from_numpy(rng.standard_normal(steps)) * scale * 0.1
+            )
+        elif kind == 3:
+            y = torch.full((steps,), 1.0, dtype=torch.float64) * scale
+        elif kind == 4:
+            y = (t > steps // 2).double() * scale
+        elif kind == 5:
+            y = (t / steps) ** 2 * scale * float(
+                rng.standard_normal()
+            ) + torch.from_numpy(rng.standard_normal(steps)) * scale * 0.01
+        elif kind == 6:
+            y = torch.sin(t / float(rng.uniform(2, 60))) * scale
+        elif kind == 7:
+            y = (
+                torch.from_numpy(rng.standard_normal(steps))
+                * scale
+                * 10.0 ** torch.from_numpy(rng.uniform(-3, 3, steps))
+            )
+        else:
+            y = torch.zeros(steps, dtype=torch.float64)
+        x[r] = y + offset
+        gap = float(rng.choice([0.0, 0.0, 0.05, 0.3, 0.9]))
+        m = torch.from_numpy(rng.random(steps) >= gap)
+        if rng.random() < 0.15:
+            m[-int(rng.integers(1, 40)) :] = False  # the last values missing
+        if rng.random() < 0.05:
+            m[:] = False
+        obs[r] = m
+        x[r] = torch.where(m, x[r], torch.zeros((), dtype=torch.float64))
+    loc = torch.where(
+        obs.any(-1),
+        (x * obs).sum(-1) / obs.sum(-1).clamp_min(1),
+        torch.zeros(rows, dtype=torch.float64),
+    )
+    sc = (
+        torch.where(obs, x - loc[:, None], torch.zeros((), dtype=torch.float64))
+        .abs()
+        .max(-1)
+        .values
+        * float(rng.uniform(0.1, 1.5))
+    ).clamp_min(1e-12)
+    return x.to(device), obs.to(device), loc.to(device), sc.to(device)
+
+
+def test_trends_fuzz(args):
+    """The trend stage on random series (wide dynamic range, gaps, constants, all-missing rows) against the PyTorch code."""
+    import numpy as np
+
+    device = torch.device("cuda")
+    pure, tri, model = setup(device)
+    sct = model.surgical_copy
+    rng = np.random.default_rng(args.seed)
+    bad, total = 0, 0
+    for i in range(args.n * 25):
+        steps = int(rng.choice([64, 96, 128, 160, 192, 256, 288, 512, 1024, 2048]))
+        rows = int(rng.choice([1, 2, 2, 2, 3, 4, 6, 8]))
+        x, obs, loc, sc = random_trend_inputs(rng, rows, steps, device)
+        ref = sct._compute_unchoked_trends(x, obs, loc, sc)
+        got = tri.trends_forward(sct, x, obs, loc, sc)
+        ok = True
+        for nm, g, r_ in zip(("paths", "conf", "valid"), got, ref):
+            nb = (
+                int((g != r_.contiguous()).sum())
+                if g.dtype == torch.bool
+                else bits_equal(g, r_.contiguous())[0]
+            )
+            if nb:
+                ok = False
+                if bad < 8:
+                    print(
+                        f"  case {i} steps={steps} rows={rows}: {nm}: {nb} values differ"
+                    )
+        total += 1
+        bad += not ok
+    print(f"trends fuzz: {total - bad} of {total} random cases bit-identical")
+    return bad == 0
+
+
 TESTS = {
     "lsum": test_lsum,
     "block": test_block,
+    "trends": test_trends,
+    "trends_fuzz": test_trends_fuzz,
 }
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("tests", nargs="+")
-    ap.add_argument("--n", type=int, default=40, help="requests per test")
+    ap.add_argument(
+        "--n",
+        type=int,
+        default=40,
+        help="requests per test (the fuzz tests run 25 times this many cases)",
+    )
+    ap.add_argument("--seed", type=int, default=1)
     args = ap.parse_args()
     torch.cuda.set_per_process_memory_fraction(0.4)
     names = list(TESTS) if args.tests == ["all"] else args.tests

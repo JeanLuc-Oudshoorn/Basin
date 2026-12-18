@@ -917,6 +917,544 @@ def block_forward(p, tw: TimeAttnWeights, gw, fw: FfnWeights, c, x, y_prev):
 
 
 # ---------------------------------------------------------------------------------------------------------
+# Copy/trend head: the three trend candidates (linear 32, damped linear 128, quadratic) with their hold-out self-checks
+# ---------------------------------------------------------------------------------------------------------
+@triton.jit
+def _lsumc(x, R: tl.constexpr, CFG: tl.constexpr):
+    """`_lsum` with the configuration packed as ((vectorised * 4096 + lanes) * 16 + chunks)."""
+    return _lsum(x, R, CFG % 16, (CFG // 16) % 4096, (CFG // 65536) == 1)
+
+
+@triton.jit
+def _s1(v, N: tl.constexpr, CFG: tl.constexpr):
+    """Sum of the vector v [N] in the order of configuration CFG (a scalar)."""
+    return tl.sum(_lsumc(tl.reshape(v, [1, N]), 1, CFG), axis=0)
+
+
+@triton.jit
+def _clampf(x, lo, hi):
+    """torch.clamp(x, lo, hi): NaN stays NaN."""
+    return tl.where(x < lo, lo, tl.where(x > hi, hi, x))
+
+
+@triton.jit
+def _clamp_min(x, lo):
+    return tl.where(x < lo, lo, x)
+
+
+@triton.jit
+def _maximum(a, b):
+    """torch.maximum: NaN if either is NaN."""
+    r = tl.where(a > b, a, b)
+    r = tl.where(a != a, a, r)
+    return tl.where(b != b, b, r)
+
+
+@triton.jit
+def _solve3(a00, a01, a02, a11, a12, a22, b0, b1, b2, one, zero, tiny):
+    """Symmetric 3x3 solve by cofactors (`SurgicalCopyTrend._solve3`)."""
+    c00 = a11 * a22 - a12 * a12
+    c01 = a12 * a02 - a01 * a22
+    c02 = a01 * a12 - a11 * a02
+    c11 = a00 * a22 - a02 * a02
+    c12 = a01 * a02 - a00 * a12
+    c22 = a00 * a11 - a01 * a01
+    det = (a00 * c00 + a01 * c01) + a02 * c02
+    ok = tl.abs(det) > tiny
+    inv = tl.where(ok, one / tl.where(ok, det, one), zero)
+    x0 = ((c00 * b0 + c01 * b1) + c02 * b2) * inv
+    x1 = ((c01 * b0 + c11 * b1) + c12 * b2) * inv
+    x2 = ((c02 * b0 + c12 * b1) + c22 * b2) * inv
+    return x0, x1, x2
+
+
+@triton.jit
+def _fit(
+    y,
+    m,
+    tidx,
+    wm,
+    u1,
+    u2,
+    e0,
+    e1,
+    e2,
+    kc,
+    N: tl.constexpr,
+    C_A: tl.constexpr,
+    C_B: tl.constexpr,
+    C_C: tl.constexpr,
+):
+    """`SurgicalCopyTrend._fit` of one row: the vectors y, m, tidx, u1, u2 [N] (zero outside the window), the two window masks wm
+    [2, N]. Returns (ok2[2], b2[2], a2[2], r2[2], s0, ok_q, wy_s, coef0, coef1, coef2). C_A, C_B, C_C: configurations of the
+    sums over 2n, 6n and n outputs."""
+    one = tl.load(kc + 7)
+    eps12 = tl.load(kc + 0)
+    ridx = tl.arange(0, 2)[:, None]
+    w2 = m[None, :] * wm
+    n2 = tl.sum(w2, axis=1)
+    ok2 = n2 >= 8.0
+    n2c = _clamp_min(n2, one)
+    t_mu = tl.sum(w2 * tidx[None, :], axis=1) / n2c
+    y_mu = _lsumc(w2 * y[None, :], 2, C_A) / n2c
+    dt = (tidx[None, :] - t_mu[:, None]) * w2
+    dy = (y[None, :] - y_mu[:, None]) * w2
+    sp0 = _lsumc(dt * dt, 2, C_B)
+    sp1 = _lsumc(dt * dy, 2, C_B)
+    sp2 = _lsumc(dy * dy, 2, C_B)
+    vt = _clamp_min(sp0, eps12)
+    vy = _clamp_min(sp2, eps12)
+    b2 = sp1 / vt
+    a2 = y_mu - b2 * t_mu
+    r2 = _clampf((sp1 * sp1) / (vt * vy), tl.load(kc + 8), one)
+    s0 = tl.sum(m, axis=0)
+    ok_q = s0 >= 20.0
+    mu1 = m * u1
+    mu2 = m * u2
+    s12 = _lsumc(tl.where(ridx == 0, mu1[None, :], mu2[None, :]), 2, C_A)
+    s34 = _lsumc(tl.where(ridx == 0, (mu2 * u1)[None, :], (mu2 * u2)[None, :]), 2, C_A)
+    a_s12_0 = tl.sum(tl.where(tl.arange(0, 2) == 0, s12, 0.0), axis=0)
+    a_s12_1 = tl.sum(tl.where(tl.arange(0, 2) == 1, s12, 0.0), axis=0)
+    a_s34_0 = tl.sum(tl.where(tl.arange(0, 2) == 0, s34, 0.0), axis=0)
+    a_s34_1 = tl.sum(tl.where(tl.arange(0, 2) == 1, s34, 0.0), axis=0)
+    wy = m * y
+    wy_s = _s1(wy, N, C_C)
+    wyu = _lsumc(tl.where(ridx == 0, (wy * u1)[None, :], (wy * u2)[None, :]), 2, C_A)
+    wyu0 = tl.sum(tl.where(tl.arange(0, 2) == 0, wyu, 0.0), axis=0)
+    wyu1 = tl.sum(tl.where(tl.arange(0, 2) == 1, wyu, 0.0), axis=0)
+    c0, c1, c2 = _solve3(
+        s0 + e0,
+        a_s12_0,
+        a_s12_1,
+        a_s12_1 + e1,
+        a_s34_0,
+        a_s34_1 + e2,
+        wy_s,
+        wyu0,
+        wyu1,
+        one,
+        tl.load(kc + 9),
+        tl.load(kc + 2),
+    )
+    return ok2, b2, a2, r2, s0, ok_q, wy_s, c0, c1, c2
+
+
+@triton.jit(do_not_specialize=["T", "SX", "w", "ws"])
+def _k_trends(
+    x_ptr,
+    o_ptr,
+    loc_ptr,
+    scale_ptr,
+    kc,
+    tidx_ptr,
+    wm_ptr,
+    ua_ptr,
+    hs_ptr,
+    uf_ptr,
+    cdamp_ptr,
+    uf2_ptr,
+    tsc_ptr,
+    wms_ptr,
+    uas_ptr,
+    hgs_ptr,
+    ufs_ptr,
+    ufs2_ptr,
+    arg_ptr,
+    meta_ptr,
+    pass_ptr,
+    T,
+    SX,
+    w,
+    ws,
+    W: tl.constexpr,
+    WS: tl.constexpr,
+    BATCHED: tl.constexpr,
+    C_A: tl.constexpr,
+    C_B: tl.constexpr,
+    C_C: tl.constexpr,
+    C_AS: tl.constexpr,
+    C_BS: tl.constexpr,
+    C_CS: tl.constexpr,
+    C_DD: tl.constexpr,
+):
+    """One program per row: the three trend paths (as the argument of the asinh that maps them into the model's space), their
+    R^2, hold-out ratios and gates. Constants kc: [1e-12, 1e-6, 1e-18, 0.88, 0.68, 0.92, 1e5, 1, 0, 0, 10, 2, .5, 8, reg e0 e1 e2,
+    reg_s e0 e1 e2]; the 32-value sums (hold-out window) are always 32 lanes."""
+    r = tl.program_id(0)
+    xr = x_ptr + r * SX
+    orr = o_ptr + r * SX
+    eps12 = tl.load(kc + 0)
+    eps6 = tl.load(kc + 1)
+    one = tl.load(kc + 7)
+    zero = tl.load(kc + 9)
+    two = tl.load(kc + 11)
+    ten = tl.load(kc + 10)
+    # --- effective scale: max(anchor scale, std of the last 32 steps)
+    i32 = tl.arange(0, 32)
+    o32 = (tl.load(orr + T - 32 + i32) != 0).to(tl.float64)
+    x32 = tl.load(xr + T - 32 + i32)
+    n32 = _clamp_min(tl.sum(o32, axis=0), one)
+    mu32 = _s1(x32 * o32, 32, 32 * 16 + 1) / n32
+    d32 = x32 - mu32
+    sd32 = tl.sqrt(_clamp_min(_s1((d32 * d32) * o32, 32, 32 * 16 + 1) / n32, zero))
+    scale = tl.load(scale_ptr + r)
+    loc = tl.load(loc_ptr + r)
+    sc_eff = _clamp_min(_maximum(scale, sd32), eps12)
+    # --- last observed value
+    last_i = tl.sum(tl.zeros((1,), dtype=tl.int32), axis=0)
+    has_last = tl.sum(tl.zeros((1,), dtype=tl.int32), axis=0) > 0
+    for blk in range(0, T, 256):
+        idx = blk + tl.arange(0, 256)
+        ob = (tl.load(orr + idx, mask=idx < T, other=0) != 0) & (idx < T)
+        last_i = tl.maximum(last_i, tl.max(tl.where(ob, idx, 0), axis=0))
+        has_last = has_last | (tl.sum(ob.to(tl.int32), axis=0) > 0)
+    last_raw = tl.load(xr + last_i)
+    # --- main fit window [T - w, T)
+    iw = tl.arange(0, W)
+    mw = iw < w
+    pos = T - w + iw
+    xm = tl.load(xr + pos, mask=mw, other=0.0)
+    om = (tl.load(orr + pos, mask=mw, other=0) != 0) & mw
+    ym = tl.where(om, (xm - last_raw) / sc_eff, zero)
+    mm = om.to(tl.float64)
+    tidx = tl.load(tidx_ptr + iw, mask=mw, other=0.0)
+    wm = tl.load(
+        wm_ptr + tl.arange(0, 2)[:, None] * w + iw[None, :], mask=mw[None, :], other=0.0
+    )
+    u1 = tl.load(ua_ptr + iw, mask=mw, other=0.0)
+    u2 = tl.load(ua_ptr + w + iw, mask=mw, other=0.0)
+    ok2, b2, a2, r2_2, s0, ok_q, wy_s, k0, k1, k2 = _fit(
+        ym,
+        mm,
+        tidx,
+        wm,
+        u1,
+        u2,
+        tl.load(kc + 14),
+        tl.load(kc + 15),
+        tl.load(kc + 16),
+        kc,
+        W,
+        C_A,
+        C_B,
+        C_C,
+    )
+    # --- hold-out window: the last 32 steps (true values) and the fit of the window before them
+    t_true = tl.where(o32 != 0, (x32 - last_raw) / sc_eff, zero)
+    y33 = tl.where(
+        tl.load(orr + T - 33) != 0, (tl.load(xr + T - 33) - last_raw) / sc_eff, zero
+    )
+    n_sc = _clamp_min(tl.sum(o32, axis=0), one)
+    naive = _clamp_min(_s1(tl.abs(t_true - y33) * o32, 32, 32 * 16 + 1) / n_sc, eps6)
+    iws = tl.arange(0, WS)
+    mws = iws < ws
+    poss = T - 32 - ws + iws
+    xs = tl.load(xr + poss, mask=mws, other=0.0)
+    os_ = (tl.load(orr + poss, mask=mws, other=0) != 0) & mws
+    ys = tl.where(os_, (xs - last_raw) / sc_eff, zero)
+    ms = os_.to(tl.float64)
+    if BATCHED:
+        tidx_s = tl.load(tidx_ptr + iws, mask=mws, other=0.0)
+        wm_s = tl.load(
+            wm_ptr + tl.arange(0, 2)[:, None] * w + iws[None, :],
+            mask=mws[None, :],
+            other=0.0,
+        )
+        u1s = tl.load(ua_ptr + iws, mask=mws, other=0.0)
+        u2s = tl.load(ua_ptr + w + iws, mask=mws, other=0.0)
+        e0s = tl.load(kc + 14)
+        e1s = tl.load(kc + 15)
+        e2s = tl.load(kc + 16)
+    else:
+        tidx_s = tl.load(tsc_ptr + iws, mask=mws, other=0.0)
+        wm_s = tl.load(
+            wms_ptr + tl.arange(0, 2)[:, None] * ws + iws[None, :],
+            mask=mws[None, :],
+            other=0.0,
+        )
+        u1s = tl.load(uas_ptr + iws, mask=mws, other=0.0)
+        u2s = tl.load(uas_ptr + ws + iws, mask=mws, other=0.0)
+        e0s = tl.load(kc + 17)
+        e1s = tl.load(kc + 18)
+        e2s = tl.load(kc + 19)
+    oks2, bs2, as2, _r2s, _s0s, ok_qs, _wys, q0, q1, q2 = _fit(
+        ys, ms, tidx_s, wm_s, u1s, u2s, e0s, e1s, e2s, kc, WS, C_AS, C_BS, C_CS
+    )
+    # --- paths of the two linear fits
+    k2i = tl.arange(0, 2)
+    lo = tl.where(k2i == 0, -2.5, -2.0)
+    hi = tl.where(k2i == 0, 2.5, 2.0)
+    b2c = _clampf(b2, lo, hi)
+    anc = tl.where(has_last, 0.5 * a2, a2)
+    h112 = tl.arange(0, 128)
+    mh = h112 < 112
+    hs = tl.load(
+        hs_ptr + k2i[:, None] * 112 + h112[None, :], mask=mh[None, :], other=0.0
+    )
+    raw2 = last_raw + (anc[:, None] + b2c[:, None] * hs) * sc_eff
+    # --- quadratic fit: prediction and R^2
+    pred = (k0 + k1 * u1) + k2 * u2
+    ymu_q = wy_s / _clamp_min(s0, one)
+    d_p = ym - pred
+    d_m = ym - ymu_q
+    dd = tl.where(
+        tl.arange(0, 2)[:, None] == 0,
+        ((d_p * d_p) * mm)[None, :],
+        ((d_m * d_m) * mm)[None, :],
+    )
+    ssv = _lsumc(dd, 2, C_DD)
+    ss0 = tl.sum(tl.where(k2i == 0, ssv, 0.0), axis=0)
+    ss1 = tl.sum(tl.where(k2i == 1, ssv, 0.0), axis=0)
+    r2_q = _clampf(one - ss0 / _clamp_min(ss1, eps12), zero, one)
+    anc_q = tl.where(has_last, 0.5 * k0, k0)
+    cq0 = _clampf(k1, -25.0, 25.0)
+    cq1 = _clampf(k2, -12.0, 12.0)
+    uf = tl.load(uf_ptr + h112, mask=mh, other=0.0)
+    cdp = tl.load(cdamp_ptr + h112, mask=mh, other=0.0)
+    uf2 = tl.load(uf2_ptr + h112, mask=mh, other=0.0)
+    raw_q = last_raw + ((anc_q + cq0 * uf) + (cq1 * cdp) * uf2) * sc_eff
+    # --- arguments of the asinh: clamp((raw - loc) / scale, +-1e5)
+    big = tl.load(kc + 6)
+    a0 = _clampf(
+        (tl.sum(tl.where(k2i[:, None] == 0, raw2, 0.0), axis=0) - loc) / scale,
+        -big,
+        big,
+    )
+    a1 = _clampf(
+        (tl.sum(tl.where(k2i[:, None] == 1, raw2, 0.0), axis=0) - loc) / scale,
+        -big,
+        big,
+    )
+    a2q = _clampf((raw_q - loc) / scale, -big, big)
+    tl.store(arg_ptr + (r * 3 + 0) * 112 + h112, a0, mask=mh)
+    tl.store(arg_ptr + (r * 3 + 1) * 112 + h112, a1, mask=mh)
+    tl.store(arg_ptr + (r * 3 + 2) * 112 + h112, a2q, mask=mh)
+    # --- hold-out checks of the three fits
+    hg = tl.load(hgs_ptr + i32)
+    uf_s = tl.load(ufs_ptr + i32)
+    uf_s2 = tl.load(ufs2_ptr + i32)
+    bsc = _clampf(bs2, lo, hi)
+    ok_n = n_sc >= 8.0
+    ratio0 = 0.0
+    ratio1 = 0.0
+    for k in tl.static_range(2):
+        a_k = tl.sum(tl.where(k2i == k, as2, 0.0), axis=0)
+        b_k = tl.sum(tl.where(k2i == k, bsc, 0.0), axis=0)
+        p_s = a_k + b_k * hg
+        e_s = _s1(tl.abs(p_s - t_true) * o32, 32, 32 * 16 + 1) / n_sc
+        rat = _clampf(e_s / naive, zero, ten)
+        okk = tl.sum(tl.where(k2i == k, oks2.to(tl.float64), 0.0), axis=0) != 0
+        rr = tl.where(okk & ok_n, rat, two)
+        if k == 0:
+            ratio0 = rr
+        else:
+            ratio1 = rr
+    cqs0 = _clampf(q1, -25.0, 25.0)
+    cqs1 = _clampf(q2, -12.0, 12.0)
+    p_qs = (q0 + cqs0 * uf_s) + cqs1 * uf_s2
+    e_qs = _s1(tl.abs(p_qs - t_true) * o32, 32, 32 * 16 + 1) / n_sc
+    sc_q = tl.where(ok_qs & ok_n, _clampf(e_qs / naive, zero, ten), two)
+    # --- gates
+    ok2_0 = tl.sum(tl.where(k2i == 0, ok2.to(tl.float64), 0.0), axis=0) != 0
+    ok2_1 = tl.sum(tl.where(k2i == 1, ok2.to(tl.float64), 0.0), axis=0) != 0
+    r20 = tl.sum(tl.where(k2i == 0, r2_2, 0.0), axis=0)
+    r21 = tl.sum(tl.where(k2i == 1, r2_2, 0.0), axis=0)
+    half = tl.load(kc + 12)
+    p0 = ok2_0 & (r20 > half) & (ratio0 < tl.load(kc + 3))
+    p1 = ok2_1 & (r21 > half) & (ratio1 < tl.load(kc + 3))
+    pq = (
+        ok_q
+        & (r2_q > tl.load(kc + 3))
+        & (sc_q < tl.load(kc + 4))
+        & (sc_q < tl.load(kc + 5) * ratio1)
+    )
+    tl.store(meta_ptr + r * 8 + 0, r20)
+    tl.store(meta_ptr + r * 8 + 1, r21)
+    tl.store(meta_ptr + r * 8 + 2, r2_q)
+    tl.store(meta_ptr + r * 8 + 3, ratio0)
+    tl.store(meta_ptr + r * 8 + 4, ratio1)
+    tl.store(meta_ptr + r * 8 + 5, sc_q)
+    tl.store(pass_ptr + r * 4 + 0, p0.to(tl.int8))
+    tl.store(pass_ptr + r * 4 + 1, p1.to(tl.int8))
+    tl.store(pass_ptr + r * 4 + 2, pq.to(tl.int8))
+    tl.store(pass_ptr + r * 4 + 3, (p0 | p1 | pq).to(tl.int8))
+
+
+@triton.jit
+def _k_trends_out(z3_ptr, l1p_ptr, meta_ptr, pass_ptr, paths_ptr, conf_ptr, valid_ptr):
+    """The trend outputs in the layout the mixing stage reads: tr_paths (R, 7, 3, 16) float32 (candidate, lead, step), tr_conf
+    (R, 7, 7) float32 [R^2 of the three fits, log1p of the three hold-out ratios, any gate passed], valid_tr (R, 7, 3) bool."""
+    r = tl.program_id(0)
+    lead = tl.arange(0, 8)
+    ml = lead < 7
+    st = tl.arange(0, 16)
+    for cnd in tl.static_range(3):
+        z = tl.load(
+            z3_ptr + (r * 3 + cnd) * 112 + lead[:, None] * 16 + st[None, :],
+            mask=ml[:, None],
+            other=0.0,
+        )
+        tl.store(
+            paths_ptr + ((r * 7 + lead[:, None]) * 3 + cnd) * 16 + st[None, :],
+            z.to(tl.float32),
+            mask=ml[:, None],
+        )
+    c7 = tl.arange(0, 8)
+    mc = c7 < 7
+    # conf: [r2_0, r2_1, r2_q, log1p(sc0), log1p(sc1), log1p(sc_q), any]
+    v_r2 = tl.load(
+        meta_ptr + r * 8 + tl.where(c7 < 3, c7, 0), mask=mc & (c7 < 3), other=0.0
+    )
+    v_l1p = tl.load(
+        l1p_ptr + r * 3 + tl.where((c7 >= 3) & (c7 < 6), c7 - 3, 0),
+        mask=mc & (c7 >= 3) & (c7 < 6),
+        other=0.0,
+    )
+    v_any = tl.load(pass_ptr + r * 4 + 3).to(tl.float64)
+    val = tl.where(c7 < 3, v_r2, tl.where(c7 < 6, v_l1p, v_any))
+    for ld_ in tl.static_range(7):
+        tl.store(conf_ptr + (r * 7 + ld_) * 7 + c7, val.to(tl.float32), mask=mc)
+    for cnd in tl.static_range(3):
+        pv = tl.load(pass_ptr + r * 4 + cnd)
+        for ld_ in tl.static_range(7):
+            tl.store(valid_ptr + (r * 7 + ld_) * 3 + cnd, pv)
+
+
+def _cfg(n: int, outputs: int) -> int:
+    """Packed `reduce_config` for the kernels: ((vectorised * 4096 + lanes) * 16 + chunks), chunks rounded up to a power of 2."""
+    vec, lanes, chunks = reduce_config(n, outputs)
+    k = 1
+    while k < chunks:
+        k *= 2
+    return ((1 if vec else 0) * 4096 + lanes) * 16 + k
+
+
+def trends_forward(sct, x, obs, loc, scale):
+    """`SurgicalCopyTrend._compute_unchoked_trends` for x (R, T) float64, obs (R, T) bool, loc and scale (R,) float64: returns
+    (tr_paths (R, 7, 3, 16) float32, tr_conf (R, 7, 7) float32, valid_tr (R, 7, 3) bool)."""
+    rows, steps = x.shape
+    dev = x.device
+    c = sct._trend_consts(steps, dev)
+    batched = steps >= 160
+    w, ws = c.w, (c.w_sc if steps >= 56 else 0)
+    n_fit = 2 * rows if batched else rows
+    key = ("trend_k", steps, dev)
+    kc = sct._kc.get(key)
+    if kc is None:
+        e0, e1, e2 = c.reg
+        e0s, e1s, e2s = c.reg_s if steps >= 56 else (0.0, 0.0, 0.0)
+        kc = sct._kc[key] = torch.tensor(
+            [
+                1e-12,
+                1e-6,
+                1e-18,
+                0.88,
+                0.68,
+                0.92,
+                1e5,
+                1.0,
+                0.0,
+                0.0,
+                10.0,
+                2.0,
+                0.5,
+                8.0,
+                e0,
+                e1,
+                e2,
+                e0s,
+                e1s,
+                e2s,
+            ],
+            dtype=torch.float64,
+            device=dev,
+        )
+    pw = 64 if w <= 64 else 128
+    pws = 32 if ws <= 32 else (64 if ws <= 64 else 128)
+    for n_, o_, pad_ in ((w, n_fit, pw), (ws if not batched else w, n_fit, pws)):
+        for mult in (1, 2, 6):
+            vec_, lanes_, chunks_ = reduce_config(n_, mult * o_)
+            k_ = 1
+            while k_ < chunks_:
+                k_ *= 2
+            if k_ * lanes_ * (4 if vec_ else 1) != pad_:
+                raise NotImplementedError(
+                    f"trend sums: tile {pad_} does not match the reduction layout of {n_} values"
+                )
+    arg = torch.empty((rows, 3, 112), dtype=torch.float64, device=dev)
+    meta = torch.empty((rows, 8), dtype=torch.float64, device=dev)
+    passed = torch.empty((rows, 4), dtype=torch.int8, device=dev)
+    zero_c = c.t_idx  # unused pointers in the batched case
+    k = _kernel(
+        _k_trends,
+        4,
+        2,
+        W=pw,
+        WS=pws,
+        BATCHED=batched,
+        C_A=_cfg(w, 2 * n_fit),
+        C_B=_cfg(w, 6 * n_fit),
+        C_C=_cfg(w, n_fit),
+        C_AS=_cfg(ws if not batched else w, 2 * n_fit),
+        C_BS=_cfg(ws if not batched else w, 6 * n_fit),
+        C_CS=_cfg(ws if not batched else w, n_fit),
+        C_DD=_cfg(w, 2 * rows),
+    )
+    k(
+        (rows,),
+        x,
+        obs.view(torch.uint8),
+        loc.contiguous(),
+        scale.contiguous(),
+        kc,
+        c.t_idx,
+        c.win_masks,
+        c.ua,
+        c.h_stack,
+        c.uf,
+        c.curv_damp,
+        c.uf2,
+        c.ts if not batched else zero_c,
+        c.wm_s if not batched else zero_c,
+        c.uas if not batched else zero_c,
+        c.hg_sc,
+        c.uf_s,
+        c.uf_s2,
+        arg,
+        meta,
+        passed,
+        steps,
+        x.stride(0),
+        w,
+        ws,
+    )
+    z3 = torch.asinh(arg)
+    l1p = torch.log1p(meta[:, 3:6].contiguous())
+    paths = torch.empty((rows, 7, 3, 16), dtype=torch.float32, device=dev)
+    conf = torch.empty((rows, 7, 7), dtype=torch.float32, device=dev)
+    valid = torch.empty((rows, 7, 3), dtype=torch.bool, device=dev)
+    _kernel(_k_trends_out, 2, 2)(
+        (rows,), z3, l1p, meta, passed, paths, conf, valid.view(torch.int8)
+    )
+    return paths, conf, valid
+
+
+class FusedHead(pt.SurgicalCopyTrend):
+    """The copy/trend head with the stages that have Triton kernels replaced one by one (the other stages and the order of
+    the stages are the PyTorch code)."""
+
+    def _triton_ok(self, steps: int, device) -> bool:
+        return device.type == "cuda" and self.ld == torch.bfloat16 and steps >= 64
+
+    def _compute_unchoked_trends(self, x_raw_work, obs_work, anchor_loc, anchor_scale):
+        if not self._triton_ok(x_raw_work.shape[1], x_raw_work.device):
+            return super()._compute_unchoked_trends(
+                x_raw_work, obs_work, anchor_loc, anchor_scale
+            )
+        return trends_forward(self, x_raw_work, obs_work, anchor_loc, anchor_scale)
+
+
+# ---------------------------------------------------------------------------------------------------------
 # The model
 # ---------------------------------------------------------------------------------------------------------
 class BasinTinyTriton(pt.BasinTiny):
@@ -929,6 +1467,10 @@ class BasinTinyTriton(pt.BasinTiny):
     def _mark(self, label: str):
         if self.marks is not None:
             self.marks.append((label, time.perf_counter()))
+
+    def __init__(self, cfg: pt.BasinTinyConfig = pt.BasinTinyConfig()):
+        super().__init__(cfg)
+        self.surgical_copy.__class__ = FusedHead
 
     def prepare(self, device: torch.device, use_bf16: bool = True):
         super().prepare(device, use_bf16)
