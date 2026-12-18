@@ -1,11 +1,16 @@
 """Unit tests of the Triton kernels of basin_tiny_triton.py against the pure PyTorch version, bit for bit, on the activations
 of real forecast requests.
 
-    python triton_unit.py ffn            (WSL, NVIDIA GPU)
+    python triton_unit.py lsum block            (WSL, NVIDIA GPU)
     python triton_unit.py all
 
+lsum   the exact-order row sum against torch.sum for every row length / number of rows the kernels use
+block  the blocks (time attention, group attention, feed-forward) of a forecast chained one after the other from the
+       captured input of the first block, each block's output compared with the PyTorch block on the same request
+       (the chain also exercises the residual add that is fused into the norm of the next block)
+
 Each test captures the inputs and outputs of one part of the PyTorch model while it forecasts a set of requests, runs the
-Triton replacement on the same inputs and compares the bits. A part is only used by the Triton model when its test passes.
+Triton replacement on the same inputs and compares the bits.
 """
 
 import argparse
@@ -44,7 +49,7 @@ def bits_equal(a: torch.Tensor, b: torch.Tensor) -> tuple[int, int]:
 
 
 class Capture:
-    """Record (call index, args, result) of a method of the PyTorch model while it forecasts."""
+    """Record (tag, args, result) of a method of the PyTorch model while it forecasts."""
 
     def __init__(self):
         self.calls = []
@@ -78,92 +83,8 @@ def setup(device):
     pure = load_module(HERE / "basin_tiny_pytorch.py", "pure_under_test")
     tri = load_module(HERE / "basin_tiny_triton.py", "triton_under_test")
     model = pure.load_model(CKPT, device)
+    tri._STREAM[0] = torch.cuda.current_stream().cuda_stream
     return pure, tri, model
-
-
-def test_ffn(args):
-    device = torch.device("cuda")
-    pure, tri, model = setup(device)
-    tri._STREAM[0] = torch.cuda.current_stream().cuda_stream
-    cap = Capture()
-    for i, blk in enumerate(model.blocks):
-        cap.wrap(blk.ffn, "forward", i)
-    for name, ctx, cov in pick_requests(args.n):
-        pure.forecast_one(model, device, ctx, cov)
-    bad_calls, total, shapes = 0, 0, set()
-    for tag, call_args, out in cap.calls:
-        x = call_args[0]
-        flat = x.reshape(-1, 384)
-        got = tri.ffn_forward(flat, model.blocks[tag].ffn).view_as(out)
-        nb, n = bits_equal(got, out)
-        shapes.add(flat.shape[0])
-        total += 1
-        if nb:
-            bad_calls += 1
-            if bad_calls <= 5:
-                print(f"  layer {tag} M={flat.shape[0]}: {nb} of {n} values differ")
-    print(
-        f"ffn: {total - bad_calls} of {total} calls bit-identical ({len(shapes)} different row counts)"
-    )
-    return bad_calls == 0
-
-
-def test_ffn_stages(args):
-    """Where does a differing FFN call first differ: the norm statistic, the up-projection with SwiGLU, or the down-projection?"""
-    import torch.nn.functional as F
-
-    device = torch.device("cuda")
-    pure, tri, model = setup(device)
-    tri._STREAM[0] = torch.cuda.current_stream().cuda_stream
-    cap = Capture()
-    for i, blk in enumerate(model.blocks):
-        cap.wrap(blk.ffn, "forward", i)
-    for name, ctx, cov in pick_requests(args.n):
-        pure.forecast_one(model, device, ctx, cov)
-    counts = {"rstd": 0, "sw": 0, "down": 0, "calls": 0}
-    shown = 0
-    for tag, call_args, out in cap.calls:
-        ffn = model.blocks[tag].ffn
-        x = call_args[0].reshape(-1, 384)
-        m = x.shape[0]
-        # 1. statistic
-        ref_r = torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + ffn.eps).squeeze(-1)
-        got_r = torch.empty(m, dtype=torch.float32, device=device)
-        tri._kernel(tri._k_rstd_test, 4, 3, BM=16)(
-            (triton_cdiv(m, 16),), x, got_r, m, ffn.eps
-        )
-        nb_r, _ = bits_equal(got_r, ref_r)
-        # 2. up + swiglu
-        h = x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + ffn.eps)
-        gate, up = F.linear(pure._mul_to(h, ffn.norm_w, ffn.ld), ffn.w12_w).chunk(
-            2, dim=-1
-        )
-        sw_ref = gate * F.silu(up)
-        sw = torch.empty((m, 992), dtype=torch.bfloat16, device=device)
-        tri._kernel(tri._k_ffn_up, 4, 3, BM=16, BN=32, BK=64)(
-            (triton_cdiv(m, 16), 31), x, ffn.norm_w, ffn.w12_w, sw, m, ffn.eps
-        )
-        nb_s, _ = bits_equal(sw, sw_ref.contiguous())
-        # 3. down from the reference swiglu output
-        y_ref = x + F.linear(sw_ref.contiguous(), ffn.w3_w)
-        y = torch.empty_like(x)
-        tri._kernel(
-            tri._k_ffn_down, 4, 3, SPLITK=tri._splitk_rows(m), BM=16, BN=32, BK=32
-        )((triton_cdiv(m, 16), 12), sw_ref.contiguous(), ffn.w3_w, x, y, m)
-        nb_d, _ = bits_equal(y, y_ref)
-        counts["calls"] += 1
-        counts["rstd"] += nb_r > 0
-        counts["sw"] += nb_s > 0
-        counts["down"] += nb_d > 0
-        if (nb_r or nb_s or nb_d) and shown < 8:
-            shown += 1
-            print(f"  layer {tag} M={m}: rstd {nb_r}, sw {nb_s}, down {nb_d}")
-    print("ffn stages:", counts)
-    return counts["rstd"] + counts["sw"] + counts["down"] == 0
-
-
-def triton_cdiv(a, b):
-    return -(-a // b)
 
 
 def padded_bias(bias: torch.Tensor) -> torch.Tensor:
@@ -174,91 +95,6 @@ def padded_bias(bias: torch.Tensor) -> torch.Tensor:
     )
     buf[..., :s_len] = bias
     return buf[..., :s_len]
-
-
-def test_tattn(args):
-    """The whole time-attention layer: norm + projection, q/k/v preparation, attention, gated output projection + residual."""
-    device = torch.device("cuda")
-    pure, tri, model = setup(device)
-    tri._STREAM[0] = torch.cuda.current_stream().cuda_stream
-    cap = Capture()
-    for i, blk in enumerate(model.blocks):
-        cap.wrap(blk.time_attn, "forward", i)
-    for name, ctx, cov in pick_requests(args.n):
-        pure.forecast_one(model, device, ctx, cov)
-    weights = [
-        tri.TimeAttnWeights(blk.time_attn, i) for i, blk in enumerate(model.blocks)
-    ]
-    bad_calls, bad_v, total = 0, 0, 0
-    for tag, call_args, out in cap.calls:
-        x, cos, sin, mask, logn, v_first_in = call_args[:6]
-        x_ref, vf_ref = out
-        r, s_len, d = x.shape
-        m = r * s_len
-        w = weights[tag]
-        vfirst = torch.empty((m, 384), dtype=torch.bfloat16, device=device)
-        if not w.layer0:
-            vfirst.copy_(v_first_in.transpose(1, 2).reshape(m, 384))
-        bias = padded_bias(mask).expand(r, 6, s_len, s_len)
-        got = tri.time_attn_forward(
-            w,
-            x.reshape(m, d),
-            bias,
-            cos.reshape(s_len, 32).contiguous(),
-            sin.reshape(s_len, 32).contiguous(),
-            logn[0].reshape(m).contiguous(),
-            vfirst,
-            s_len,
-        )
-        nb, n = bits_equal(got.view_as(x_ref), x_ref)
-        total += 1
-        if w.layer0:
-            nv, _ = bits_equal(vfirst.view(r, s_len, 6, 64).transpose(1, 2), vf_ref)
-            bad_v += nv > 0
-        if nb:
-            bad_calls += 1
-            if bad_calls <= 5:
-                print(f"  layer {tag} R={r} S={s_len}: {nb} of {n} values differ")
-    print(
-        f"tattn: {total - bad_calls} of {total} calls bit-identical; layer-0 v_first differing in {bad_v} calls"
-    )
-    return bad_calls == 0 and bad_v == 0
-
-
-def test_gattn(args):
-    """The whole group-attention layer (phase, norm + projection, q/k rotation, attention over the variates, gated output)."""
-    device = torch.device("cuda")
-    pure, tri, model = setup(device)
-    tri._STREAM[0] = torch.cuda.current_stream().cuda_stream
-    cap = Capture()
-    for i, blk in enumerate(model.blocks):
-        if blk.group_attn is not None:
-            cap.wrap(blk.group_attn, "forward", i)
-    for name, ctx, cov in pick_requests(args.n):
-        pure.forecast_one(model, device, ctx, cov)
-    weights = {
-        i: tri.GroupAttnWeights(blk.group_attn)
-        for i, blk in enumerate(model.blocks)
-        if blk.group_attn is not None
-    }
-    bad_calls, total, shapes = 0, 0, set()
-    for tag, call_args, out in cap.calls:
-        x, grp = call_args[:2]
-        b, v, s_len, d = x.shape
-        got = tri.group_attn_forward(
-            weights[tag], x.contiguous(), grp.n_enc, grp.cnt, grp.csm, grp.vmask
-        )
-        nb, n = bits_equal(got, out)
-        shapes.add((b, v, s_len))
-        total += 1
-        if nb:
-            bad_calls += 1
-            if bad_calls <= 5:
-                print(f"  layer {tag} B={b} V={v} S={s_len}: {nb} of {n} values differ")
-    print(
-        f"gattn: {total - bad_calls} of {total} calls bit-identical ({len(shapes)} different shapes)"
-    )
-    return bad_calls == 0
 
 
 def test_lsum(args):
@@ -332,12 +168,71 @@ def test_lsum(args):
     return not bad
 
 
+def test_block(args):
+    """The blocks of a forecast chained from the captured input of block 0 (x, then x2 + y of each block as the input of the
+    next), each block's output against the PyTorch block's."""
+    device = torch.device("cuda")
+    pure, tri, model = setup(device)
+    cap = Capture()
+    n_blocks = len(model.blocks)
+    for i, blk in enumerate(model.blocks):
+        cap.wrap(blk, "forward", i)
+    for name, ctx, cov in pick_requests(args.n):
+        pure.forecast_one(model, device, ctx, cov)
+    tw = [tri.TimeAttnWeights(blk.time_attn, i) for i, blk in enumerate(model.blocks)]
+    gw = {
+        i: tri.GroupAttnWeights(blk.group_attn)
+        for i, blk in enumerate(model.blocks)
+        if blk.group_attn is not None
+    }
+    fw = [tri.FfnWeights(blk.ffn) for blk in model.blocks]
+    bad_blocks, bad_v, total, shapes = 0, 0, 0, set()
+    for start in range(0, len(cap.calls), n_blocks):
+        calls = cap.calls[start : start + n_blocks]
+        x = calls[0][1][0].contiguous()
+        b, v, s_len, d = x.shape
+        grp = calls[0][1][6]
+        n_enc = grp.n_enc
+        m = b * v * s_len
+        plan = tri.make_plan(b, v, n_enc, s_len - n_enc, device)
+        cos, sin, mask, logn = calls[0][1][1:5]
+        c = tri.SimpleNamespace(
+            bias=padded_bias(mask).expand(b * v, 6, s_len, s_len),
+            vbias=grp.vmask.expand(b * s_len, 6, v, v),
+            cos=cos.reshape(s_len, 32).contiguous(),
+            sin=sin.reshape(s_len, 32).contiguous(),
+            ls=logn[0].reshape(m).contiguous(),
+            cnt=grp.cnt,
+            csm=grp.csm,
+        )
+        shapes.add((b, v, s_len))
+        y = None
+        for tag, call_args, out in calls:
+            x, y = tri.block_forward(plan, tw[tag], gw.get(tag), fw[tag], c, x, y)
+            got = (x + y.float().view_as(x)).contiguous()
+            nb, n = bits_equal(got, out[0])
+            total += 1
+            if tag == 0:
+                nv, _ = bits_equal(
+                    plan.vfirst.view(b * v, s_len, 6, 64).transpose(1, 2), out[1]
+                )
+                bad_v += nv > 0
+            if nb:
+                bad_blocks += 1
+                if bad_blocks <= 6:
+                    print(
+                        f"  block {tag} B={b} V={v} S={s_len}: {nb} of {n} values differ"
+                    )
+                break  # the later blocks of this forecast would start from a different input
+    print(
+        f"block: {total - bad_blocks} of {total} block outputs bit-identical ({len(shapes)} shapes); v_first differing in {bad_v}"
+    )
+    return bad_blocks == 0 and bad_v == 0
+
+
 TESTS = {
     "lsum": test_lsum,
-    "ffn": test_ffn,
-    "ffn_stages": test_ffn_stages,
-    "tattn": test_tattn,
-    "gattn": test_gattn,
+    "block": test_block,
 }
 
 
