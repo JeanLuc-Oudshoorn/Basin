@@ -2111,9 +2111,29 @@ def _upsample_2x_np(t: np.ndarray) -> np.ndarray:
     return out
 
 
-def _mirror_pack(t: np.ndarray, device: torch.device) -> torch.Tensor:
+_STAGING: dict = {}  # one growing page-locked host buffer per transfer slot
+
+
+def _staging(slot, shape) -> torch.Tensor:
+    """A reusable page-locked float32 host tensor of `shape`: an upload from it returns at once (the copy is stream-ordered
+    and overlaps with the launches that follow) where an upload from ordinary memory blocks for ~150 us here. Safe to reuse
+    because every forecast ends with a synchronising download. One buffer per slot, grown when a request needs more."""
+    n = int(np.prod(shape))
+    buf = _STAGING.get(slot)
+    if buf is None or buf.numel() < n:
+        buf = _STAGING[slot] = torch.empty(
+            max(n, 2 * (0 if buf is None else buf.numel())), dtype=torch.float32
+        ).pin_memory()
+    return buf[:n].view(shape)
+
+
+def _mirror_pack(t: np.ndarray, device: torch.device, slot: int = 0) -> torch.Tensor:
     """[+x, -x] in one upload."""
-    return torch.from_numpy(np.concatenate([t, -t], axis=0)).to(device)
+    if device.type != "cuda":
+        return torch.from_numpy(np.concatenate([t, -t], axis=0)).to(device)
+    buf = _staging(("up", slot), (2 * t.shape[0], *t.shape[1:]))
+    np.concatenate([t, -t], axis=0, out=buf.numpy())
+    return buf.to(device, non_blocking=True)
 
 
 @torch.inference_mode()
@@ -2152,7 +2172,7 @@ def predict_batch(
     # 2. 2x context upsampling for short contexts
     if upsample_max_len > 0 and upsample_w > 0.0 and l_len <= upsample_max_len:
         with amp_ctx:
-            q1_all = model(_mirror_pack(_upsample_2x_np(inp_np), device), vm2)
+            q1_all = model(_mirror_pack(_upsample_2x_np(inp_np), device, 1), vm2)
         q1 = 0.5 * (q1_all[:b] - q1_all[b:].flip(dims=[-1]))  # (B, V, 112, 9)
         q1_true = q1[:, :, 1::2, :]  # (B, V, 56, 9)
         med1_true = q1_true[..., 4]  # (B, V, 56)
@@ -2167,6 +2187,11 @@ def predict_batch(
         q = (1.0 - upsample_w) * q + upsample_w * q_up
 
     q = q.cummax(dim=-1).values
+    if device.type == "cuda":
+        host = _staging("down", tuple(q.shape))
+        host.copy_(q, non_blocking=True)
+        torch.cuda.current_stream(device).synchronize()
+        return host.numpy().transpose(0, 2, 1).copy()
     return q.permute(0, 2, 1).float().cpu().numpy()
 
 
@@ -2192,18 +2217,28 @@ def forecast_one(
 
 
 def guard_np(q: np.ndarray, ctx: np.ndarray) -> np.ndarray:
-    """Bound one request's quantiles (9, 112) by its history (see guard)."""
-    c_copy = np.array(ctx, dtype=np.float32, copy=True)
-    return (
-        guard(
-            torch.from_numpy(np.ascontiguousarray(q.T))[None],
-            torch.from_numpy(c_copy)[None],
-            reach=GUARD_REACH,
-            hold=GUARD_HOLD,
-        )[0]
-        .numpy()
-        .T
-    )
+    """Bound one request's quantiles (9, 112) by its history: `guard` with reach 4 and no hold rule, in numpy.
+
+    The same float32 operations as `guard` (comparisons, minimum, maximum, one product and one sum per bound), so the result
+    is bit-identical (tested against `guard` on random and extreme inputs); about a quarter of the time of the tensor version."""
+    history = np.asarray(ctx, dtype=np.float32)
+    finite = np.isfinite(history)
+    largest = np.float32(np.finfo(np.float32).max)
+    with np.errstate(all="ignore"):
+        low = np.where(finite, history, largest).min()
+        high = np.where(finite, history, -largest).max()
+        spread = high - low
+        reach = np.float32(GUARD_REACH)
+        lower = low - reach * spread
+        upper = high + reach * spread
+        lower = np.maximum(lower, np.float32(0)) if low >= 0 else lower
+        upper = np.minimum(upper, np.float32(0)) if high <= 0 else upper
+        if not finite.any():
+            lower, upper = np.float32(-np.inf), np.float32(np.inf)
+        bounded = np.minimum(
+            np.maximum(q.T.astype(np.float32, copy=False), lower), upper
+        )
+    return bounded.T
 
 
 def load_model(ckpt_path, device: torch.device) -> BasinTiny:

@@ -248,3 +248,17 @@ over all samples; paired A/B against the previous commit where a change is judge
 * 15 kernels fewer (1,593 -> 1,578 per forecast). GPU paired A/B against the previous commit: ratio 0.998 over 20 passes
   (per pass 0.991 to 1.011): a gain of a few tenths of a percent, kept because it is consistent and costs two lines.
   Parity 260/260 and 64/64 (GPU, CPU), deep parity 850 requests (parity set, fuzz, batched fuzz; GPU and CPU) identical.
+
+### 18. Page-locked staging for the transfers, the final guard in numpy (kept: GPU -0.3% to -0.7%)
+
+* An upload from ordinary (pageable) memory blocks the CPU for about 150 us in WSL2 (the driver copies through a staging
+  buffer and waits); an upload from page-locked memory returns after about 9 us and the copy overlaps with the launches that
+  follow. The `[+x, -x]` array is now written straight into a reusable page-locked buffer (one growing buffer per transfer
+  slot) and uploaded with `non_blocking=True`; the result comes back through a page-locked buffer too. Reuse is safe because
+  every forecast ends with a synchronising download. (A round-trip test that forced the synchronisation had shown only 20 us:
+  the saving is the blocking time of the upload, which only shows in the real pipeline.)
+* `guard_np` (the history bound, reach 4, no hold rule) does the same float32 operations in numpy instead of 20 tiny CPU
+  tensor operations (66 us -> about 15 us). Checked against the tensor `guard` on 20,000 random and extreme histories and
+  forecasts (constant, all NaN, +-inf, +-3.4e38, one-sided, NaN in the forecast): identical in values and bit patterns.
+* GPU, paired A/B against the previous commit, 12 passes each in two runs: ratio 0.993 and 0.997. Parity 260/260 and 64/64
+  (GPU, CPU), edge cases identical, fuzz 300/300, deep parity 100/100.
