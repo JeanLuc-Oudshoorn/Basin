@@ -48,6 +48,48 @@ _mul_to, _div_to, _square_to = pt._mul_to, pt._div_to, pt._square_to
 _STREAM = [0]  # handle of the stream the kernels run on, refreshed once per forward
 
 
+class _Arena:
+    """The scratch tensors of the forwards of one shape, kept between the forwards: the n-th request for a (shape, dtype) in a
+    forward returns the n-th tensor of that kind created so far. The order of the requests of a forward depends on the shapes
+    only, so the buffers (and their addresses) are the same in every forward of a shape, and nothing is allocated after the
+    first one. A tensor of a forward is dead when the next forward of this shape starts (the kernels of a stream run in order)."""
+
+    __slots__ = ("pools", "pos")
+
+    def __init__(self):
+        self.pools: dict = {}
+        self.pos: dict = {}
+
+    def reset(self):
+        self.pos = {}
+
+    def empty(self, shape, dtype, device):
+        key = (shape, dtype)
+        i = self.pos.get(key, 0)
+        self.pos[key] = i + 1
+        pool = self.pools.get(key)
+        if pool is None:
+            pool = self.pools[key] = []
+        if i < len(pool):
+            return pool[i]
+        t = torch.empty(shape, dtype=dtype, device=device)
+        pool.append(t)
+        return t
+
+
+_ARENA = [
+    None
+]  # the arena of the forward in progress (None outside a forward: plain allocations)
+
+
+def _empty(shape, dtype, device):
+    """torch.empty of a scratch tensor that lives until the end of the forward."""
+    a = _ARENA[0]
+    if a is None:
+        return torch.empty(shape, dtype=dtype, device=device)
+    return a.empty(shape, dtype, device)
+
+
 class _TK:
     """A Triton kernel with fixed compile-time values, launched through the C launcher of its compiled binary.
 
@@ -883,7 +925,7 @@ def make_plan(b: int, v: int, n_enc: int, hp: int, device) -> SimpleNamespace:
     def buf(*shape, dtype=bf):
         return torch.empty(shape, dtype=dtype, device=device)
 
-    p = SimpleNamespace(b=b, v=v, s=s, m=m, n_enc=n_enc, hp=hp)
+    p = SimpleNamespace(b=b, v=v, s=s, m=m, n_enc=n_enc, hp=hp, arena=_Arena())
     nm = _cdiv(m, 8)
     p.add_norm_first = _kernel(
         _k_add_norm,
@@ -1542,9 +1584,9 @@ def trends_forward(sct, x, obs, loc, scale):
                 raise NotImplementedError(
                     f"trend sums: tile {pad_} does not match the reduction layout of {n_} values"
                 )
-    arg = torch.empty((rows, 3, 112), dtype=torch.float64, device=dev)
-    meta = torch.empty((rows, 8), dtype=torch.float64, device=dev)
-    passed = torch.empty((rows, 4), dtype=torch.int8, device=dev)
+    arg = _empty((rows, 3, 112), dtype=torch.float64, device=dev)
+    meta = _empty((rows, 8), dtype=torch.float64, device=dev)
+    passed = _empty((rows, 4), dtype=torch.int8, device=dev)
     zero_c = c.t_idx  # unused pointers in the batched case
     k = _kernel(
         _k_trends,
@@ -1591,9 +1633,9 @@ def trends_forward(sct, x, obs, loc, scale):
     )
     z3 = torch.asinh(arg)
     l1p = torch.log1p(meta[:, 3:6].contiguous())
-    paths = torch.empty((rows, 7, 3, 16), dtype=torch.float32, device=dev)
-    conf = torch.empty((rows, 7, 7), dtype=torch.float32, device=dev)
-    valid = torch.empty((rows, 7, 3), dtype=torch.bool, device=dev)
+    paths = _empty((rows, 7, 3, 16), dtype=torch.float32, device=dev)
+    conf = _empty((rows, 7, 7), dtype=torch.float32, device=dev)
+    valid = _empty((rows, 7, 3), dtype=torch.bool, device=dev)
     _kernel(_k_trends_out, 2, 2)(
         (rows,), z3, l1p, meta, passed, paths, conf, valid.view(torch.int8)
     )
@@ -2496,11 +2538,11 @@ def features_forward(model, context: torch.Tensor) -> dict:
             device=dev,
         )
     f64 = torch.float64
-    obs = torch.empty((b, v, lp), dtype=torch.bool, device=dev)
-    xd = torch.empty((b, v, lp), dtype=f64, device=dev)
-    xo = torch.empty((b, v, lp), dtype=f64, device=dev)
-    cw = torch.empty((b, v, lp), dtype=f64, device=dev)
-    lsi = torch.empty((b, v, lp), dtype=torch.int32, device=dev)
+    obs = _empty((b, v, lp), dtype=torch.bool, device=dev)
+    xd = _empty((b, v, lp), dtype=f64, device=dev)
+    xo = _empty((b, v, lp), dtype=f64, device=dev)
+    cw = _empty((b, v, lp), dtype=f64, device=dev)
+    lsi = _empty((b, v, lp), dtype=torch.int32, device=dev)
     obs8 = obs.view(torch.int8)
     _kernel(_k_f1, 4, 2, BLK=1024)(
         (rows,),
@@ -2518,18 +2560,18 @@ def features_forward(model, context: torch.Tensor) -> dict:
         lsi,
     )
     cx = xo.cumsum(dim=-1)
-    m2in = torch.empty((b, v, lp), dtype=f64, device=dev)
-    dain = torch.empty((b, v, lp), dtype=f64, device=dev)
-    dc = torch.empty((b, v, lp), dtype=f64, device=dev)
+    m2in = _empty((b, v, lp), dtype=f64, device=dev)
+    dain = _empty((b, v, lp), dtype=f64, device=dev)
+    dc = _empty((b, v, lp), dtype=f64, device=dev)
     _kernel(_k_f2, 4, 2, BLK=1024)((rows,), cx, cw, xd, obs8, m2in, dain, dc, lp)
     m2 = m2in.cumsum(dim=-1)
     cda = dain.cumsum(dim=-1)
-    args = torch.empty((b, v, n, 128), dtype=f64, device=dev)
-    loc = torch.empty((b, v, n), dtype=f64, device=dev)
-    scale = torch.empty((b, v, n), dtype=f64, device=dev)
-    last = torch.empty((b, v, n), dtype=f64, device=dev)
-    fs = torch.empty((b, v, n, 5), dtype=torch.float32, device=dev)
-    valid = torch.empty((b, v, n), dtype=torch.bool, device=dev)
+    args = _empty((b, v, n, 128), dtype=f64, device=dev)
+    loc = _empty((b, v, n), dtype=f64, device=dev)
+    scale = _empty((b, v, n), dtype=f64, device=dev)
+    last = _empty((b, v, n), dtype=f64, device=dev)
+    fs = _empty((b, v, n, 5), dtype=torch.float32, device=dev)
+    valid = _empty((b, v, n), dtype=torch.bool, device=dev)
     pb = 8
     _kernel(_k_f3, 4, 2, PB=pb)(
         (rows, _cdiv(n, pb)),
@@ -2553,7 +2595,7 @@ def features_forward(model, context: torch.Tensor) -> dict:
         rows,
     )
     az = torch.asinh(args)
-    patches = torch.empty((b, v, n, 133), dtype=torch.float32, device=dev)
+    patches = _empty((b, v, n, 133), dtype=torch.float32, device=dev)
     _kernel(_k_f4, 2, 2)((rows * n,), az, xd, obs8, kc, fs, patches, lp, n)
     return {
         "patches": patches,
@@ -2766,19 +2808,19 @@ def coupling_forward(y_bv, m, valid_j_f):
         return None
     c1 = _cfg(l, rows)
     bf = torch.bfloat16
-    yn_g = torch.empty((b, v, l), dtype=bf, device=dev)
-    dyn_g = torch.empty((b, v, l - 1), dtype=bf, device=dev)
-    std_g = torch.empty((b, v), dtype=torch.float32, device=dev)
+    yn_g = _empty((b, v, l), dtype=bf, device=dev)
+    dyn_g = _empty((b, v, l - 1), dtype=bf, device=dev)
+    std_g = _empty((b, v), dtype=torch.float32, device=dev)
     if l - 1 < 128:
         _kernel(_k_c_pair, 4, 2, N=n1, C1=c1, C2=_cfg(l - 1, rows))(
             (rows,), y_bv, m, 0, l, l, yn_g, dyn_g, std_g
         )
     else:
-        dy = torch.empty((b, v, l - 1), dtype=torch.float32, device=dev)
-        dms = torch.empty((b, v), dtype=torch.float32, device=dev)
+        dy = _empty((b, v, l - 1), dtype=torch.float32, device=dev)
+        dms = _empty((b, v), dtype=torch.float32, device=dev)
         _kernel(_k_c_g1, 4, 2, N=n1, C1=c1)((rows,), y_bv, m, yn_g, dy, dms, std_g, l)
         s3 = dy.sum(dim=-1, keepdim=True)
-        p4 = torch.empty((b, v, l - 1), dtype=torch.float32, device=dev)
+        p4 = _empty((b, v, l - 1), dtype=torch.float32, device=dev)
         _kernel(_k_c_g2, 4, 2, N=n1)((rows,), m, dy, s3, dms, p4, l)
         s4 = p4.sum(dim=-1, keepdim=True)
         _kernel(_k_c_g3, 4, 2, N=n1)((rows,), m, dy, s3, dms, s4, dyn_g, l)
@@ -2789,9 +2831,9 @@ def coupling_forward(y_bv, m, valid_j_f):
         n2 = _tile_of(128, rows)
         if _tile_of(127, rows) != n2:
             return None
-        yn_r = torch.empty((b, v, 128), dtype=bf, device=dev)
-        dyn_r = torch.empty((b, v, 127), dtype=bf, device=dev)
-        std_r = torch.empty((b, v), dtype=torch.float32, device=dev)
+        yn_r = _empty((b, v, 128), dtype=bf, device=dev)
+        dyn_r = _empty((b, v, 127), dtype=bf, device=dev)
+        std_r = _empty((b, v), dtype=torch.float32, device=dev)
         _kernel(_k_c_pair, 4, 2, N=n2, C1=_cfg(128, rows), C2=_cfg(127, rows))(
             (rows,), y_bv, m, l - 128, l, 128, yn_r, dyn_r, std_r
         )
@@ -2799,7 +2841,7 @@ def coupling_forward(y_bv, m, valid_j_f):
         cd_r = torch.bmm(dyn_r, dyn_r.transpose(1, 2))
     else:
         cl_r, cd_r, std_r = cl_g, cd_g, std_g
-    out = torch.empty((b, v, v), dtype=torch.float32, device=dev)
+    out = _empty((b, v, v), dtype=torch.float32, device=dev)
     vp = 1
     while vp < v:
         vp *= 2
@@ -3030,30 +3072,30 @@ def pattern_forward(sct, y, obs_f):
     c = sct._wconsts(steps, dev)
     s_len = c.s
     f32, f64, bf = torch.float32, torch.float64, torch.bfloat16
-    z64 = torch.empty((rows, steps), dtype=f64, device=dev)
-    cnt = torch.empty((rows, s_len), dtype=f64, device=dev)
+    z64 = _empty((rows, steps), dtype=f64, device=dev)
+    cnt = _empty((rows, s_len), dtype=f64, device=dev)
     _kernel(_k_p_cnt, 4, 2, BLK=1024)((rows,), y, obs_f, z64, cnt, steps)
     cs = z64.cumsum(dim=-1)
-    mean = torch.empty((rows, 3, s_len), dtype=f32, device=dev)
-    seen = torch.empty((rows, 3, s_len), dtype=f32, device=dev)
-    level = torch.empty((rows, s_len), dtype=f32, device=dev)
-    recent = torch.empty((rows, s_len), dtype=f32, device=dev)
+    mean = _empty((rows, 3, s_len), dtype=f32, device=dev)
+    seen = _empty((rows, 3, s_len), dtype=f32, device=dev)
+    level = _empty((rows, s_len), dtype=f32, device=dev)
+    recent = _empty((rows, s_len), dtype=f32, device=dev)
     _kernel(_k_p_wm, 4, 2, BS=256)(
         (rows, _cdiv(s_len, 256)), cs, cnt, mean, seen, level, recent, steps
     )
-    km = torch.empty((rows, 160, s_len), dtype=bf, device=dev)
-    sq = torch.empty((rows, 160, s_len), dtype=bf, device=dev)
-    ft = torch.empty((rows, 160, s_len), dtype=bf, device=dev)
+    km = _empty((rows, 160, s_len), dtype=bf, device=dev)
+    sq = _empty((rows, 160, s_len), dtype=bf, device=dev)
+    ft = _empty((rows, 160, s_len), dtype=bf, device=dev)
     _kernel(_k_p_win, 4, 2, BS=32, BJ=64)(
         (rows, _cdiv(s_len, 32), 3), mean, seen, level, c.gidx, km, sq, ft, steps
     )
     n160 = _tile_of(160, rows)
     cfg160 = _cfg(160, rows)
     lagw = sct.lag_weights
-    w_lo = torch.empty((rows, 1, 160), dtype=bf, device=dev)
-    own_lo = torch.empty((rows, 1, 160), dtype=bf, device=dev)
-    twg_lo = torch.empty((rows, 1, 160), dtype=bf, device=dev)
-    sums = torch.empty((rows, 2), dtype=f32, device=dev)
+    w_lo = _empty((rows, 1, 160), dtype=bf, device=dev)
+    own_lo = _empty((rows, 1, 160), dtype=bf, device=dev)
+    twg_lo = _empty((rows, 1, 160), dtype=bf, device=dev)
+    sums = _empty((rows, 2), dtype=f32, device=dev)
     _kernel(_k_p_q, 4, 2, CFG=cfg160, N=n160)(
         (rows,),
         mean,
@@ -3073,9 +3115,9 @@ def pattern_forward(sct, y, obs_f):
     own_km = torch.bmm(own_lo, km)
     t1 = torch.bmm(w_lo, sq)
     t2 = torch.bmm(twg_lo, ft)
-    rel = torch.empty((rows, s_len), dtype=f32, device=dev)
-    ext = torch.empty((rows, s_len), dtype=f32, device=dev)
-    us = torch.empty((rows, s_len), dtype=torch.bool, device=dev)
+    rel = _empty((rows, s_len), dtype=f32, device=dev)
+    ext = _empty((rows, s_len), dtype=f32, device=dev)
+    us = _empty((rows, s_len), dtype=torch.bool, device=dev)
     _kernel(_k_p_dist, 4, 2, BS=256)(
         (rows, _cdiv(s_len, 256)),
         shared,
@@ -3668,7 +3710,7 @@ def decode_forward(model, hlo, z_last, b: int, v: int):
     y = F.linear(F.silu(F.linear(hlo, head.w1, head.b1)), head.w2, head.b2) + F.linear(
         hlo, head.ws, head.bs
     )
-    out = torch.empty((b, v, 112, 41), dtype=torch.float32, device=hlo.device)
+    out = _empty((b, v, 112, 41), dtype=torch.float32, device=hlo.device)
     n = b * v * 112
     _kernel(_k_decode_q, 4, 2, BR=128)(
         (_cdiv(n, 128),), y, z_last, model.down_w, model.up_w, out, n
@@ -3782,8 +3824,8 @@ class FusedHead(pt.SurgicalCopyTrend):
 
         # the origin's exact causal asinh space, and the calmness features of the target variate
         k64 = self._k64(device)
-        a_cl = torch.empty((b, v), dtype=torch.float64, device=device)
-        arg_z = torch.empty((b, v, steps), dtype=torch.float64, device=device)
+        a_cl = _empty((b, v), dtype=torch.float64, device=device)
+        arg_z = _empty((b, v, steps), dtype=torch.float64, device=device)
         if anchor_scale.stride() != anchor_loc.stride():
             anchor_scale = anchor_scale.contiguous()
             anchor_loc = anchor_loc.contiguous()
@@ -3801,15 +3843,15 @@ class FusedHead(pt.SurgicalCopyTrend):
             v,
         )
         asinh_z = torch.asinh(arg_z)
-        z_bv = torch.empty((b, v, steps), dtype=torch.float32, device=device)
-        obs_f_bv = torch.empty((b, v, steps), dtype=torch.float32, device=device)
+        z_bv = _empty((b, v, steps), dtype=torch.float32, device=device)
+        obs_f_bv = _empty((b, v, steps), dtype=torch.float32, device=device)
         obs_u8 = obs_ctx.view(torch.uint8)
         _kernel(_k_z2, 4, 2, BLK=1024)(
             (b * v, _cdiv(steps, 1024)), asinh_z, obs_u8, z_bv, obs_f_bv, steps
         )
         xw, ow, alw, asw = x_ctx[:, 0], obs_ctx[:, 0], anchor_loc[:, 0], a_cl[:, 0]
-        calm_feats = torch.empty((b, 3), dtype=torch.float32, device=device)
-        ncp = torch.empty((b,), dtype=torch.int8, device=device)
+        calm_feats = _empty((b, 3), dtype=torch.float32, device=device)
+        ncp = _empty((b,), dtype=torch.int8, device=device)
         _kernel(_k_calm, 2, 2)(
             (b,), x_ctx, obs_u8, a_cl, k64, calm_feats, ncp, steps, v
         )
@@ -3829,10 +3871,10 @@ class FusedHead(pt.SurgicalCopyTrend):
         f32 = torch.float32
         # the coupled score rows (relative and extra): two products of batch B each, as in the research code (one
         # product of batch 2B can round differently in the last bits of the bf16 result: found on a batched call)
-        relc = torch.empty((b, v, s), dtype=bf, device=device)
-        extc = torch.empty((b, v, s), dtype=bf, device=device)
-        w_lo = torch.empty((b, 1, v), dtype=bf, device=device)
-        wsum = torch.empty((b,), dtype=f32, device=device)
+        relc = _empty((b, v, s), dtype=bf, device=device)
+        extc = _empty((b, v, s), dtype=bf, device=device)
+        w_lo = _empty((b, 1, v), dtype=bf, device=device)
+        wsum = _empty((b,), dtype=f32, device=device)
         _kernel(_k_mv1, 2, 2, NV=_tile_of(v, b), CFGV=_cfg(v, b), BS=512)(
             (b, _cdiv(s, 512)),
             pat.relative,
@@ -3847,8 +3889,8 @@ class FusedHead(pt.SurgicalCopyTrend):
         )
         mixed_rel = torch.bmm(w_lo, relc)
         mixed_ext = torch.bmm(w_lo, extc)
-        scored = torch.empty((b, 5, s), dtype=f32, device=device)
-        has_mv = torch.empty((b,), dtype=torch.int8, device=device)
+        scored = _empty((b, 5, s), dtype=f32, device=device)
+        has_mv = _empty((b,), dtype=torch.int8, device=device)
         _kernel(_k_mv2, 2, 2, BS=512)(
             (b, _cdiv(s, 512)),
             pat.relative,
@@ -3889,16 +3931,16 @@ class FusedHead(pt.SurgicalCopyTrend):
         self._mark("  head: read-outs")
 
         # hold-out self-check of the pattern lookup (blocks jitter on i.i.d. noise) and the gates of the analog candidates
-        vu = torch.empty((b, leads), dtype=torch.int8, device=device)
-        vmv = torch.empty((b, leads), dtype=torch.int8, device=device)
-        self_check = torch.empty((b, 2), dtype=f32, device=device)
+        vu = _empty((b, leads), dtype=torch.int8, device=device)
+        vmv = _empty((b, leads), dtype=torch.int8, device=device)
+        self_check = _empty((b, 2), dtype=f32, device=device)
         n112, cfg112 = _tile_of(self.horizon, b), _cfg(self.horizon, b)
         if steps >= 2 * self.horizon:
             q_sc = steps - self.horizon
-            w_sc = torch.empty((b, 1, 160), dtype=bf, device=device)
-            own_sc = torch.empty((b, 1, 160), dtype=bf, device=device)
-            twg_sc = torch.empty((b, 1, 160), dtype=bf, device=device)
-            sums = torch.empty((b, 2), dtype=f32, device=device)
+            w_sc = _empty((b, 1, 160), dtype=bf, device=device)
+            own_sc = _empty((b, 1, 160), dtype=bf, device=device)
+            twg_sc = _empty((b, 1, 160), dtype=bf, device=device)
+            sums = _empty((b, 2), dtype=f32, device=device)
             _kernel(_k_p_q, 4, 2, CFG=_cfg(160, b), N=_tile_of(160, b))(
                 (b,),
                 pat.mean,
@@ -3943,8 +3985,8 @@ class FusedHead(pt.SurgicalCopyTrend):
         if h0_lo is None:
             h0_lo = h_origin[:, :1].reshape(rows, -1).float().to(ld)
         state = F.linear(h0_lo, self.w_state, self.b_state)
-        feats = torch.empty((rows, leads, 332), dtype=ld, device=device)
-        d_all = torch.empty((rows, leads, 9, p), dtype=torch.float32, device=device)
+        feats = _empty((rows, leads, 332), dtype=ld, device=device)
+        d_all = _empty((rows, leads, 9, p), dtype=torch.float32, device=device)
         base_q = base_z_q if base_z_q.stride(-1) == 1 else base_z_q.contiguous()
         _kernel(_k_feats, 2, 2)(
             (rows * leads,),
@@ -3977,7 +4019,7 @@ class FusedHead(pt.SurgicalCopyTrend):
         )
         logits = F.linear(hid, self.w_mix, self.b_mix)
         nar = F.linear(hid, self.w_nar, self.b_nar)
-        fused = torch.empty((rows, 112, self.n_q), dtype=torch.float32, device=device)
+        fused = _empty((rows, 112, self.n_q), dtype=torch.float32, device=device)
         _kernel(_k_mix, 2, 2)(
             (rows * leads,),
             logits,
@@ -4019,8 +4061,8 @@ class FusedHead(pt.SurgicalCopyTrend):
         if not self._triton_ok(s - 1, level.device):
             return super()._readout_shared(cache, level, usable)
         dev = level.device
-        valid = torch.empty((rows, leads), dtype=torch.bool, device=dev)
-        not_ok = torch.empty((rows, leads, 1, s), dtype=torch.bool, device=dev)
+        valid = _empty((rows, leads), dtype=torch.bool, device=dev)
+        not_ok = _empty((rows, leads, 1, s), dtype=torch.bool, device=dev)
         us = usable.view(torch.uint8)
         cp = complete.view(torch.uint8)
         _kernel(_k_ro_valid, 2, 2, BS=512)(
@@ -4036,10 +4078,10 @@ class FusedHead(pt.SurgicalCopyTrend):
             not_ok.view(torch.int8),
             s,
         )
-        moved_t = torch.empty((rows, leads, s, p), dtype=torch.bfloat16, device=dev)
-        moved2_t = torch.empty((rows, leads, s, p), dtype=torch.bfloat16, device=dev)
-        level_lo = torch.empty((rows, s), dtype=torch.bfloat16, device=dev)
-        back_lo = torch.empty((s,), dtype=torch.bfloat16, device=dev)
+        moved_t = _empty((rows, leads, s, p), dtype=torch.bfloat16, device=dev)
+        moved2_t = _empty((rows, leads, s, p), dtype=torch.bfloat16, device=dev)
+        level_lo = _empty((rows, s), dtype=torch.bfloat16, device=dev)
+        back_lo = _empty((s,), dtype=torch.bfloat16, device=dev)
         _kernel(_k_ro_moved, 4, 2, BS=16)(
             (rows, _cdiv(s, 16)),
             ahead,
@@ -4077,7 +4119,7 @@ class FusedHead(pt.SurgicalCopyTrend):
         if shared is None:
             shared = self._readout_shared(cache, level, usable)
         valid = shared.valid
-        t = torch.empty((rows, leads, k_cnt, s), dtype=torch.float32, device=dev)
+        t = _empty((rows, leads, k_cnt, s), dtype=torch.float32, device=dev)
         n_rows = rows * leads * k_cnt
         _kernel(_k_ro_t, 4, 2, K=k_cnt, BS=512)(
             (n_rows,),
@@ -4093,9 +4135,9 @@ class FusedHead(pt.SurgicalCopyTrend):
             s,
         )
         sm = torch.softmax(t, dim=-1)
-        wt_lo = torch.empty((rows, leads, k_cnt, s), dtype=torch.bfloat16, device=dev)
-        pn = torch.empty((rows, leads, k_cnt, s), dtype=torch.float32, device=dev)
-        pm = torch.empty((rows, leads, k_cnt, s), dtype=torch.float32, device=dev)
+        wt_lo = _empty((rows, leads, k_cnt, s), dtype=torch.bfloat16, device=dev)
+        pn = _empty((rows, leads, k_cnt, s), dtype=torch.float32, device=dev)
+        pm = _empty((rows, leads, k_cnt, s), dtype=torch.float32, device=dev)
         _kernel(_k_ro_wt, 4, 2, K=k_cnt, BS=512)(
             (n_rows,),
             sm,
@@ -4131,12 +4173,10 @@ class FusedHead(pt.SurgicalCopyTrend):
         nsum = pn.sum(dim=-1)
         mean_score = pm.sum(dim=-1)
         level_at = level[:, -1:]
-        rel_out = torch.empty((rows, leads, k_cnt, p), dtype=torch.float32, device=dev)
-        abs_out = torch.empty((rows, leads, k_cnt, p), dtype=torch.bfloat16, device=dev)
-        spread_out = torch.empty(
-            (rows, leads, k_cnt, p), dtype=torch.float32, device=dev
-        )
-        conf_out = torch.empty((rows, leads, k_cnt, 4), dtype=torch.float32, device=dev)
+        rel_out = _empty((rows, leads, k_cnt, p), dtype=torch.float32, device=dev)
+        abs_out = _empty((rows, leads, k_cnt, p), dtype=torch.bfloat16, device=dev)
+        spread_out = _empty((rows, leads, k_cnt, p), dtype=torch.float32, device=dev)
+        conf_out = _empty((rows, leads, k_cnt, 4), dtype=torch.float32, device=dev)
         _kernel(_k_ro_out, 2, 2, K=k_cnt)(
             (n_rows,),
             first,
@@ -4216,21 +4256,36 @@ class BasinTinyTriton(pt.BasinTiny):
         hp = self.n_out_patches
 
         self._mark("start")
-        st = self._compute_causal_patch_features(context)
-        self._mark("features")
-        n_enc = st["n_enc"]
+        # the number of context patches (the features stage truncates to the longest context)
+        n_enc = -(
+            -min(context.shape[-1], cfg.max_context_patches * cfg.patch_size)
+            // cfg.patch_size
+        )
         s = n_enc + hp
         if not self._tri_ok(b, v, s):
             return super().forward(context, var_mask_np)
-        stat = self._static_for(b, v, n_enc, var_mask_np, device)
-        plan = stat.plan
-        rows = b * v
         _STREAM[0] = torch.cuda.current_stream().cuda_stream
-
-        self._mark("static")
         plan_t = self._tplans.get((b, v, n_enc))
         if plan_t is None:
             plan_t = self._tplans[(b, v, n_enc)] = make_plan(b, v, n_enc, hp, device)
+        plan_t.arena.reset()
+        _ARENA[0] = plan_t.arena
+        try:
+            return self._forward_planned(context, var_mask_np, plan_t, b, v, n_enc, s)
+        finally:
+            _ARENA[0] = None
+
+    def _forward_planned(self, context, var_mask_np, plan_t, b, v, n_enc, s):
+        cfg = self.cfg
+        device = context.device
+        hp = self.n_out_patches
+        st = self._compute_causal_patch_features(context)
+        self._mark("features")
+        assert st["n_enc"] == n_enc  # nosec B101
+        stat = self._static_for(b, v, n_enc, var_mask_np, device)
+        plan = stat.plan
+        rows = b * v
+        self._mark("static")
         x_enc = self.patch_embed.forward(st["patches"])
         self._mark("patch embed")
         ori_summary = self.origin_stats_proj.forward(st["frame_stats"][:, :, -1:])
