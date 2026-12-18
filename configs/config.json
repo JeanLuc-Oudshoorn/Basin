@@ -101,10 +101,7 @@
     "epochs": 3,
     "checkpoint_every": 0,
     "resume": "auto",
-    "start_from": {
-      "checkpoint": "results/221m_model_epoch3/training/latest_checkpoint.pt",
-      "weights": "best"
-    },
+    "start_from": null,
     "cpu_threads": 4,
     "shuffle": true,
     "scheduler": {
@@ -112,7 +109,7 @@
       "warmup_steps": 5000,
       "min_learning_rate": 1e-05
     },
-    "holdout_tables": 25000,
+    "holdout_tables": 50000,
     "batch_size": 8,
     "gradient_accumulation_steps": 1,
     "microbatch_size": 8,
