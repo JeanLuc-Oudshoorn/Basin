@@ -133,7 +133,9 @@ time-series foundation model, Timestral-28M, its nMASE is clearly better
 
 The NASA datasets are on average hard to forecast. Both classical
 models, Holt-Winters and AutoTheta, score worse than the naive forecast
-and fall far behind the time-series foundation models.
+and fall far behind the time-series foundation models. This shows that
+on operational data, pretrained knowledge can make a significant
+difference.
 
 Every model was timed the same way: one forecast per call, on an RTX 5070,
 each model as its package ships it, with no custom kernels. Basin-Tiny's
