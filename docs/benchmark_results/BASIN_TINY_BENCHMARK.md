@@ -80,11 +80,23 @@ satellite power system, most run until they fail. How the benchmark is built: [s
 
 ### Overall
 
-| Model | Parameters | nMASE | nCRPS | Datasets won (nMASE) |
+**nMASE** (median forecast):
+
+| Model | Parameters | nMASE | Datasets won (nMASE) | Median time of one forecast |
 |---|---:|---:|---:|---:|
-| **Basin-Tiny** | 29.6M | **0.7449** | **0.6672** | **6 of 14** |
-| Timestral-28M | 28M | 0.7600 | 0.6731 | 2 of 14 |
-| Chronos-3 tiny | 25M | 0.7638 | 0.6720 | **6 of 14** |
+| **Basin-Tiny** | 29.6M | **0.7449** | **6 of 14** | **22.5 ms** |
+| Timestral-28M | 28M | 0.7600 | 2 of 14 | 35.6 ms |
+| Chronos-3 tiny | 25M | 0.7638 | **6 of 14** | 36.4 ms |
+
+**nCRPS** (10%–90% quantiles):
+
+| Model | Parameters | nCRPS | Median time of one forecast |
+|---|---:|---:|---:|
+| **Basin-Tiny** | 29.6M | **0.6672** | **22.5 ms** |
+| Timestral-28M | 28M | 0.6731 | 35.6 ms |
+| Chronos-3 tiny | 25M | 0.6720 | 36.4 ms |
+
+Time of one forecast: see [Median time of one forecast](#median-time-of-one-forecast) below.
 
 Basin-Tiny's overall nMASE is 2.0% lower than Timestral-28M's and 2.5% lower than Chronos-3 tiny's; its nCRPS is
 0.9% and 0.7% lower.
@@ -115,6 +127,17 @@ turbofan is a tie to the third decimal, and bearings_ims, femto_bearing and turb
 clearest weaknesses are battery_hirf (a drone battery in flight) and mosfet_aging (power transistors switching), where the target jumps at the same instants as its covariates, and
 milling and satellite_power. On the probabilistic score (nCRPS) the quantile bands of mosfet_aging are Basin-Tiny's
 weakest result (0.990 against 0.898 for Timestral-28M).
+
+### Median time of one forecast
+
+Measured on 2026-12-18 over the same 4,985 cases: one case per call, batch size 1, GPU synchronised before and after
+each call, covariates given, an NVIDIA RTX 5070, torch 2.12. No custom kernels in any row: Basin-Tiny is the
+plain-PyTorch version (`basin_tiny_pytorch.py`), 37% faster than the two published models. Basin-Tiny's run time
+depends on the history: histories of 128 points or fewer need three model calls and take about 63 ms, longer ones
+about 21.5 ms; the published models take about the same time at every length (34–37 ms). Basin-Tiny runs in bf16,
+the other two in float32. Chronos-3's Triton kernels need torch 2.14 or newer and are off here. A version of
+Basin-Tiny with custom Triton kernels and CUDA graphs takes a median of 1.5 ms: see
+[BASIN_TINY_FULL_LATENCY.md](BASIN_TINY_FULL_LATENCY.md).
 
 ---
 
@@ -222,6 +245,7 @@ steel_fatigue_dfos (13%), supercap_discharge (15%) and machine_tool_heating (6%)
 | Basin-Tiny NASA forecasts | `results/basin_next/bn_v13_v11a_safeq_head/nasa_v13_v11a_safeq_cov.npz` |
 | Basin-Tiny scores (NASA and validation) | `results/basin_next/bn_v13_v11a_safeq_head/v13_final_audit.json` |
 | Timestral-28M / Chronos-3 tiny forecasts | `results/basin_next/nasa_cache/`, `results/basin_next/val_add_v4_cache/` |
+| Latency of the NASA run | `python src/15_basin_tiny/nasa_latency.py --models basin_pytorch chronos3_tiny timestral_28m`; per-case times in `results/basin_next/nasa_latency/full_*.npz` |
 | Validation cases | `data/05_benchmarks/val_add_v4/cases.parquet` (sources and case counts in `sources.json`) |
 | NASA cases | `data/05_benchmarks/NASA_processed` |
 | Scoring | `summarize_nasa()` in `src/15_basin_tiny/eval_nasa.py`; `score()` in `experiments/neon/eval_candidate.py`; audit run `experiments/neon/eval_v10_audit.py` |
