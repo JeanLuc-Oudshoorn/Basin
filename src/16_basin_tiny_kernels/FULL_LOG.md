@@ -1,0 +1,169 @@
+# Full custom version: CUDA graph replay, optimization log
+
+Third inference version of Basin-Tiny (`basin_tiny_full.py`): the Triton kernels of `basin_tiny_triton.py` recorded as CUDA graphs, one per
+request shape, with the parts of the model that do not depend on each other running at the same time inside the graph. A forecast is bit for bit
+the one of `basin_tiny_triton.py`, of `basin_tiny_pytorch.py` and of the research code. Work done on 2026-12-18 (afternoon) on branch
+`perf/basin-tiny-kernel-optimization`, same machine and protocol as the two logs before (`OPTIMIZATION_LOG.md`, `TRITON_LOG.md`): RTX 5070 12 GB in WSL2,
+torch 2.12.0+cu130, triton 3.7.0, `bench_latency.py` (120 real requests, median over all samples). Needs an NVIDIA GPU; on CPU, for shapes the Triton kernels do
+not cover and for batches it runs the code of the Triton or pure version.
+
+## Result
+
+Median latency of one forecast on the GPU (120 real requests, 15 interleaved passes, commit `a5859b1`): **1.50 ms** against 3.40 ms for the Triton version (**2.3 times
+faster**; the median of the per-request ratios is 0.350) and 21.25 ms for the pure PyTorch version (**14 times faster**; per-request ratio 0.051); the research code the work started from took
+33.4 ms (22 times). Mean 34.17 -> 5.16 -> 1.56 ms (pure, Triton, full custom), 95th percentile 62.3 -> 10.0 -> 2.25 ms, fastest request 0.96 ms. The forecasts are bit for bit those of the research code.
+
+| History (steps) | 64 | 128 | 256 | 512 | 1,024 | 2,048 |
+|---|---|---|---|---|---|---|
+| Pure PyTorch, median ms | 59.4 | 60.3 | 20.2 | 20.4 | 20.4 | 20.5 |
+| Triton, median ms | 8.6 | 8.7 | 2.8 | 2.9 | 3.1 | 3.3 |
+| **Full custom**, median ms | **2.0** | **2.1** | **1.0** | **1.1** | **1.3** | **1.8** |
+
+Fixed single-request probes: 128 steps 2.10 ms, 256 steps 0.99 ms, 1,024 steps 1.30 ms. Histories of 128 steps or fewer take three model calls (the 2x upsampled passes of
+the scoring recipe), the others one. The first request of a shape runs eagerly and records its graph (median 76 ms for the 35 shapes of the benchmark set, 1.6 s for the very first one, which compiles
+the kernels); the 35 graphs hold 556 MiB of GPU memory on top of the 190 MiB of the model; dropping them takes 15 ms (`graph_cost.py`).
+
+## How a request runs
+
+1. **The key.** A request has one history (up to 2,048 steps are used), 0 to 7 covariates. The graph of a request depends on the number of 32-step patches of the
+   history, the number of variates (a request without covariates carries one masked NaN covariate row) and whether that row is masked; for histories of 128 steps or
+   fewer, which take three model calls (the 2x upsampled passes of the scoring recipe), on the exact length. The host pads the history on the left with the NaN the model pads
+   it with itself, so one graph serves all lengths of a patch count (the NaN of the pad is the positive one in both rows of the mirror pair, as in the model).
+2. **First request of a key**: run eagerly twice (compiles the kernels, creates the plan of the shape and its buffers, the calibrations of the Triton products and the
+   self-check of the shape against the pure forward), then recorded with `torch.cuda.graph` on a side stream, and one replay is compared bit for bit with the eager run of the
+   same request. A shape the Triton kernels do not cover, a failed capture, a capture during which a cache grew, or a replay that differs: that key runs eagerly (the
+   Triton version) from then on. The forecast of the first request is the eager one.
+3. **Later requests**: the host writes the mirror pair into a page-locked buffer (6 us), launches the graph (17 us) and waits; the result is in a second page-locked buffer.
+4. **What the graph contains**: the upload, every kernel of the Triton forward, the end of the request, the download; for a three-call request all three model calls and
+   the glue between them. About 200 kernel nodes for a one-call request, 600 for a three-call one.
+5. **What runs at the same time inside the graph**: (a) the part of the copy/trend head that needs the history only (z-space, coupling of the variates, pattern lookup, read-outs,
+   gates, trends: `FusedHeadFull.pre`, the code of `FusedHead.forward` up to the point where the transformer enters) runs on a second stream beside the embedding and the 12 layers;
+   the mixer, mix and decode (`post`) wait for both; (b) of the three model calls of a short history the first (on the history itself) does not depend on the other two and runs beside them;
+   the second and third are a chain (the third reads the median forecast of the second).
+6. **Zero copy**: kernels read the history from, and the finish kernel writes the result to, the page-locked buffers directly (unified addressing; the model gets a CUDA tensor
+   over the pinned memory made with `__cuda_array_interface__`). No transfer of the copy engine is left in the graph. `prepare()` tests this with a small kernel and
+   falls back to staging buffers and transfers when it does not work.
+
+## Why graphs do not just work: what a graph holds on to
+
+A graph records the addresses of every buffer its kernels touch. What that took (each point was a failure first, see `full_unit.py`):
+
+* **The plans of the shapes** (the scratch buffers of a shape) are in a cache that drops old entries: the graph entry holds them.
+* **The constants of the model** (per-shape tensors in six caches) must not be evicted: their limits are set to a huge value on the model.
+* **After a capture the Triton launcher has to follow the caller's stream again** (`tri._STREAM`): a stale handle of the side stream let the features kernels of a later eager
+  single-variate batch race with the ATen kernels around them.
+* **Graphs are dropped together, never one at a time.** With the allocator's expandable segments on (`PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`), destroying one graph and
+  freeing the buffers of its shape while other graphs were alive made later replays of other graphs fail with an illegal memory access (reproduced with the request sequences
+  of `fuzz.py`, seeds 302/303 with 32 to 64 graphs cached; not with a cache of 6 or 12, not with 1,000, not when the dropped graphs *or* their plans were kept alive;
+  poisoning the memory of a dropped plan while keeping it allocated changed nothing, so no graph reads its contents: the cause was not found and is probably in the allocator).
+  When the cache of graphs (64) is full the next new key drops all graphs, plans and the memory pool at once. The default allocator never showed the problem.
+* `fuzz.py` swallows exceptions (a request that fails in the module and in the original counts as identical): the request sequences were replayed with a loop that raises
+  (`full_unit.py` and the loop of the log) to find this.
+
+## Changes
+
+| # | Commit | What | Effect |
+|---|---|---|---|
+| 1 | `4b0054e` | one graph per request shape, the head beside the layers, the first call of a short history beside the other two | median 3.37 -> 1.88 ms against the Triton version |
+| 2 | `6b93c4b` | the history is read from and the result written to pinned host memory by kernels (no copy-engine node) | replay 1,075 -> 924 us at 256 steps, median 1.88 -> 1.78 ms |
+| 3 | `f048fa1` | start-up test of zero copy, staging path as fallback | none |
+| 4 | `a323f80` | `graph_timeline.py`, switch of the call overlap | none |
+| 5 | `a5859b1` | the head forks after the embedding and is recorded after the layers; in a three-call request the chain of the second and third call is recorded first | 1,024 steps: replay 1,466 -> 1,162 us; median of the protocol 1.79 -> 1.49 ms (1,024 steps 1.5 -> 1.2, 2,048 steps 2.1 -> 1.8) |
+
+Effect of the two kinds of concurrency on a three-call request of 64 steps (GPU time of a replay): everything in sequence 3,016 us, head beside the layers 2,547 us, plus the first call
+beside the other two 1,790 us.
+
+## Platform measurements (WSL2, RTX 5070)
+
+* **The torch profiler sees the kernels of a graph** (start, duration, per node), Nsight Systems does not trace the GPU under WSL2 (`graph_timeline.py`).
+* **A hand-over between the copy engine and the compute engine costs 50 to 100 us**: a replay with an upload node and a download node had 108 us of idle time between the upload and the
+  first kernel and 44 us between the last kernel and the download (a graph of one kernel: 39 us launch plus wait; the same with an upload and a download: 127 us). A kernel that reads and
+  writes pinned host memory (about 20 us per access phase) replaces both.
+* **Graph launch** (`cudaGraphLaunch`): 17 us of CPU for the 200-node graph without memcpy nodes, 39 us with them. Waiting by `synchronize()`, by polling the stream or by an event costs the same.
+* **A chain of dependent kernels in a graph costs about 1.3 us per kernel** at the least; the front end dispatches roughly one to two kernels per us. Parallel branches of 100 tiny kernels
+  take 1.2x (two), 2.2x (four), 3.6x (eight) of the time of one: concurrency helps, but not for free.
+* **Programmatic dependent launch in a graph**: 16% on chains of kernels with no work, nothing for kernels with 3 us of work (the dependent kernel does not start before the previous one has ended).
+* Stream priorities (main chain high, head low) changed nothing (0.3%).
+* **The graph dispatches ready kernels in the order they were recorded, and a copy-engine node waits behind them.** With the head recorded before the layers, the replay of a 1,024-step request had no
+  overlap at all (the sum of the kernel durations equalled the busy time) and its embedding started at 438 us: the first node of the embedding's cuBLAS call (a memset of a split-K workspace, for some shapes) sat
+  behind 330 us of head kernels. Forking the head after the embedding, and recording it after the layers, gave 1,466 -> 1,162 us. Moving the fork to after the first, second or fourth block changed
+  nothing (+-2%). `graph_timeline.py` and the scan of all 36 shapes show this kind of thing at once.
+* **Crashed runs leave 1 to 3 GB core dumps** in `%TEMP%\wsl-crashes` on C: (`ulimit -c 0` does not stop them): C: filled up twice and cut off the tool output. The folder is now a junction to drive D.
+
+## Where the time goes
+
+A replay of a 256-step request with three covariates (about 930 us, GPU busy 912 us of it; 199 kernels):
+
+| Part | us | Kernels |
+|---|---|---|
+| features (float64 statistics of the history) | 64 | `_k_f1` 6.5, `_k_f2` 16, `_k_f3` 14, float64 `asinh` 18, three scans of 2.5 each |
+| embedding MLPs of patches and origin | 43 | cuBLAS k8 products (5 to 8 each), the head's z-space and coupling beside them |
+| 12 blocks | about 750 | out-projection + residual + norm 18 x 15, attention 18 x 5.7, `qkvg` 12 x 6.7, up 8.5, down 6.4, `_k_phase_u` 12 |
+| tail (final norm, decode, state, mixer, mix, decode, finish) | 75 | `_k_mix` 14, `_k_decode` 12, `_k_lin_pair` 8, `_k_decode_q` 8 |
+
+The host adds about 60 us: fill 6, launch 17, the wait for the first kernel and the end about 50, copy out 4, the guard in numpy 25.
+At 2,048 steps the layers are throughput bound (the matrix kernels reach about 70% of the peak of `mma.sync`), little is left there.
+
+## Tried and rejected
+
+* **Prefetching the weights of the next block into the L2 cache** from a third stream (PTX `prefetch.global.L2`; the weights of the 12 blocks packed in one array): the replay got 12 us slower
+  (876 -> 888); between two replays the weights are mostly in the cache (the 51 MB are about the size of the L2), and the 12 extra nodes cost.
+* **The out-projection split over the columns, with all loads of a program issued first**: 10.2 us against 7.0 us for the loop version and 12.8 us for the fused kernel.
+* **A cooperative out-projection + residual + norm** (three programs per row tile of 16 rows with 128 columns each, exchanging the squares through global memory and a counter with
+  release / acquire atomics; `triton_unit`-style check: every output identical, every counter exactly 3): 12.8 -> 10.1 us at 96 rows, 13.3 -> 12.4 at 288, 13.0 -> 14.5 at 544. Not worth a kernel that
+  has to be co-resident.
+* Moving the norm into the prologue of the kernels that read it was rejected in the Triton stage (8 to 150 us); stream priorities and programmatic dependent launch: see above.
+* **The phase product (`_k_phase_u`, float32, 12 slices of fused multiply-adds) inside the out-projection kernel of the layer before it**: the outputs are bit-identical for six shapes and every slice count
+  (the same norm sums when 16 or more encoder rows), but the fused kernel takes 36 us where the two kernels take 12.9 + 9.4 = 22.3 us (and 197 us for 680 rows): cutting the slices of 32 columns out of
+  registers and 12 float32 `dot`s in the epilogue cost far more than the kernel it removes.
+* **Stream priorities** (main chain high, head low): 0.3%. **Fork of the head after block 0, 1 or 3** instead of after the embedding: within 2% either way.
+* **A graph per request length** instead of per patch count: 120 graphs for the benchmark set instead of about 40; kept only for the three-call requests, whose glue depends on the length.
+
+## What is left (estimates for a 256-step request, 924 us)
+
+| Idea | Gain | Cost |
+|---|---|---|
+| `_k_f1`, `_k_f2`, `_k_f3` over more programs (float64 kernels with 8 programs each) | about 20 us | low |
+| `_k_mix`, `_k_decode` over more programs | about 20 us | low |
+| the guard (numpy, 25 us) on the GPU | about 20 us | medium (the sign of zero in min and max) |
+| the attention of PyTorch's memory-efficient kernel (`fmha_cutlassF`) in Triton, fused with the gate, the out-projection and the norm | 80 to 110 us | high (the numerics of the CUTLASS kernel have to be reproduced) |
+| a persistent kernel for the layers | up to 300 us | very high |
+
+## Verification
+
+Rule for every commit: the forecast stays bit-identical to the research code on the GPU. The campaign on the final commit (`a5859b1`, logs in `results/basin_tiny_kernels/full_campaign_final*.log`):
+
+| Check | What | Result |
+|---|---|---|
+| `full_eval.py --module` | every NASA forecast (4,985) and every validation forecast (3,058), research code against the full custom version, one request at a time | 4,985 of 4,985 and 3,058 of 3,058 identical (nMASE 0.744815, nCRPS 0.667172 from both) |
+| `parity.py --batched` | 260 requests and 64 batched calls against stored outputs of the research code | 260/260 and 64/64 identical |
+| `fuzz.py` | whole-model random requests (2 to 2,600 steps, 0 to 7 covariates, gaps, batches, masks), seeds 401 to 405 (and 411, 421, 306, 307 on commits before) | 3,000 of 3,000 identical on the final commit |
+| request sequences of `fuzz.py` replayed with a loop that stops at the first CUDA error | 4 sequences of 500 requests (seeds 311 to 314) with 64 graphs cached: about 220 graphs captured and 192 dropped per sequence; also seeds 321, 322 | no error |
+| `edge_cases.py` | float64 and strided arrays, 1- and 2-step contexts, all-NaN contexts, infinities, a context over the maximum length | all identical |
+| `full_unit.py` | replays after other shapes were freed, the free GPU memory overwritten with NaN and the plan cache of 3 plans churned (24 of 24); eager requests between replays (36 of 36); graphs dropped and rebuilt; the path without zero copy (14 of 14) | all identical |
+| default allocator | parity, `full_unit.py`, fuzz (600), two request sequences, without `expandable_segments` | identical, no error |
+| capture | the first replay of every graph is compared with the eager run of the same request (a graph that differs is not used) | built in |
+
+## Reproduce
+
+```bash
+# in WSL2 / Linux with an NVIDIA GPU, torch and triton
+python src/16_basin_tiny_kernels/bench_latency.py --device cuda --module src/16_basin_tiny_kernels/basin_tiny_full.py --ref HEAD --ref-file src/16_basin_tiny_kernels/basin_tiny_triton.py
+python src/16_basin_tiny_kernels/parity.py --device cuda --module src/16_basin_tiny_kernels/basin_tiny_full.py --batched
+python src/16_basin_tiny_kernels/full_eval.py --device cuda --module src/16_basin_tiny_kernels/basin_tiny_full.py
+python src/16_basin_tiny_kernels/fuzz.py --device cuda --module src/16_basin_tiny_kernels/basin_tiny_full.py --n 600
+python src/16_basin_tiny_kernels/edge_cases.py --device cuda --module src/16_basin_tiny_kernels/basin_tiny_full.py
+python src/16_basin_tiny_kernels/full_unit.py              # stress, streams, pool, copy engine
+python src/16_basin_tiny_kernels/graph_timeline.py --length 256 --covariates 3 --dump timeline.txt
+python src/16_basin_tiny_kernels/graph_probe.py            # does the Triton forward capture at all
+```
+
+## Caveats
+
+* Numbers are for this machine (RTX 5070 in WSL2, torch 2.12.0+cu130, triton 3.7.0). The gains from zero copy and from the head beside the layers depend on the driver stack (the 50 to 100 us
+  hand-over of the copy engine is a WDDM effect) and on the GPU.
+* Bit-identity is that of `basin_tiny_triton.py` (a graph replays its kernels on the same buffers, and the first replay of each graph is compared with the eager run); the caveats of the
+  Triton version (this GPU's cuBLAS orders, the per-shape self-check) apply.
+* A new shape costs the two eager runs, the capture and one replay: 100 to 300 ms once. Memory: the graphs and plans of up to 64 shapes (about 556 MiB in the benchmark set); `clear_graphs()` frees them.
+* One model object per thread, as before; the first request of a shape is not fast (it runs eagerly).
+* `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` works (graphs are dropped together); a graph is never destroyed alone while others are in use.

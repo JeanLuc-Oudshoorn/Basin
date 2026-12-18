@@ -30,7 +30,7 @@ deviation); they differ in what you need to install and how fast they run.
 
 | Version | Requirements | Set-up effort | Platform | Median latency per forecast* |
 |---|---|---|---|---|
-| **Full custom** (this repository) | CUDA toolkit, C compiler, custom RWKV-7 kernels | High | NVIDIA GPU, Linux / WSL2 | |
+| **Full custom** (`basin_tiny_full.py`) | `torch`, `triton` (the Triton kernels recorded as CUDA graphs; independent parts of the model run at the same time) | Moderate | NVIDIA GPU, Linux / WSL2 | 1.5 ms on GPU |
 | **Triton** (`basin-tiny-triton`) | `torch`, `safetensors`, `triton` (custom Triton kernels; no `flash-linear-attention` needed) | Moderate | NVIDIA GPU, Linux / WSL2 | 3.3 ms on GPU |
 | **Pure PyTorch** (`basin-rwkv7-pytorch`) | `torch`, `safetensors` | Minimal | CPU or GPU, any OS including Windows | 21.3 ms on GPU, 70.9 ms on CPU |
 
@@ -39,7 +39,8 @@ with 0 to 5 covariates, history in and quantiles out (transfers included), media
 (WSL2, bf16) and, for the pure PyTorch version, on a Ryzen 5 7600X3D (Windows, fp32, 6 threads). The Triton version gives the
 same forecasts as the pure PyTorch version, bit for bit. See the
 [Basin-Tiny PyTorch latency report](docs/benchmark_results/BASIN_TINY_PYTORCH_LATENCY.md) and the
-[Basin-Tiny Triton latency report](docs/benchmark_results/BASIN_TINY_TRITON_LATENCY.md).</sub>
+[Basin-Tiny Triton latency report](docs/benchmark_results/BASIN_TINY_TRITON_LATENCY.md); the full custom version gives the same forecasts too, bit for bit
+([report](docs/benchmark_results/BASIN_TINY_FULL_LATENCY.md)).</sub>
 
 If you just want to try Basin, use the **pure PyTorch** version. Switch to
 the Triton or the full custom build when forecast latency matters.

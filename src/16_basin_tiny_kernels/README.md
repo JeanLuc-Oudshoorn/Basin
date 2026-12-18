@@ -3,11 +3,13 @@
 Inference code for Basin-Tiny (`bn_v13_v11a_safeq_head`, 29.62M parameters), optimized for forecast latency without
 changing a single forecast value. This folder is stage 16; the research code it must reproduce is `src/15_basin_tiny`
 (model_v9, surgical_copy_trend, infer_v9) plus the guard of `src/05_model_training/guardrails.py`. It holds two versions of the
-same model:
+same model, in three levels:
 
 * `basin_tiny_pytorch.py`: eager PyTorch, CPU or GPU (log: `OPTIMIZATION_LOG.md`);
 * `basin_tiny_triton.py`: custom Triton kernels for an NVIDIA GPU, on top of the first (log: `TRITON_LOG.md`). The same
-  `load_model` / `forecast_one` interface; `import basin_tiny_triton as bt`.
+  `load_model` / `forecast_one` interface; `import basin_tiny_triton as bt`;
+* `basin_tiny_full.py`: the Triton kernels recorded as CUDA graphs, one per request shape, with the independent parts of the model running at the same time and the
+  history and the result moving through page-locked memory without copy-engine transfers (log: `FULL_LOG.md`). The same interface; `import basin_tiny_full as bt`.
 
 ```python
 import torch
@@ -30,6 +32,9 @@ quantiles = forecast_one(
 |---|---|
 | `basin_tiny_pytorch.py` | The model and the forecast pipeline in one file. Eager PyTorch only (`torch`, `numpy`), CPU or GPU. |
 | `basin_tiny_triton.py` | The same model with the layers, the copy/trend head, the prelude and the decode as Triton kernels (about 60), GPU only; imports `basin_tiny_pytorch.py` for the pipeline and for the configurations it was not verified for. |
+| `basin_tiny_full.py` | The full custom version: the forward of the Triton module recorded as a CUDA graph per request shape (upload, kernels, download in one graph), the part of the copy/trend head that needs the history only beside the layers, the first of the three calls of a short history beside the other two, zero-copy host I/O. Needs `basin_tiny_triton.py`; falls back to it for everything it cannot replay. |
+| `full_unit.py` | Tests of the graph layer: replays after other shapes were freed and the free memory overwritten with NaN, eager requests between replays, graphs dropped and rebuilt, the path without zero copy. |
+| `graph_timeline.py` | The GPU timeline of a graph replay (span, busy time, idle gaps, every kernel); `graph_scan.py`: the same summary for every shape of the benchmark grid (finds shapes that schedule badly); `graph_cost.py`: first-request cost of the shapes of the benchmark set and the memory of the graphs. |
 | `triton_unit.py` | Unit and stage tests of the Triton kernels: exact-order sums (`lsum`), chained blocks (`block`), trends, pattern lookup, the head's functions one by one on captured real inputs (`stage:NAME`), decode, prelude. |
 | `quick_check.sh` | The gate that ran before every commit of the Triton module (about 4 minutes): parity, whole-model fuzz, head fuzz (`--final-only`), unit / stage / block / features tests. |
 | `tune_tiles.py` | Measures tile, warp and stage choices of the layer kernels (every configuration is checked to give the same bits) and prints the table used by the module. |
@@ -38,6 +43,7 @@ quantiles = forecast_one(
 | `kernel_timeline.py` | The kernels of one forecast in launch order with their GPU durations and the idle time before each (profiler); shows which kernels the time is in once launches no longer cost. |
 | `graph_probe.py` | Captures the forward of the Triton module in a CUDA graph (no change to the module needed), replays it on new data and compares bit for bit with the eager forward; reports eager and replay time. |
 | `reduce_order.py` | Probe of the order of the additions in PyTorch's CUDA `sum` (the emulation `_lsum` is derived from it). |
+| `FULL_LOG.md` | The full custom stage: how a request runs, what a graph holds on to, every change with its effect, platform measurements (WSL2), what was tried and rejected, what is left, verification. |
 | `TRITON_LOG.md` | The Triton stage: how the rounding is kept, every change with its effect, what was tried and rejected, measurements, verification. |
 | `requests_set.py` | The fixed request sets: `parity` (260 requests: real NASA and validation cases plus synthetic edge cases) and `bench` (120 real requests, 20 per context length). |
 | `make_oracle.py` | Runs the original research code on the parity set and stores its forecasts (`results/basin_tiny_kernels/oracle_<device>.npz`). |
