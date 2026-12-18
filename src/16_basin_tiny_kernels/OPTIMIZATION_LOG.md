@@ -194,3 +194,26 @@ over all samples; paired A/B against the previous commit where a change is judge
   function) instead of only the final forecast; a last-bit difference inside the model usually does not reach the forecast,
   which is why the earlier checks passed. It flags the old merged read-out on the saved case (`readout:calls`, `head_out`).
   `unit_head.py --case` replays a saved case through any two revisions.
+
+### 15. Casts fused into the producing operation, shared read-out work, one stray copy (kept: GPU -3.9%)
+
+* A bf16 cast that directly follows a float32 product is free: `torch.mul(a, b, out=empty_like(a, dtype=bf16))` forms the
+  product in float32 and rounds to bf16 on the store, the same rounding as `(a * b).to(bf16)`, in one kernel instead of two
+  (checked on random data and on inf, nan, denormals, huge values: identical for `mul`, `div`, `sub`, `add`, `sigmoid`;
+  `clamp`, `clamp_max` and `abs` do not accept another output dtype). Used at the 30 RMSNorm outputs of the layers (the
+  weight multiply writes the bf16 input of the next matrix product), the 18 q/k norms, the rotation sum of the group
+  attention, and the squared / doubled / normalised operands of the pattern lookup, the self-check and the coupling matrix.
+  GPU only: on CPU the cast is a no-op and the plain product is used.
+* The time attention's rotated and unrotated halves of q and k are written to the bf16 tensor by two multiplies that also
+  apply the length scale (q: the scale, k: exactly 1.0): it replaces concatenate, in-place scale and cast.
+* The two read-out calls share what does not depend on the candidates (validity, masks, the moved windows and their casts).
+* `ri[0] += 1.0` on a view in the group attention's phase computation made a copy of the tensor onto itself on every layer
+  (a kernel); `ri[0].add_(1.0)` does not.
+* CUDA kernels per forecast (L = 256, 3 covariates, from `kernel_inventory.py`): 1,685 -> 1,589.
+* GPU, paired A/B against the previous commit, 8 passes: ratio 0.961 (per pass 0.959 to 0.965); parity 260/260 and 64/64
+  (GPU and CPU), deep parity 8,423 of 8,423 requests with the previous commit and 880 requests (fuzz, validation, parity;
+  GPU and CPU) with this one.
+* Measured and not kept: writing the gate product straight into the transposed layout (the attention kernel already
+  returns that layout; the `contiguous()` it replaced was never a copy); pinned staging memory for the upload and download
+  (about 20 us of a 140 us round trip); putting the sign of the rotate-half into a table in the group attention (no
+  operation saved).

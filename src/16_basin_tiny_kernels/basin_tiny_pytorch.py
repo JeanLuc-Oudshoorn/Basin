@@ -158,6 +158,28 @@ class _Cache(dict):
         super().__setitem__(key, value)
 
 
+def _mul_to(a: torch.Tensor, b, dtype: torch.dtype) -> torch.Tensor:
+    """`(a * b).to(dtype)` as one kernel: the product is formed in float32 and rounded to `dtype` on the store (the
+    multiply writes into a tensor of that dtype), which is the same rounding as the separate cast. No-op cast on CPU."""
+    if dtype == a.dtype:
+        return a * b
+    return torch.mul(a, b, out=torch.empty_like(a, dtype=dtype))
+
+
+def _div_to(a: torch.Tensor, b, dtype: torch.dtype) -> torch.Tensor:
+    """`(a / b).to(dtype)` as one kernel (see _mul_to)."""
+    if dtype == a.dtype:
+        return a / b
+    return torch.div(a, b, out=torch.empty_like(a, dtype=dtype))
+
+
+def _square_to(a: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
+    """`a.square().to(dtype)` as one kernel (`square` is `a * a`)."""
+    if dtype == a.dtype:
+        return a.square()
+    return torch.mul(a, a, out=torch.empty_like(a, dtype=dtype))
+
+
 class RMSNorm(nn.Module):
     def __init__(self, dim: int, eps: float = 1e-6):
         super().__init__()
@@ -221,8 +243,10 @@ class SwiGLU(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         # x: float32 residual stream. Same operations as before, without the no-op casts and the dropout.
-        h = x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps) * self.norm_w
-        gate, up = F.linear(h.to(self.ld), self.w12_w).chunk(2, dim=-1)
+        h = x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps)
+        gate, up = F.linear(_mul_to(h, self.norm_w, self.ld), self.w12_w).chunk(
+            2, dim=-1
+        )
         return x + F.linear(gate * F.silu(up), self.w3_w)
 
 
@@ -280,8 +304,8 @@ class PartialRoPETimeAttention(nn.Module):
     ) -> tuple[torch.Tensor, torch.Tensor]:
         r, s, d = x.shape
         nh, hd, rd = self.num_heads, self.head_dim, self.rope_dim
-        h_in = x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps) * self.norm_w
-        h_lo = h_in.to(self.ld)
+        h_in = x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps)
+        h_lo = _mul_to(h_in, self.norm_w, self.ld)
         if self.merged:
             qg = F.linear(h_lo, self.qkvg_w)
             qkv = qg[..., : 3 * d].view(r, s, 3, nh, hd)
@@ -291,16 +315,26 @@ class PartialRoPETimeAttention(nn.Module):
             gate = F.linear(h_lo, self.gate_w)
         # q and k together: RMSNorm per head, rounded to the linear dtype, then scaled by the weights
         qk = qkv[:, :, :2].float()
-        qk = qk * torch.rsqrt(qk.pow(2).mean(-1, keepdim=True) + self.eps)
-        qk = qk.to(qkv.dtype) * self.qk_w
+        qk = _mul_to(
+            qk, torch.rsqrt(qk.pow(2).mean(-1, keepdim=True) + self.eps), qkv.dtype
+        )
+        qk = qk * self.qk_w
         # partial RoPE on both: rotate-half without the minus sign (it sits in `sin`), then the unrotated rest
         qk = qk.permute(2, 0, 3, 1, 4)  # (2, R, H, S, hd)
         xr, xu = qk[..., :rd], qk[..., rd:]
         h = rd // 2
         xr_rot = torch.cat((xr[..., h:], xr[..., :h]), dim=-1)
-        qk = torch.cat(((xr * cos) + (xr_rot * sin), xu), dim=-1)
-        qk[0].mul_(logn_scale)
-        qk = qk.to(self.ld)
+        if self.merged:
+            # logn_scale is (2, R, 1, S, 1) here: the scale of q and 1.0 for k (exact). The two products write the
+            # bf16 tensor directly (rotated part, unrotated part): the same rounding as concatenate, scale q in
+            # place, cast, in two kernels fewer
+            rotated = (xr * cos) + (xr_rot * sin)
+            qk = torch.empty((2, r, nh, s, hd), dtype=self.ld, device=x.device)
+            torch.mul(rotated, logn_scale, out=qk[..., :rd])
+            torch.mul(xu, logn_scale, out=qk[..., rd:])
+        else:
+            qk = torch.cat(((xr * cos) + (xr_rot * sin), xu), dim=-1)
+            qk[0].mul_(logn_scale)
         v = qkv[:, :, 2].transpose(1, 2)
         if v_first is None:
             v_first = v
@@ -370,7 +404,7 @@ class CausalSeriesPhaseGroupAttention(nn.Module):
         ri = (u[None, ..., None] * grp.cs).cumsum(
             dim=3
         ) / grp.cnt  # (2, B, V, N, H, 32)
-        ri[0] += 1.0
+        ri[0].add_(1.0)
         sq = ri * ri
         r2 = sq[0] + sq[1]
         inv = torch.rsqrt(r2.clamp_min(1e-12))
@@ -395,10 +429,8 @@ class CausalSeriesPhaseGroupAttention(nn.Module):
         nh, hd = self.num_heads, self.head_dim
         cos, sin = self._phase(x, grp)
         xs = x.permute(0, 2, 1, 3).contiguous()  # (B, S, V, D)
-        h_in = (
-            xs * torch.rsqrt(xs.pow(2).mean(-1, keepdim=True) + self.eps) * self.norm_w
-        )
-        h_lo = h_in.to(self.ld)
+        h_in = xs * torch.rsqrt(xs.pow(2).mean(-1, keepdim=True) + self.eps)
+        h_lo = _mul_to(h_in, self.norm_w, self.ld)
         if self.merged:
             qg = F.linear(h_lo, self.qkvg_w)
             qkv = qg[..., : 3 * d].view(b, s, v, 3, nh, hd)
@@ -407,13 +439,19 @@ class CausalSeriesPhaseGroupAttention(nn.Module):
             qkv = F.linear(h_lo, self.qkv_w).view(b, s, v, 3, nh, hd)
             gate = F.linear(h_lo, self.gate_w)
         qk = qkv[:, :, :, :2].float()  # q and k together
-        qk = qk * torch.rsqrt(qk.pow(2).mean(-1, keepdim=True) + self.eps)
-        qk = (qk.to(qkv.dtype) * self.qk_w).permute(
-            3, 0, 1, 4, 2, 5
-        )  # (2, B, S, H, V, hd)
+        qk = _mul_to(
+            qk, torch.rsqrt(qk.pow(2).mean(-1, keepdim=True) + self.eps), qkv.dtype
+        )
+        qk = (qk * self.qk_w).permute(3, 0, 1, 4, 2, 5)  # (2, B, S, H, V, hd)
         half = hd // 2
-        qk = (qk * cos) + (torch.cat((-qk[..., half:], qk[..., :half]), dim=-1) * sin)
-        qk = qk.reshape(2, b * s, nh, v, hd).to(self.ld)
+        first = qk * cos
+        second = torch.cat((-qk[..., half:], qk[..., :half]), dim=-1) * sin
+        if self.merged:
+            # the sum writes the bf16 tensor (in the layout the cast would give): one kernel fewer
+            qk = torch.add(first, second, out=torch.empty_like(first, dtype=self.ld))
+        else:
+            qk = first + second
+        qk = qk.reshape(2, b * s, nh, v, hd)
         val = qkv[:, :, :, 2].permute(0, 1, 3, 2, 4).reshape(b * s, nh, v, hd)
         attended = F.scaled_dot_product_attention(
             qk[0], qk[1], val, attn_mask=grp.vmask
@@ -703,8 +741,8 @@ class SurgicalCopyTrend(nn.Module):
         lacking = own_sum - own_km
         everything = weighted.sum(-1, keepdim=True)
         dist = (
-            w_lo @ f_t.square().to(ld)
-            - (2.0 * (weighted * g)).to(ld) @ f_t.to(ld)
+            w_lo @ _square_to(f_t, ld)
+            - _mul_to(weighted * g, 2.0, ld) @ f_t.to(ld)
             + own_km
             + fill * lacking
         ) / (shared + fill * (everything - shared)).clamp_min(1e-6)
@@ -738,21 +776,37 @@ class SurgicalCopyTrend(nn.Module):
         return ahead, ahead_p, complete, c.lead_end, c.back
 
     @torch.no_grad()
-    def _readout_all(self, cache, scored, level, usable, sharp):
-        """Analog read-out for K candidates at once (the three univariate and the two multivariate sharpnesses).
+    def _readout_shared(self, cache, level, usable) -> SimpleNamespace:
+        """The parts of the analog read-out that do not depend on the candidate (shared by both read-out calls)."""
+        ahead, ahead_p, complete, lead_end, back = cache
+        ld = self.ld
+        ok = usable[:, None, :] & complete & lead_end[None, :, :]
+        moved = ahead_p - level[:, :, None, None]
+        return SimpleNamespace(
+            valid=ok.any(dim=-1),
+            not_ok=~ok[:, :, None, :],
+            moved_lo=moved.to(ld),
+            moved2_lo=moved.square().to(ld),
+            level_lo=level.to(ld),
+            back_lo=back.to(ld),
+        )
 
-        scored: (R, K, S) match scores per candidate; returns what `_readout_analog` returns, with K candidates."""
+    @torch.no_grad()
+    def _readout_all(self, cache, scored, level, usable, sharp, shared=None):
+        """Analog read-out for K candidates at once (the three univariate or the two multivariate sharpnesses).
+
+        scored: (R, K, S) match scores per candidate; returns what the research code's `_readout_analog` returns."""
         ahead, ahead_p, complete, lead_end, back = cache
         rows, s, leads, p = ahead_p.shape
         k_cnt = scored.shape[1]
         ld = self.ld
         level_at = level[:, -1:]
-
-        ok = usable[:, None, :] & complete & lead_end[None, :, :]
-        valid = ok.any(dim=-1)
+        if shared is None:
+            shared = self._readout_shared(cache, level, usable)
+        valid = shared.valid
 
         scored_lk = scored[:, None, :, :].expand(rows, leads, k_cnt, s)
-        masked = scored_lk.masked_fill(~ok[:, :, None, :], 1e9)
+        masked = scored_lk.masked_fill(shared.not_ok, 1e9)
         nearest = masked.min(dim=-1, keepdim=True).values
         wt = (
             torch.softmax(-sharp[None, None, :, None] * (masked - nearest), dim=-1)
@@ -760,10 +814,9 @@ class SurgicalCopyTrend(nn.Module):
         )
         wt_lo = wt.to(ld)  # one cast for the four contractions that read it
 
-        moved = ahead_p - level[:, :, None, None]
-        first = torch.einsum("rlks,rslp->rlkp", wt_lo, moved.to(ld))
-        second = torch.einsum("rlks,rslp->rlkp", wt_lo, moved.square().to(ld))
-        base_lvl = torch.einsum("rlks,rs->rlk", wt_lo, level.to(ld))[..., None]
+        first = torch.einsum("rlks,rslp->rlkp", wt_lo, shared.moved_lo)
+        second = torch.einsum("rlks,rslp->rlkp", wt_lo, shared.moved2_lo)
+        base_lvl = torch.einsum("rlks,rs->rlk", wt_lo, shared.level_lo)[..., None]
 
         rel_out = first + level_at[:, None, None, :]
         abs_out = first + base_lvl
@@ -771,7 +824,7 @@ class SurgicalCopyTrend(nn.Module):
 
         n_eff = torch.exp(-(wt * wt.clamp_min(1e-12).log()).sum(dim=-1))
         mean_score = (wt * scored_lk).sum(dim=-1)
-        mean_back = torch.einsum("rlks,s->rlk", wt_lo, back.to(ld))
+        mean_back = torch.einsum("rlks,s->rlk", wt_lo, shared.back_lo)
         conf_out = torch.stack(
             (
                 torch.log1p(mean_score),
@@ -803,7 +856,9 @@ class SurgicalCopyTrend(nn.Module):
             mu = (seg * m_seg).sum(dim=-1, keepdim=True) / n_m
             yc = (seg - mu) * m_seg
             ss = yc.square().sum(dim=-1, keepdim=True)
-            yn = (yc / ss.sqrt().clamp_min(1e-6)).to(ld)  # one cast for both operands
+            yn = _div_to(
+                yc, ss.sqrt().clamp_min(1e-6), ld
+            )  # one cast for both operands
             cl = torch.bmm(yn, yn.transpose(1, 2)).abs().clamp(0.0, 1.0)
             dm = m_seg[:, :, 1:] * m_seg[:, :, :-1]
             dy = (seg[:, :, 1:] - seg[:, :, :-1]) * dm
@@ -811,9 +866,9 @@ class SurgicalCopyTrend(nn.Module):
                 1.0
             )
             dyc = (dy - dmu) * dm
-            dyn = (
-                dyc / dyc.square().sum(dim=-1, keepdim=True).sqrt().clamp_min(1e-6)
-            ).to(ld)
+            dyn = _div_to(
+                dyc, dyc.square().sum(dim=-1, keepdim=True).sqrt().clamp_min(1e-6), ld
+            )
             cd = torch.bmm(dyn, dyn.transpose(1, 2)).abs().clamp(0.0, 1.0)
             std = (ss / n_m).sqrt().squeeze(-1)
             return cl, cd, std
@@ -1272,11 +1327,12 @@ class SurgicalCopyTrend(nn.Module):
             # (found on 1 of 3,058 validation forecasts). On CPU exp, log and log1p depend on the array size in the
             # same way.
             nu_ = self.n_u_rel
+            shared_ro = self._readout_shared(readout_cache, lvl_u, us_u)
             first_ = self._readout_all(
-                readout_cache, scored[:, :nu_], lvl_u, us_u, sharp[:nu_]
+                readout_cache, scored[:, :nu_], lvl_u, us_u, sharp[:nu_], shared_ro
             )
             second_ = self._readout_all(
-                readout_cache, scored[:, nu_:], lvl_u, us_u, sharp[nu_:]
+                readout_cache, scored[:, nu_:], lvl_u, us_u, sharp[nu_:], shared_ro
             )
             rel_out_a, abs_out_a, spr_out_a, conf_out_a = (
                 torch.cat((first_[i], second_[i]), dim=2) for i in range(4)
@@ -1295,15 +1351,16 @@ class SurgicalCopyTrend(nn.Module):
             g_sc = f_u[:, q_sc : q_sc + 1, :]
             w_sc = mask_u[:, q_sc : q_sc + 1, :] * self.lag_weights
             km_lo = km_u.to(ld)
-            sh_sc = w_sc.to(ld) @ km_lo
+            w_sc_lo = w_sc.to(ld)
+            sh_sc = w_sc_lo @ km_lo
             own_sc = w_sc * g_sc.square()
             own_sum = own_sc.sum(-1, keepdim=True)
             own_km = own_sc.to(ld) @ km_lo
             lack_sc = own_sum - own_km
             ev_sc = w_sc.sum(-1, keepdim=True)
             d_sc = (
-                w_sc.to(ld) @ ft_u.square().to(ld)
-                - (2.0 * (w_sc * g_sc)).to(ld) @ ft_u.to(ld)
+                w_sc_lo @ _square_to(ft_u, ld)
+                - _mul_to(w_sc * g_sc, 2.0, ld) @ ft_u.to(ld)
                 + own_km
                 + self.fill_val * lack_sc
             ) / (sh_sc + self.fill_val * (ev_sc - sh_sc)).clamp_min(1e-6)
@@ -1638,6 +1695,7 @@ class BasinTiny(nn.Module):
             x_dec_base=self.future_queries[None, None, None, :, :]
             + role_emb[:, :, None, None, :],
             ones_dec=torch.ones(b * v, 1, 1, hp, dtype=torch.bool, device=device),
+            ones_ls=torch.ones(b * v, 1, s, 1, device=device),  # the length scale of k
             valid_j_f=(
                 var_mask[:, None, :]
                 & ~torch.eye(v, dtype=torch.bool, device=device)[None]
@@ -1874,6 +1932,8 @@ class BasinTiny(nn.Module):
             .clamp(0.5, 2.0)
             .view(rows, 1, s, 1)
         )
+        if self.ld != torch.float32:
+            logn_scale = torch.stack((logn_scale, stat.ones_ls))  # q: the scale, k: 1.0
 
         grp = None
         if v > 1:
