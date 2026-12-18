@@ -113,6 +113,28 @@ def _same_bits(a, b) -> bool:
     return bool(torch.equal(a.contiguous().view(ints), b.contiguous().view(ints)))
 
 
+def _romerge_pair(b, k, s, p):
+    """make_pair for the read-out products: first and second as one product against the two as separate products (float32
+    outputs, which show a change of the order of the sums that a bf16 output hides)."""
+
+    def pair(g):
+        dev = "cuda"
+        wt = _rand_bf16((b, k, s), g, dev)
+        m1 = _rand_bf16((b, s, p), g, dev)
+        m2 = _rand_bf16((b, s, p), g, dev)
+        sep = torch.cat(
+            [
+                torch.bmm(wt, m1, out_dtype=torch.float32),
+                torch.bmm(wt, m2, out_dtype=torch.float32),
+            ],
+            dim=-1,
+        )
+        mer = torch.bmm(wt, torch.cat([m1, m2], dim=-1), out_dtype=torch.float32)
+        return sep, mer
+
+    return pair
+
+
 def _calibrated(key, make_pair, device) -> bool:
     """Whether the candidate of `make_pair(g)` -> (reference, candidate) gives the reference's bits for random inputs; cached."""
     ok = _CAL.get(key)
@@ -1865,6 +1887,31 @@ def _k_ro_valid(
     tl.store(valid_ptr + pid, (anyok > 0).to(tl.int8))
 
 
+@triton.jit(do_not_specialize=["steps", "ys0", "os0"])
+def _k_ro_prep(y_ptr, ys0, obs_ptr, os0, ypad_ptr, comp_ptr, steps, BS: tl.constexpr):
+    """The read-out cache of one row r: ypad = [y, 112 zeros] (the values the analog windows are cut from) and
+    complete[r, l, s] = all 16 steps s + 16 l .. s + 16 l + 15 observed (steps past the end count as missing), s = 0 .. steps."""
+    r = tl.program_id(0)
+    s = tl.program_id(1) * BS + tl.arange(0, BS)
+    n_s = steps + 1
+    y = tl.load(y_ptr + r * ys0 + s, mask=s < steps, other=0.0)
+    tl.store(ypad_ptr + r * (steps + 112) + s, y, mask=s < steps + 112)
+    j = tl.arange(0, 128)
+    pos = s[:, None] + j[None, :]
+    o = tl.load(
+        obs_ptr + r * os0 + pos,
+        mask=(pos < steps) & (j[None, :] < 112) & (s[:, None] < n_s),
+        other=0.0,
+    )
+    cnt = tl.sum(tl.reshape(o, [BS, 8, 16]), axis=2)
+    l8 = tl.arange(0, 8)
+    tl.store(
+        comp_ptr + (r * 7 + l8[None, :]) * n_s + s[:, None],
+        (cnt == 16.0).to(tl.int8),
+        mask=(s[:, None] < n_s) & (l8[None, :] < 7),
+    )
+
+
 @triton.jit(
     do_not_specialize=[
         "S",
@@ -1874,7 +1921,6 @@ def _k_ro_valid(
         "level_ptr",
         "back_ptr",
         "mo_ptr",
-        "mo2_ptr",
         "lvl_lo_ptr",
         "back_lo_ptr",
     ]
@@ -1886,13 +1932,13 @@ def _k_ro_moved(
     l_s0,
     back_ptr,
     mo_ptr,
-    mo2_ptr,
     lvl_lo_ptr,
     back_lo_ptr,
     S,
     BS: tl.constexpr,
 ):
-    """moved[r, s, l, p] = ahead[r, s, 16 l + p] - level[r, s]; bf16 of it and of its square; bf16 of level and of back."""
+    """moved[r, s, l, p] = ahead[r, s, 16 l + p] - level[r, s]; bf16 of it (columns 0 .. 15) and of its square (16 .. 31) of the
+    32 columns of mo[r, l, s]; bf16 of level and of back."""
     r = tl.program_id(0)
     s = tl.program_id(1) * BS + tl.arange(0, BS)
     ms = s < S
@@ -1907,9 +1953,9 @@ def _k_ro_moved(
     moved = a - lvl[:, None]
     m2 = ms[:, None] & mj[None, :]
     # stored as (row, lead, position, step): the contractions are then plain batched products
-    o = ((r * 7 + j[None, :] // 16) * S + s[:, None]) * 16 + j[None, :] % 16
+    o = ((r * 7 + j[None, :] // 16) * S + s[:, None]) * 32 + j[None, :] % 16
     tl.store(mo_ptr + o, moved.to(tl.bfloat16), mask=m2)
-    tl.store(mo2_ptr + o, (moved * moved).to(tl.bfloat16), mask=m2)
+    tl.store(mo_ptr + o + 16, (moved * moved).to(tl.bfloat16), mask=m2)
     tl.store(lvl_lo_ptr + r * S + s, lvl.to(tl.bfloat16), mask=ms)
     if r == 0:
         bk = tl.load(back_ptr + s, mask=ms, other=0.0)
@@ -2028,8 +2074,7 @@ def _bf(x):
 
 @triton.jit(do_not_specialize=["R", "lvl_s0", "lvl_ptr"])
 def _k_ro_out(
-    first_ptr,
-    second_ptr,
+    fs_ptr,
     bl_ptr,
     mb_ptr,
     nsum_ptr,
@@ -2049,8 +2094,8 @@ def _k_ro_out(
     rl = pid // K
     r = rl // 7
     j = tl.arange(0, 16)
-    f = tl.load(first_ptr + pid * 16 + j).to(tl.float32)
-    s2 = tl.load(second_ptr + pid * 16 + j).to(tl.float32)
+    f = tl.load(fs_ptr + pid * 32 + j).to(tl.float32)
+    s2 = tl.load(fs_ptr + pid * 32 + 16 + j).to(tl.float32)
     bl = tl.load(bl_ptr + pid).to(tl.float32)
     level_at = tl.load(lvl_ptr + r * lvl_s0)
     tl.store(rel_ptr + pid * 16 + j, f + level_at)
@@ -4310,6 +4355,29 @@ class FusedHead(pt.SurgicalCopyTrend):
         return ref(h0)
 
     @torch.no_grad()
+    def _prep_readout_cache(self, y, obs_f):
+        rows, steps = y.shape
+        if not self._triton_ok(steps, y.device):
+            return super()._prep_readout_cache(y, obs_f)
+        c = self._wconsts(steps, y.device)
+        p, leads = self.patch, self.leads
+        s = steps + 1
+        ypad = _empty((rows, steps + leads * p), dtype=torch.float32, device=y.device)
+        complete = _empty((rows, leads, s), dtype=torch.bool, device=y.device)
+        _kernel(_k_ro_prep, 4, 2, BS=32)(
+            (rows, _cdiv(steps + leads * p, 32)),
+            y,
+            y.stride(0),
+            obs_f,
+            obs_f.stride(0),
+            ypad,
+            complete.view(torch.int8),
+            steps,
+        )
+        ahead = ypad.unfold(1, leads * p, 1)
+        return ahead, ahead.view(rows, s, leads, p), complete, c.lead_end, c.back
+
+    @torch.no_grad()
     def _readout_shared(self, cache, level, usable):
         ahead, ahead_p, complete, lead_end, back = cache
         rows, s, leads, p = ahead_p.shape
@@ -4333,8 +4401,8 @@ class FusedHead(pt.SurgicalCopyTrend):
             not_ok.view(torch.int8),
             s,
         )
-        moved_t = _empty((rows, leads, s, p), dtype=torch.bfloat16, device=dev)
-        moved2_t = _empty((rows, leads, s, p), dtype=torch.bfloat16, device=dev)
+        mm_t = _empty((rows, leads, s, 2 * p), dtype=torch.bfloat16, device=dev)
+        moved_t, moved2_t = mm_t[..., :p], mm_t[..., p:]
         level_lo = _empty((rows, s), dtype=torch.bfloat16, device=dev)
         back_lo = _empty((s,), dtype=torch.bfloat16, device=dev)
         _kernel(_k_ro_moved, 4, 2, BS=16)(
@@ -4344,8 +4412,7 @@ class FusedHead(pt.SurgicalCopyTrend):
             level,
             level.stride(0),
             back,
-            moved_t,
-            moved2_t,
+            mm_t,
             level_lo,
             back_lo,
             s,
@@ -4359,6 +4426,7 @@ class FusedHead(pt.SurgicalCopyTrend):
             moved2_lo=moved2_t.permute(0, 2, 1, 3),
             moved_t=moved_t,
             moved2_t=moved2_t,
+            mm_t=mm_t,
             level_lo=level_lo,
             back_lo=back_lo,
         )
@@ -4413,12 +4481,24 @@ class FusedHead(pt.SurgicalCopyTrend):
         else:
             moved2_t = shared.moved2_t
         wt3 = wt_lo.view(rows * leads, k_cnt, s)
-        first = torch.bmm(wt3, moved_t.view(rows * leads, s, p)).view(
-            rows, leads, k_cnt, p
-        )
-        second = torch.bmm(wt3, moved2_t.view(rows * leads, s, p)).view(
-            rows, leads, k_cnt, p
-        )
+        mm_t = getattr(shared, "mm_t", None)
+        if mm_t is None:
+            mm_t = torch.cat([moved_t, moved2_t], dim=-1)
+        # first and second are one product of the weights with [moved | moved2]: the same bits as two products (calibrated)
+        if _calibrated(
+            ("romerge", rows * leads, k_cnt, s),
+            _romerge_pair(rows * leads, k_cnt, s, p),
+            dev,
+        ):
+            fs = torch.bmm(wt3, mm_t.view(rows * leads, s, 2 * p))
+        else:
+            fs = torch.cat(
+                [
+                    torch.bmm(wt3, moved_t.reshape(rows * leads, s, p)),
+                    torch.bmm(wt3, moved2_t.reshape(rows * leads, s, p)),
+                ],
+                dim=-1,
+            )
         base_lvl = torch.bmm(
             wt_lo.view(rows, leads * k_cnt, s), shared.level_lo.view(rows, s, 1)
         ).view(rows, leads, k_cnt)
@@ -4434,8 +4514,7 @@ class FusedHead(pt.SurgicalCopyTrend):
         conf_out = _empty((rows, leads, k_cnt, 4), dtype=torch.float32, device=dev)
         _kernel(_k_ro_out, 2, 2, K=k_cnt)(
             (n_rows,),
-            first,
-            second,
+            fs,
             base_lvl,
             mean_back,
             nsum,
