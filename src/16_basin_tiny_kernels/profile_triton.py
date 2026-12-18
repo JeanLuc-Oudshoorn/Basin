@@ -39,7 +39,7 @@ def main():
     torch.cuda.synchronize()
     sums, n_calls = defaultdict(float), 0
     for _ in range(args.n):
-        model.marks = []
+        model.marks = model.surgical_copy.marks = []
         mod.forecast_one(model, dev, ctx, cov)
         marks = model.marks
         # one forecast of L >= 129 is a single forward; shorter ones have three, the stages are summed over them
@@ -47,7 +47,7 @@ def main():
             if b != "start":
                 sums[b] += tb - ta
         n_calls += 1
-    model.marks = None
+    model.marks = model.surgical_copy.marks = None
     total = sum(sums.values())
     print(
         f"L={args.length}, K={args.covariates}: CPU ms per forecast, by stage (sum of forward calls {total / n_calls * 1e3:.2f} ms)"

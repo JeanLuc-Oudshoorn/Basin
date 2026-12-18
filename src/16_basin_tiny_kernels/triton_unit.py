@@ -529,6 +529,116 @@ def test_decode_fuzz(args):
     return bad_calls == 0
 
 
+def test_prelude(args):
+    """The prelude kernels (attention bias, length scale, counts, clock table, token matrix) against the PyTorch operations they
+    replace, on random validity masks (all-invalid rows, padding at the start, gaps) and shapes."""
+    import math
+
+    device = torch.device("cuda")
+    pure, tri, model = setup(device)
+    rng = np.random.default_rng(args.seed)
+    hp = model.n_out_patches
+    d = model.cfg.d_model
+    ref = float(model.cfg.logn_ref_time)
+    inv_ref = float(np.float32(1.0) / np.float32(ref))
+    inv_lref = float(np.float32(1.0) / np.float32(math.log(ref)))
+    bad_calls, total = 0, 0
+    for _ in range(10 * args.n):
+        b = int(rng.choice([1, 2, 3, 8]))
+        v = int(rng.integers(2, 7))
+        n_enc = int(rng.integers(2, 65))
+        mode = int(rng.integers(0, 5))
+        if mode == 0:
+            valid_np = rng.random((b, v, n_enc)) < rng.choice([0.0, 0.1, 0.5, 0.9, 1.0])
+        elif mode == 1:  # padding at the start
+            valid_np = np.ones((b, v, n_enc), bool)
+            for i in range(b):
+                for j in range(v):
+                    valid_np[i, j, : int(rng.integers(0, n_enc + 1))] = False
+        else:
+            valid_np = np.ones((b, v, n_enc), bool)
+        valid = torch.from_numpy(valid_np).to(device)
+        stat = model._static_for(b, v, n_enc, None, device)
+        plan = stat.plan
+        s, rows = n_enc + hp, b * v
+        # the PyTorch operations of the forward
+        key_valid = torch.cat((valid.view(rows, 1, 1, n_enc), stat.ones_dec), dim=-1)
+        want_bias = pure._padded_bias_buffer(rows, s, model.ld, device)
+        torch.where(key_valid | plan.diag, plan.static_bias, model.ninf, out=want_bias)
+        cum_valid = valid.float().cumsum(dim=-1).clamp_min(1.0)
+        n_eff = cum_valid.index_select(2, plan.full_idx)
+        want_ls = (
+            (1.0 + torch.log(n_eff / ref) / math.log(ref))
+            .clamp(0.5, 2.0)
+            .reshape(rows * s)
+        )
+        m_ctx = valid.float()[..., None]
+        want_cnt = m_ctx.cumsum(dim=2).clamp_min(1.0)
+        want_csm = plan.cs * m_ctx[None, ..., None]
+        # the kernel
+        bias = pure._padded_bias_buffer(rows, s, model.ld, device)
+        ls = torch.empty(rows * s, dtype=torch.float32, device=device)
+        cnt = torch.empty((b, v, n_enc), dtype=torch.float32, device=device)
+        csm = torch.empty((2, b, v, n_enc, 32), dtype=torch.float32, device=device)
+        k = tri._kernel(tri._k_masks, 4, 2, BS=tri._next_pow2(s), BI=16)
+        k(
+            (rows, tri._cdiv(s, 16)),
+            valid.view(torch.uint8),
+            plan.cs,
+            bias,
+            ls,
+            cnt,
+            csm,
+            rows,
+            s,
+            n_enc,
+            bias.stride(0),
+            bias.stride(2),
+            inv_ref,
+            inv_lref,
+        )
+        bad = []
+        deep_compare(bias, want_bias, "bias", bad)
+        deep_compare(ls, want_ls, "ls", bad)
+        deep_compare(cnt, want_cnt.squeeze(-1), "cnt", bad)
+        deep_compare(
+            csm.view(2, b, v, n_enc, 1, 32),
+            want_csm.view(2, b, v, n_enc, 1, 32),
+            "csm",
+            bad,
+        )
+        # the token matrix; the encoder values span the float range, some origin summaries are bf16 subnormal
+        xe = (
+            torch.randn(b, v, n_enc, d, device=device)
+            * torch.exp2(
+                torch.randint(-20, 20, (b, v, n_enc, 1), device=device).float()
+            )
+        ).to(torch.bfloat16)
+        ori = torch.randn(b, v, 1, d, device=device)
+        ori = (
+            ori * torch.where(torch.rand(b, v, 1, 1, device=device) < 0.3, 1e-38, 1.0)
+        ).to(torch.bfloat16)
+        want_x = torch.cat(
+            [
+                xe + stat.role_emb[:, :, None, :],
+                (stat.x_dec_base + 0.25 * ori[:, :, :, None, :]).reshape(b, v, hp, d),
+            ],
+            dim=2,
+        )
+        x = torch.empty((b, v, s, d), dtype=torch.float32, device=device)
+        tri._kernel(tri._k_embed, 4, 2, HP=hp)(
+            (rows, s), xe, stat.role_emb, ori, stat.x_dec_base, x, n_enc, s
+        )
+        deep_compare(x, want_x, "x", bad)
+        total += 1
+        if bad:
+            bad_calls += 1
+            if bad_calls <= 4:
+                print(f"  b={b} v={v} n_enc={n_enc} mode={mode}: " + "; ".join(bad[:5]))
+    print(f"prelude: {total - bad_calls} of {total} cases bit-identical")
+    return bad_calls == 0
+
+
 TESTS = {
     "lsum": test_lsum,
     "block": test_block,
@@ -537,6 +647,7 @@ TESTS = {
     "pattern": test_pattern,
     "decode": test_decode,
     "decode_fuzz": test_decode_fuzz,
+    "prelude": test_prelude,
 }
 
 

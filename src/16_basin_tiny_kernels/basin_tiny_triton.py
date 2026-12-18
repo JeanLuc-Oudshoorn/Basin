@@ -747,6 +747,92 @@ def _cdiv(a: int, b: int) -> int:
     return -(-a // b)
 
 
+# ---------------------------------------------------------------------------------------------------------
+# Prelude: masks and scales of the attention layers, the clock table of the group attention, the token matrix
+# ---------------------------------------------------------------------------------------------------------
+@triton.jit(do_not_specialize=["R", "S", "NE", "sbr", "sbi", "inv_ref", "inv_lref"])
+def _k_masks(
+    valid_ptr,
+    cs_ptr,
+    bias_ptr,
+    ls_ptr,
+    cnt_ptr,
+    csm_ptr,
+    R,
+    S,
+    NE,
+    sbr,
+    sbi,
+    inv_ref,
+    inv_lref,
+    BS: tl.constexpr,
+    BI: tl.constexpr,
+):
+    """Everything the layers need of the validity mask of one row r (batch * variates) of NE context patches and S = NE + 4 tokens:
+    the attention bias (0 where the key is valid or the query itself and the causal structure allows it, else -inf; rows
+    i of this program's block), the length scale of the queries (1 + log(n / ref) / log(ref), clamped to [0.5, 2], n = valid
+    patches up to the token, the decoder tokens take the last one), the running count of valid patches (at least 1) and the
+    clock table times the mask (cos and -sin parts)."""
+    r = tl.program_id(0)
+    ib = tl.program_id(1)
+    j = tl.arange(0, BS)
+    v = tl.load(valid_ptr + r * NE + j, mask=j < NE, other=0).to(tl.float32)
+    i = ib * BI + tl.arange(0, BI)
+    kv = tl.where(j < NE, v > 0.5, True)
+    diag = i[:, None] == j[None, :]
+    struct = (i[:, None] >= NE) | (i[:, None] >= j[None, :])
+    keep = (kv[None, :] | diag) & (struct | diag)
+    bias = tl.where(keep, 0.0, float("-inf")).to(tl.bfloat16)
+    tl.store(
+        bias_ptr + r * sbr + i[:, None] * sbi + j[None, :],
+        bias,
+        mask=(i[:, None] < S) & (j[None, :] < S),
+    )
+    if ib == 0:
+        cum = tl.cumsum(v, axis=0)
+        cum = tl.where(cum < 1.0, 1.0, cum)
+        tot = tl.sum(v, axis=0)
+        tot = tl.where(tot < 1.0, 1.0, tot)
+        n_eff = tl.where(j < NE, cum, tot)
+        ls = 1.0 + libdevice.log(n_eff * inv_ref) * inv_lref
+        ls = _clampf(ls, 0.5, 2.0)
+        tl.store(ls_ptr + r * S + j, ls, mask=j < S)
+        tl.store(cnt_ptr + r * NE + j, cum, mask=j < NE)
+        col = tl.arange(0, 32)
+        m2 = j[:, None] < NE
+        for c in tl.static_range(2):
+            cs = tl.load(
+                cs_ptr + (c * NE + j[:, None]) * 32 + col[None, :], mask=m2, other=0.0
+            )
+            tl.store(
+                csm_ptr + ((c * R + r) * NE + j[:, None]) * 32 + col[None, :],
+                cs * v[:, None],
+                mask=m2,
+            )
+
+
+@triton.jit(do_not_specialize=["NE", "S"])
+def _k_embed(xe_ptr, role_ptr, ori_ptr, xdb_ptr, x_ptr, NE, S, HP: tl.constexpr):
+    """The token matrix x (R, S, 384) float32: the context tokens are float(xe) + role (xe: the patch embedding, bf16), the
+    decoder tokens x_dec_base + float(bf16(0.25 * ori)) (ori: the origin summary, bf16)."""
+    r = tl.program_id(0)
+    t = tl.program_id(1)
+    c = tl.arange(0, 512)
+    mc = c < 384
+    if t < NE:
+        xe = tl.load(xe_ptr + (r * NE + t) * 384 + c, mask=mc, other=0.0).to(tl.float32)
+        val = xe + tl.load(role_ptr + r * 384 + c, mask=mc, other=0.0)
+    else:
+        ori = tl.load(ori_ptr + r * 384 + c, mask=mc, other=0.0).to(tl.float32)
+        o4 = (0.25 * ori).to(tl.bfloat16).to(tl.float32)
+        val = tl.load(xdb_ptr + (r * HP + (t - NE)) * 384 + c, mask=mc, other=0.0) + o4
+    tl.store(x_ptr + (r * S + t) * 384 + c, val, mask=mc)
+
+
+def _next_pow2(n: int) -> int:
+    return 1 << max(0, (n - 1)).bit_length()
+
+
 def make_plan(b: int, v: int, n_enc: int, hp: int, device) -> SimpleNamespace:
     """Everything the layer kernels need that depends only on the shape (batch, variates, context patches): the launchers with
     their compile-time values, the launch grids and the intermediate buffers, which the layers reuse one after the other (the
@@ -855,6 +941,18 @@ def make_plan(b: int, v: int, n_enc: int, hp: int, device) -> SimpleNamespace:
     p.v4g = p.qgg[:, 768:1152].view(b * s, v, 6, 64)
     p.yin3 = p.yin.view(1, r_in, 384)
     p.u3 = buf(1, r_in, 6, dtype=f32)
+    # prelude: token matrix, attention bias (key dimension padded to 16 bytes), length scale, counts, clock table
+    p.x0 = buf(b, v, s, 384, dtype=f32)
+    p.embed = _kernel(_k_embed, 4, 2, HP=hp)
+    p.grid_embed = (b * v, s)
+    p.bias_buf = pt._padded_bias_buffer(b * v, s, bf, device)
+    p.bias6 = p.bias_buf.expand(b * v, 6, s, s)
+    p.sbr, p.sbi = p.bias_buf.stride(0), p.bias_buf.stride(2)
+    p.ls = buf(b * v * s, dtype=f32)
+    p.cnt = buf(b, v, n_enc, dtype=f32)
+    p.csm = buf(2, b, v, n_enc, 32, dtype=f32)
+    p.masks = _kernel(_k_masks, 4, 2, BS=_next_pow2(s), BI=16)
+    p.grid_masks = (b * v, _cdiv(s, 16))
     return p
 
 
@@ -3544,6 +3642,12 @@ class FusedHead(pt.SurgicalCopyTrend):
     """The copy/trend head with the stages that have Triton kernels replaced one by one (the other stages and the order of
     the stages are the PyTorch code)."""
 
+    marks = None  # a list the profile tool shares with the model: (label, time) at the stage boundaries of the head
+
+    def _mark(self, label: str):
+        if self.marks is not None:
+            self.marks.append((label, time.perf_counter()))
+
     def _triton_ok(self, steps: int, device) -> bool:
         return device.type == "cuda" and self.ld == torch.bfloat16 and steps >= 64
 
@@ -3672,7 +3776,9 @@ class FusedHead(pt.SurgicalCopyTrend):
             (b,), x_ctx, obs_u8, a_cl, k64, calm_feats, ncp, steps, v
         )
 
+        self._mark("  head: z-space, calm")
         w_pair = self._compute_cov_coupling(z_bv, obs_f_bv, var_mask, valid_j_f)
+        self._mark("  head: coupling")
 
         # univariate and recent-gated multivariate exact pattern lookup (asinh space)
         s = steps + 1
@@ -3720,9 +3826,11 @@ class FusedHead(pt.SurgicalCopyTrend):
         )
         sharp = t.sharp5
 
+        self._mark("  head: pattern, scores")
         z_work = z_bv[:, 0]
         obs_f_work = obs_f_bv[:, 0]
         readout_cache = self._prep_readout_cache(z_work, obs_f_work)
+        self._mark("  head: readout cache")
 
         # Two read-outs (3 and 2 candidates), as the research code has them, not one with 5: the sums over the pattern
         # positions (`n_eff`, `mean_score`) are float32 reductions over rows of s = steps + 1 values, and a row longer than
@@ -3740,6 +3848,7 @@ class FusedHead(pt.SurgicalCopyTrend):
         mean_sc_u = first_[
             6
         ]  # (rows, 7, 3): the sharpest univariate candidate is the last one
+        self._mark("  head: read-outs")
 
         # hold-out self-check of the pattern lookup (blocks jitter on i.i.d. noise) and the gates of the analog candidates
         vu = torch.empty((b, leads), dtype=torch.int8, device=device)
@@ -3787,8 +3896,10 @@ class FusedHead(pt.SurgicalCopyTrend):
         valid_u = vu.view(torch.bool)
         valid_mv = vmv.view(torch.bool)
 
+        self._mark("  head: self-check, gates")
         # safe local trends (asinh space)
         tr_paths, tr_conf, valid_tr = self._compute_unchoked_trends(xw, ow, alw, asw)
+        self._mark("  head: trends")
 
         # softmax convex mixture of the candidates in asinh space
         if h0_lo is None:
@@ -3820,6 +3931,7 @@ class FusedHead(pt.SurgicalCopyTrend):
             feats,
             d_all,
         )
+        self._mark("  head: state, features")
         hid = F.silu(
             F.linear(
                 F.silu(F.linear(feats, self.w_m0, self.b_m0)), self.w_m1, self.b_m1
@@ -3840,6 +3952,7 @@ class FusedHead(pt.SurgicalCopyTrend):
             base_q.stride(0),
             fused,
         )
+        self._mark("  head: mixer, mix")
         if not final:
             return torch.cat(
                 (fused.view(b, 1, self.horizon, self.n_q), base_z_q[:, 1:]), dim=1
@@ -4038,6 +4151,10 @@ class BasinTinyTriton(pt.BasinTiny):
             }
             self.ff_w = [FfnWeights(blk.ffn) for blk in self.blocks]
             self._tplans = pt._Cache(16)
+            ref = float(self.cfg.logn_ref_time)
+            # tensor / python scalar multiplies by the float32 reciprocal of the scalar
+            self._inv_ref = float(np.float32(1.0) / np.float32(ref))
+            self._inv_lref = float(np.float32(1.0) / np.float32(math.log(ref)))
 
     def _compute_causal_patch_features(self, context: torch.Tensor):
         if not self.tri:
@@ -4049,9 +4166,6 @@ class BasinTinyTriton(pt.BasinTiny):
         return (
             self.tri and v > 1 and 16 <= rows * s <= self.MAX_ROWS and b * s * v >= 16
         )
-
-    def _sdpa_bias(self, time_bias, rows: int, s: int):
-        return time_bias.expand(rows, 6, s, s)
 
     def forward(
         self, context: torch.Tensor, var_mask_np: np.ndarray | None = None
@@ -4075,46 +4189,50 @@ class BasinTinyTriton(pt.BasinTiny):
         rows = b * v
         _STREAM[0] = torch.cuda.current_stream().cuda_stream
 
-        x_enc = self.patch_embed.forward(st["patches"]) + stat.role_emb[:, :, None, :]
-        ori_summary = self.origin_stats_proj.forward(st["frame_stats"][:, :, -1:])
-        x_dec = stat.x_dec_base + 0.25 * ori_summary[:, :, :, None, :]
-        x = torch.cat([x_enc, x_dec.reshape(b, v, hp, cfg.d_model)], dim=2)
-
-        valid = st["ctx_valid"]
-        key_valid = torch.cat((valid.view(rows, 1, 1, n_enc), stat.ones_dec), dim=-1)
-        time_bias = pt._padded_bias_buffer(rows, s, self.ld, device)
-        torch.where(key_valid | plan.diag, plan.static_bias, self.ninf, out=time_bias)
-        ref = float(cfg.logn_ref_time)
-        cum_valid = valid.float().cumsum(dim=-1).clamp_min(1.0)
-        n_eff = cum_valid.index_select(2, plan.full_idx)
-        ls = (
-            (1.0 + torch.log(n_eff / ref) / math.log(ref))
-            .clamp(0.5, 2.0)
-            .reshape(rows * s)
-        )
-
-        grp = None
-        if v > 1:
-            m_ctx = valid.float()[..., None]
-            grp = SimpleNamespace(
-                n_enc=n_enc,
-                cnt=m_ctx.cumsum(dim=2).clamp_min(1.0)[None, ..., None],
-                csm=plan.cs * m_ctx[None, ..., None],
-                full_idx=plan.full_idx,
-                vmask=stat.gbias,
-            )
-
+        self._mark("static")
         plan_t = self._tplans.get((b, v, n_enc))
         if plan_t is None:
             plan_t = self._tplans[(b, v, n_enc)] = make_plan(b, v, n_enc, hp, device)
+        x_enc = self.patch_embed.forward(st["patches"])
+        self._mark("patch embed")
+        ori_summary = self.origin_stats_proj.forward(st["frame_stats"][:, :, -1:])
+        self._mark("origin stats")
+        plan_t.embed(
+            plan_t.grid_embed,
+            x_enc,
+            stat.role_emb,
+            ori_summary,
+            stat.x_dec_base,
+            plan_t.x0,
+            n_enc,
+            s,
+        )
+        x = plan_t.x0
+        plan_t.masks(
+            plan_t.grid_masks,
+            st["ctx_valid"].view(torch.uint8),
+            plan.cs,
+            plan_t.bias_buf,
+            plan_t.ls,
+            plan_t.cnt,
+            plan_t.csm,
+            rows,
+            s,
+            n_enc,
+            plan_t.sbr,
+            plan_t.sbi,
+            self._inv_ref,
+            self._inv_lref,
+        )
+        self._mark("masks")
         c = SimpleNamespace(
-            bias=self._sdpa_bias(time_bias, rows, s),
+            bias=plan_t.bias6,
             vbias=stat.gbias.expand(b * s, 6, v, v),
             cos=plan.cos.view(s, 32),
             sin=plan.sin.view(s, 32),
-            ls=ls,
-            cnt=grp.cnt,
-            csm=grp.csm,
+            ls=plan_t.ls,
+            cnt=plan_t.cnt,
+            csm=plan_t.csm,
         )
         y = None
         for i in range(len(self.blocks)):
