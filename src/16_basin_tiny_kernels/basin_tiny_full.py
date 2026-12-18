@@ -1,11 +1,13 @@
 """Basin-Tiny, third implementation level: the Triton kernels of `basin_tiny_triton.py` replayed from CUDA graphs.
 
-A request (history in, quantiles out) is recorded once per input shape as one CUDA graph: the upload of the history from
-page-locked memory, every kernel of the model (the forward of `basin_tiny_triton.py` as it is), the end of the request, and the
-download of the result. Every later request of that shape fills the page-locked input buffer, launches the graph (one call
-instead of about 200 kernel launches) and waits for the result. A forecast is bit for bit the one of `basin_tiny_triton.py`
-and so of the research code: a graph replays the very kernels of the eager forward on the same buffers, and the first replay
-of every graph is compared with the eager run of the same request (a graph that differs is dropped).
+A request (history in, quantiles out) is recorded once per input shape as one CUDA graph: every kernel of the model (the forward of
+`basin_tiny_triton.py`, with the part of the copy/trend head that needs the history only running at the same time as the layers, and for
+short histories the first of the three model calls running beside the other two), the end of the request, and the reading of the
+history from, and the writing of the result to, page-locked host memory by kernels (no transfer of the copy engine). Every later request of that
+shape fills the page-locked input buffer, launches the graph (one call instead of about 200 kernel launches) and waits for the result.
+A forecast is bit for bit the one of `basin_tiny_triton.py` and so of the research code: a graph replays the very kernels of the eager
+forward on the same buffers, and the first replay of every graph is compared with the eager run of the same request (a graph that differs
+is not used). See `FULL_LOG.md` for the design, the measurements and what was tried.
 
 Needs an NVIDIA GPU (Linux / WSL2) and the modules `basin_tiny_triton.py` and `basin_tiny_pytorch.py`. Requests that cannot be
 replayed (CPU, batches, shapes the Triton kernels do not cover, a shape whose capture failed) run the Triton version.
@@ -413,9 +415,7 @@ class BasinTinyFull(tri.BasinTinyTriton):
         True  # the first model call of a short history runs beside the other two
     )
     concurrent_head = True  # in a graph, the part of the head that needs the history only runs beside the layers
-    graph_cache = (
-        64  # request shapes kept as graphs (least recently used ones are dropped)
-    )
+    graph_cache = 64  # request shapes kept as graphs; when it is full the next new shape drops all of them together (`clear_graphs`)
     # tensors a graph reads are kept alive by the graph entry or by caches that never drop an entry
     _UNBOUNDED = 1 << 30
 
@@ -479,19 +479,6 @@ class BasinTinyFull(tri.BasinTinyTriton):
         rows = b * v
         loc_last = st["p_loc"][:, :, -1:][:, :, -1]
         scale_last = st["p_scale"][:, :, -1:][:, :, -1]
-        side.wait_stream(main)
-        with torch.cuda.stream(side):
-            tri._STREAM[0] = side.cuda_stream
-            pre = self.surgical_copy.pre(
-                st["x_padded"][..., :last_s_steps],
-                st["obs_padded"][..., :last_s_steps],
-                loc_last,
-                scale_last,
-                stat.var_mask,
-                stat.valid_j_f,
-                device,
-            )
-        tri._STREAM[0] = main.cuda_stream
         x_enc = self.patch_embed.forward(st["patches_lo"])
         ori_summary = self.origin_stats_proj.forward(st["frame_stats_last_lo"])
         plan_t.embed(
@@ -521,6 +508,11 @@ class BasinTinyFull(tri.BasinTinyTriton):
             self._inv_ref,
             self._inv_lref,
         )
+        # The head's part that needs the history only starts when the embedding is done and runs beside the layers. It starts after the
+        # embedding because the graph dispatched the head's kernels first when both were ready, and a transfer inside the embedding's
+        # cuBLAS call (a memset, for some shapes) then waited for 330 us; it is recorded after the layers (nodes recorded first go first).
+        forked = torch.cuda.Event()
+        forked.record(main)
         c = SimpleNamespace(
             bias=plan_t.bias6,
             vbias=stat.gbias.expand(b * s, 6, v, v),
@@ -558,6 +550,19 @@ class BasinTinyFull(tri.BasinTinyTriton):
             b, v, 1
         )  # float64; the decode rounds it
         base_z_last = tri.decode_forward(self, plan_t.hlo, z_last64, b, v)
+        side.wait_event(forked)
+        with torch.cuda.stream(side):
+            tri._STREAM[0] = side.cuda_stream
+            pre = self.surgical_copy.pre(
+                st["x_padded"][..., :last_s_steps],
+                st["obs_padded"][..., :last_s_steps],
+                loc_last,
+                scale_last,
+                stat.var_mask,
+                stat.valid_j_f,
+                device,
+            )
+        tri._STREAM[0] = main.cuda_stream
         main.wait_stream(side)
         return self.surgical_copy.post(pre, None, base_z_last, plan_t.h0lo, final=True)
 
@@ -624,17 +629,10 @@ class BasinTinyFull(tri.BasinTinyTriton):
             main = torch.cuda.current_stream()
             first = self._call_stream if ent.overlap else None
             if first is not None:
-                # the call on the history itself does not depend on the other two: it runs beside them
-                first.wait_stream(main)
-                self._head_stream = self._head_streams[0]
-            with (
-                torch.cuda.stream(first)
-                if first is not None
-                else torch.cuda.stream(main)
-            ):
-                with amp:
-                    q2 = self(pack, vm2)[:, 0]
-                q = 0.5 * (q2[:1] - q2[1:].flip(dims=[-1]))
+                started = torch.cuda.Event()
+                started.record(main)
+            # the chain of the second and third call (the one that decides the time) is recorded first, then the call on the history itself,
+            # which does not depend on them and runs beside them
             self._head_stream = self._head_streams[1]
             with amp:
                 q1_all = self(ent.io_up, vm2)
@@ -647,6 +645,18 @@ class BasinTinyFull(tri.BasinTinyTriton):
                 q2_all = self(torch.cat([up2, -up2], dim=0), vm2)[:, 0]
             q2 = 0.5 * (q2_all[:1] - q2_all[1:].flip(dims=[-1]))
             q2_true = q2[:, 1::2, :]
+            if first is not None:
+                first.wait_event(started)
+                self._head_stream = self._head_streams[0]
+            with (
+                torch.cuda.stream(first)
+                if first is not None
+                else torch.cuda.stream(main)
+            ):
+                with amp:
+                    q2h = self(pack, vm2)[:, 0]
+                q = 0.5 * (q2h[:1] - q2h[1:].flip(dims=[-1]))
+            self._head_stream = self._head_streams[1]
             if first is not None:
                 main.wait_stream(first)
             q_up = torch.cat([q1_true[:, 0], q2_true], dim=1)
