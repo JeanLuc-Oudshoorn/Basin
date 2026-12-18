@@ -17,6 +17,7 @@ import argparse
 import sys
 from pathlib import Path
 
+import numpy as np
 import torch
 
 HERE = Path(__file__).resolve().parent
@@ -467,12 +468,75 @@ def test_pattern(args):
     return bad_calls == 0
 
 
+def _decode_triton(tri, tmodel, h_dec, z_last):
+    """The Triton decode of decoder tokens h_dec (B, V, 1, 4, D) and last values z_last (B, V, 1)."""
+    b, v = h_dec.shape[:2]
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        hlo = h_dec.reshape(-1, h_dec.shape[-1]).to(torch.bfloat16)
+        return tri.decode_forward(tmodel, hlo, z_last, b, v)
+
+
+def test_decode(args):
+    """The decode of the head output into the 41 monotone quantiles (one kernel after the head's linear layers) on the decoder
+    tokens and last values of real requests."""
+    device = torch.device("cuda")
+    pure, tri, model = setup(device)
+    tmodel = tri.load_model(CKPT, device)
+    cap = Capture(clone=False)
+    cap.wrap(model, "_decode_asinh_quantiles", 0)
+    for name, ctx, cov in pick_requests(args.n):
+        pure.forecast_one(model, device, ctx, cov)
+    bad_calls, total = 0, 0
+    for _, (h_dec, z_last), out in cap.calls:
+        got = _decode_triton(tri, tmodel, h_dec, z_last)
+        bad = deep_compare(got, out[:, :, -1].contiguous())
+        total += 1
+        if bad:
+            bad_calls += 1
+            if bad_calls <= 4:
+                print(f"  call {total}: " + "; ".join(bad[:5]))
+    print(f"decode: {total - bad_calls} of {total} calls bit-identical")
+    return bad_calls == 0
+
+
+def test_decode_fuzz(args):
+    """The decode on random decoder tokens whose scale ranges from tiny to huge (logits far into both tails of the softplus,
+    sigmoid saturated), random last values and batch / variate counts."""
+    device = torch.device("cuda")
+    pure, tri, model = setup(device)
+    tmodel = tri.load_model(CKPT, device)
+    rng = np.random.default_rng(args.seed)
+    gen = torch.Generator(device="cpu").manual_seed(args.seed)
+    bad_calls, total = 0, 0
+    for _ in range(25 * args.n):
+        b = int(rng.choice([1, 1, 2, 3, 5, 8]))
+        v = int(rng.integers(2, 9))
+        scale = float(10 ** rng.uniform(-2.5, 2.0))
+        h = (torch.randn(b, v, 1, 4, 384, generator=gen) * scale).to(device)
+        z = (
+            torch.randn(b, v, 1, generator=gen) * 10 ** float(rng.uniform(-2, 1.5))
+        ).to(device)
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            want = model._decode_asinh_quantiles(h, z)[:, :, -1].contiguous()
+        got = _decode_triton(tri, tmodel, h, z)
+        bad = deep_compare(got, want)
+        total += 1
+        if bad:
+            bad_calls += 1
+            if bad_calls <= 4:
+                print(f"  b={b} v={v} scale={scale:.3g}: " + "; ".join(bad[:5]))
+    print(f"decode_fuzz: {total - bad_calls} of {total} calls bit-identical")
+    return bad_calls == 0
+
+
 TESTS = {
     "lsum": test_lsum,
     "block": test_block,
     "trends": test_trends,
     "trends_fuzz": test_trends_fuzz,
     "pattern": test_pattern,
+    "decode": test_decode,
+    "decode_fuzz": test_decode_fuzz,
 }
 
 

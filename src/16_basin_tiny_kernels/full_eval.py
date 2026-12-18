@@ -5,7 +5,7 @@ the two forecasts are compared bit for bit and the benchmark scores (nMASE, nCRP
 both. The scores that come out of this single-request protocol differ a little from the reported ones (batched, other
 rounding), which is why both are printed from the same protocol.
 
-    python full_eval.py --device cuda --sets nasa val4 [--limit N]
+    python full_eval.py --device cuda --sets nasa val4 [--limit N] [--module basin_tiny_triton.py]
 """
 
 import argparse
@@ -76,6 +76,7 @@ def main():
     ap.add_argument("--sets", nargs="+", default=["nasa", "val4"])
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--threads", type=int, default=0)
+    ap.add_argument("--module", default=str(HERE / "basin_tiny_pytorch.py"))
     args = ap.parse_args()
     device = torch.device(args.device)
     if args.threads:
@@ -87,7 +88,7 @@ def main():
     from nasa_scoring import score_model
 
     orig, _ = load_basin_next_checkpoint(str(CKPT), device)
-    mod = load_module(HERE / "basin_tiny_pytorch.py")
+    mod = load_module(Path(args.module))
     model = mod.load_model(CKPT, device)
     ok_all = True
     for name in args.sets:

@@ -6,6 +6,8 @@ a warm-up pass; the reported figure is the median over all timed requests of the
 
     python bench_latency.py --device cuda                      timing of the working-tree module
     python bench_latency.py --device cuda --ref HEAD           A/B against the committed module (interleaved)
+    python bench_latency.py --device cuda --module basin_tiny_triton.py --ref HEAD --ref-file src/16_basin_tiny_kernels/basin_tiny_triton.py
+                                                               A/B of the working-tree Triton module against the committed one
     python bench_latency.py --device cuda --fixed              the three fixed-length probes (L = 128, 256, 1024)
 """
 
@@ -31,11 +33,11 @@ MODULE = HERE / "basin_tiny_pytorch.py"
 REL = "src/16_basin_tiny_kernels/basin_tiny_pytorch.py"
 
 
-def git_version(rev: str, tag: str) -> Path:
+def git_version(rev: str, tag: str, rel: str = REL) -> Path:
     out = requests_set.CACHE / f"module_{tag}.py"
     out.parent.mkdir(parents=True, exist_ok=True)
     text = subprocess.run(  # nosec B603 B607 - `git show` of a revision named on the command line
-        ["git", "show", f"{rev}:{REL}"], cwd=ROOT, capture_output=True, check=True
+        ["git", "show", f"{rev}:{rel}"], cwd=ROOT, capture_output=True, check=True
     ).stdout
     out.write_bytes(text)
     return out
@@ -114,6 +116,11 @@ def main():
         default=None,
         help="git revision of the module to compare against (e.g. HEAD)",
     )
+    ap.add_argument(
+        "--ref-file",
+        default=REL,
+        help="file of that revision to compare against, relative to the repository (default: the pure PyTorch module)",
+    )
     ap.add_argument("--module", default=str(MODULE))
     ap.add_argument("--set", default="bench")
     ap.add_argument(
@@ -140,7 +147,7 @@ def main():
 
     variants, names = {}, {}
     if args.ref:
-        a = load_module(git_version(args.ref, "ref"), "basin_tiny_ref")
+        a = load_module(git_version(args.ref, "ref", args.ref_file), "basin_tiny_ref")
         variants["A"] = (a, a.load_model(CKPT, device))
         names["A"] = f"ref {args.ref}"
     b = load_module(Path(args.module), "basin_tiny_work")

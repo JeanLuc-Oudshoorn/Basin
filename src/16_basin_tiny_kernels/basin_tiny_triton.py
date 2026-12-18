@@ -681,23 +681,29 @@ def _k_down(
     tl.store(out_ptr + rm[:, None] * 384 + rn[None, :], y, mask=mm[:, None])
 
 
-@triton.jit(do_not_specialize=["R", "S", "NE", "eps"])
+@triton.jit(do_not_specialize=["R", "S", "NE", "V", "eps"])
 def _k_final_norm(
     x_ptr,
     y_ptr,
     fw_ptr,
     out_ptr,
+    hlo_ptr,
+    h0_ptr,
     R,
     S,
     NE,
+    V,
     eps,
     HP: tl.constexpr,
     LANES64: tl.constexpr,
     BM: tl.constexpr,
 ):
     """The decoder tokens of x + y (token NE .. NE + HP - 1 of every sequence of S): out = (x1 * rsqrt(mean(x1^2) + eps)) *
-    final_norm_w in float32, rows ordered (sequence, token)."""
-    i = tl.program_id(0) * BM + tl.arange(0, BM)
+    final_norm_w in float32 (and as bf16 in hlo), rows ordered (sequence, token). BM = HP: one program per sequence, which also
+    writes the mean over the HP tokens (four accumulators added in order, times 1/HP) as bf16 for the first variate of every batch
+    row (h0, the input of the state projection)."""
+    pid = tl.program_id(0)
+    i = pid * BM + tl.arange(0, BM)
     mm = i < R
     xr = (i // HP) * S + NE + (i % HP)
     xp = x_ptr + xr * 384
@@ -705,15 +711,23 @@ def _k_final_norm(
     ss = _sumsq_xy(xp, yp, mm, BM, True, LANES64)
     rstd = tl.rsqrt(ss * 0.0026041667442768812 + eps)
     c = tl.arange(0, 128)
+    ridx = tl.arange(0, BM)[:, None]
     for k in range(0, 384, 128):
         off = (k + c)[None, :]
         x1 = _ldxy(xp, yp, mm[:, None], off, True)
         fw = tl.load(fw_ptr + k + c)
+        val = (x1 * rstd[:, None]) * fw[None, :]
+        tl.store(out_ptr + i[:, None] * 384 + off, val, mask=mm[:, None])
         tl.store(
-            out_ptr + i[:, None] * 384 + off,
-            (x1 * rstd[:, None]) * fw[None, :],
-            mask=mm[:, None],
+            hlo_ptr + i[:, None] * 384 + off, val.to(tl.bfloat16), mask=mm[:, None]
         )
+        if pid % V == 0:
+            a0 = 0.0 + tl.sum(tl.where(ridx == 0, val, 0.0), axis=0)
+            a1 = 0.0 + tl.sum(tl.where(ridx == 1, val, 0.0), axis=0)
+            a2 = 0.0 + tl.sum(tl.where(ridx == 2, val, 0.0), axis=0)
+            a3 = 0.0 + tl.sum(tl.where(ridx == 3, val, 0.0), axis=0)
+            mean = (((a0 + a1) + a2) + a3) * 0.25
+            tl.store(h0_ptr + (pid // V) * 384 + k + c, mean.to(tl.bfloat16))
 
 
 class FfnWeights:
@@ -813,8 +827,8 @@ def make_plan(b: int, v: int, n_enc: int, hp: int, device) -> SimpleNamespace:
     p.grid_gprep = (_cdiv(m, 16), 12)
     r_dec = b * v * hp
     p.r_dec = r_dec
-    p.final_norm = _kernel(_k_final_norm, 2, 2, HP=hp, LANES64=r_dec < 16, BM=8)
-    p.grid_final = (_cdiv(r_dec, 8),)
+    p.final_norm = _kernel(_k_final_norm, 2, 2, HP=hp, LANES64=r_dec < 16, BM=hp)
+    p.grid_final = (_cdiv(r_dec, hp),)
     # buffers
     p.xa, p.xb, p.xc = (
         torch.empty((b, v, s, 384), dtype=f32, device=device) for _ in range(3)
@@ -828,6 +842,8 @@ def make_plan(b: int, v: int, n_enc: int, hp: int, device) -> SimpleNamespace:
     p.ph = buf(b * s * 6 * v * 64, dtype=f32)
     p.vfirst = buf(m, 384)
     p.h_dec = buf(r_dec, 384, dtype=f32)
+    p.hlo = buf(r_dec, 384)
+    p.h0lo = buf(b, 384)
     p.q4 = p.qkv[0].view(b * v, s, 6, 64)
     p.k4 = p.qkv[1].view(b * v, s, 6, 64)
     p.v4 = p.qkv[2].view(b * v, s, 6, 64)
@@ -3148,6 +3164,382 @@ def _k_gate(
     tl.store(vmv_ptr + bi * 7 + ld_, (vr & hm & gate).to(tl.int8), mask=ml)
 
 
+@triton.jit
+def _softplus(x):
+    """F.softplus(x) (beta 1, threshold 20) of a float32 tensor."""
+    e = libdevice.exp(x)
+    # libdevice's log1p flushes subnormal arguments (CUDA's returns them): for those log1p(e) = e
+    return tl.where(x > 20.0, x, tl.where(e < 1.17549435e-38, e, libdevice.log1p(e)))
+
+
+@triton.jit
+def _sklansky20(
+    x0,
+    x1,
+    x2,
+    x3,
+    x4,
+    x5,
+    x6,
+    x7,
+    x8,
+    x9,
+    x10,
+    x11,
+    x12,
+    x13,
+    x14,
+    x15,
+    x16,
+    x17,
+    x18,
+    x19,
+):
+    """Inclusive scan of 20 vectors in the association of PyTorch's CUDA cumsum over the last dimension (Sklansky network)."""
+    x1 = x1 + x0
+    x3 = x3 + x2
+    x5 = x5 + x4
+    x7 = x7 + x6
+    x9 = x9 + x8
+    x11 = x11 + x10
+    x13 = x13 + x12
+    x15 = x15 + x14
+    x17 = x17 + x16
+    x19 = x19 + x18
+    x2 = x2 + x1
+    x3 = x3 + x1
+    x6 = x6 + x5
+    x7 = x7 + x5
+    x10 = x10 + x9
+    x11 = x11 + x9
+    x14 = x14 + x13
+    x15 = x15 + x13
+    x18 = x18 + x17
+    x19 = x19 + x17
+    x4 = x4 + x3
+    x5 = x5 + x3
+    x6 = x6 + x3
+    x7 = x7 + x3
+    x12 = x12 + x11
+    x13 = x13 + x11
+    x14 = x14 + x11
+    x15 = x15 + x11
+    x8 = x8 + x7
+    x9 = x9 + x7
+    x10 = x10 + x7
+    x11 = x11 + x7
+    x12 = x12 + x7
+    x13 = x13 + x7
+    x14 = x14 + x7
+    x15 = x15 + x7
+    x16 = x16 + x15
+    x17 = x17 + x15
+    x18 = x18 + x15
+    x19 = x19 + x15
+    return (
+        x0,
+        x1,
+        x2,
+        x3,
+        x4,
+        x5,
+        x6,
+        x7,
+        x8,
+        x9,
+        x10,
+        x11,
+        x12,
+        x13,
+        x14,
+        x15,
+        x16,
+        x17,
+        x18,
+        x19,
+    )
+
+
+@triton.jit(do_not_specialize=["R", "z_ptr", "y_ptr", "dw_ptr", "uw_ptr", "out_ptr"])
+def _k_decode_q(y_ptr, z_ptr, dw_ptr, uw_ptr, out_ptr, R, BR: tl.constexpr):
+    """The 41 monotone quantiles of every (batch, variate, step) from the head output y (rows of 32 steps x 42 bf16 values): the median
+    is sigmoid(a) * z_last + delta, the steps down and up are softplus(logits) * weights summed outwards (the cumsum of PyTorch's CUDA
+    kernel, a Sklansky network, over the reversed series for the lower half). Row i = (b * V + v) * 112 + step."""
+    i = tl.program_id(0) * BR + tl.arange(0, BR)
+    mi = i < R
+    bv = i // 112
+    step = i % 112
+    yrow = (bv * 4 + step // 32) * 1344 + (step % 32) * 42
+    z_last = tl.load(z_ptr + bv, mask=mi, other=0.0)
+    a = tl.load(y_ptr + yrow, mask=mi, other=0.0).to(tl.float32)
+    delta = tl.load(y_ptr + yrow + 1, mask=mi, other=0.0).to(tl.float32)
+    g = tl.div_rn(1.0, 1.0 + libdevice.exp(-a))
+    z_med = g * z_last + delta
+    u0 = _softplus(
+        tl.load(y_ptr + yrow + 22, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 0)
+    u1 = _softplus(
+        tl.load(y_ptr + yrow + 23, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 1)
+    u2 = _softplus(
+        tl.load(y_ptr + yrow + 24, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 2)
+    u3 = _softplus(
+        tl.load(y_ptr + yrow + 25, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 3)
+    u4 = _softplus(
+        tl.load(y_ptr + yrow + 26, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 4)
+    u5 = _softplus(
+        tl.load(y_ptr + yrow + 27, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 5)
+    u6 = _softplus(
+        tl.load(y_ptr + yrow + 28, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 6)
+    u7 = _softplus(
+        tl.load(y_ptr + yrow + 29, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 7)
+    u8 = _softplus(
+        tl.load(y_ptr + yrow + 30, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 8)
+    u9 = _softplus(
+        tl.load(y_ptr + yrow + 31, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 9)
+    u10 = _softplus(
+        tl.load(y_ptr + yrow + 32, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 10)
+    u11 = _softplus(
+        tl.load(y_ptr + yrow + 33, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 11)
+    u12 = _softplus(
+        tl.load(y_ptr + yrow + 34, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 12)
+    u13 = _softplus(
+        tl.load(y_ptr + yrow + 35, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 13)
+    u14 = _softplus(
+        tl.load(y_ptr + yrow + 36, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 14)
+    u15 = _softplus(
+        tl.load(y_ptr + yrow + 37, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 15)
+    u16 = _softplus(
+        tl.load(y_ptr + yrow + 38, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 16)
+    u17 = _softplus(
+        tl.load(y_ptr + yrow + 39, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 17)
+    u18 = _softplus(
+        tl.load(y_ptr + yrow + 40, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 18)
+    u19 = _softplus(
+        tl.load(y_ptr + yrow + 41, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(uw_ptr + 19)
+    (
+        c0,
+        c1,
+        c2,
+        c3,
+        c4,
+        c5,
+        c6,
+        c7,
+        c8,
+        c9,
+        c10,
+        c11,
+        c12,
+        c13,
+        c14,
+        c15,
+        c16,
+        c17,
+        c18,
+        c19,
+    ) = _sklansky20(
+        u0,
+        u1,
+        u2,
+        u3,
+        u4,
+        u5,
+        u6,
+        u7,
+        u8,
+        u9,
+        u10,
+        u11,
+        u12,
+        u13,
+        u14,
+        u15,
+        u16,
+        u17,
+        u18,
+        u19,
+    )
+    d0 = _softplus(
+        tl.load(y_ptr + yrow + 21, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 19)
+    d1 = _softplus(
+        tl.load(y_ptr + yrow + 20, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 18)
+    d2 = _softplus(
+        tl.load(y_ptr + yrow + 19, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 17)
+    d3 = _softplus(
+        tl.load(y_ptr + yrow + 18, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 16)
+    d4 = _softplus(
+        tl.load(y_ptr + yrow + 17, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 15)
+    d5 = _softplus(
+        tl.load(y_ptr + yrow + 16, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 14)
+    d6 = _softplus(
+        tl.load(y_ptr + yrow + 15, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 13)
+    d7 = _softplus(
+        tl.load(y_ptr + yrow + 14, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 12)
+    d8 = _softplus(
+        tl.load(y_ptr + yrow + 13, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 11)
+    d9 = _softplus(
+        tl.load(y_ptr + yrow + 12, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 10)
+    d10 = _softplus(
+        tl.load(y_ptr + yrow + 11, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 9)
+    d11 = _softplus(
+        tl.load(y_ptr + yrow + 10, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 8)
+    d12 = _softplus(
+        tl.load(y_ptr + yrow + 9, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 7)
+    d13 = _softplus(
+        tl.load(y_ptr + yrow + 8, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 6)
+    d14 = _softplus(
+        tl.load(y_ptr + yrow + 7, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 5)
+    d15 = _softplus(
+        tl.load(y_ptr + yrow + 6, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 4)
+    d16 = _softplus(
+        tl.load(y_ptr + yrow + 5, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 3)
+    d17 = _softplus(
+        tl.load(y_ptr + yrow + 4, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 2)
+    d18 = _softplus(
+        tl.load(y_ptr + yrow + 3, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 1)
+    d19 = _softplus(
+        tl.load(y_ptr + yrow + 2, mask=mi, other=0.0).to(tl.float32)
+    ) * tl.load(dw_ptr + 0)
+    (
+        e0,
+        e1,
+        e2,
+        e3,
+        e4,
+        e5,
+        e6,
+        e7,
+        e8,
+        e9,
+        e10,
+        e11,
+        e12,
+        e13,
+        e14,
+        e15,
+        e16,
+        e17,
+        e18,
+        e19,
+    ) = _sklansky20(
+        d0,
+        d1,
+        d2,
+        d3,
+        d4,
+        d5,
+        d6,
+        d7,
+        d8,
+        d9,
+        d10,
+        d11,
+        d12,
+        d13,
+        d14,
+        d15,
+        d16,
+        d17,
+        d18,
+        d19,
+    )
+    o = out_ptr + i * 41
+    tl.store(o + 0, z_med - e19, mask=mi)
+    tl.store(o + 1, z_med - e18, mask=mi)
+    tl.store(o + 2, z_med - e17, mask=mi)
+    tl.store(o + 3, z_med - e16, mask=mi)
+    tl.store(o + 4, z_med - e15, mask=mi)
+    tl.store(o + 5, z_med - e14, mask=mi)
+    tl.store(o + 6, z_med - e13, mask=mi)
+    tl.store(o + 7, z_med - e12, mask=mi)
+    tl.store(o + 8, z_med - e11, mask=mi)
+    tl.store(o + 9, z_med - e10, mask=mi)
+    tl.store(o + 10, z_med - e9, mask=mi)
+    tl.store(o + 11, z_med - e8, mask=mi)
+    tl.store(o + 12, z_med - e7, mask=mi)
+    tl.store(o + 13, z_med - e6, mask=mi)
+    tl.store(o + 14, z_med - e5, mask=mi)
+    tl.store(o + 15, z_med - e4, mask=mi)
+    tl.store(o + 16, z_med - e3, mask=mi)
+    tl.store(o + 17, z_med - e2, mask=mi)
+    tl.store(o + 18, z_med - e1, mask=mi)
+    tl.store(o + 19, z_med - e0, mask=mi)
+    tl.store(o + 20, z_med, mask=mi)
+    tl.store(o + 21, z_med + c0, mask=mi)
+    tl.store(o + 22, z_med + c1, mask=mi)
+    tl.store(o + 23, z_med + c2, mask=mi)
+    tl.store(o + 24, z_med + c3, mask=mi)
+    tl.store(o + 25, z_med + c4, mask=mi)
+    tl.store(o + 26, z_med + c5, mask=mi)
+    tl.store(o + 27, z_med + c6, mask=mi)
+    tl.store(o + 28, z_med + c7, mask=mi)
+    tl.store(o + 29, z_med + c8, mask=mi)
+    tl.store(o + 30, z_med + c9, mask=mi)
+    tl.store(o + 31, z_med + c10, mask=mi)
+    tl.store(o + 32, z_med + c11, mask=mi)
+    tl.store(o + 33, z_med + c12, mask=mi)
+    tl.store(o + 34, z_med + c13, mask=mi)
+    tl.store(o + 35, z_med + c14, mask=mi)
+    tl.store(o + 36, z_med + c15, mask=mi)
+    tl.store(o + 37, z_med + c16, mask=mi)
+    tl.store(o + 38, z_med + c17, mask=mi)
+    tl.store(o + 39, z_med + c18, mask=mi)
+    tl.store(o + 40, z_med + c19, mask=mi)
+
+
+def decode_forward(model, hlo, z_last, b: int, v: int):
+    """`BasinTiny._decode_asinh_quantiles`: the 41 monotone quantiles (B, V, 112, 41) of the base forecast from the final-normed decoder
+    tokens hlo (B * V * 4, 384) bf16 and the last z value (B, V, 1)."""
+    head = model.head
+    y = F.linear(F.silu(F.linear(hlo, head.w1, head.b1)), head.w2, head.b2) + F.linear(
+        hlo, head.ws, head.bs
+    )
+    out = torch.empty((b, v, 112, 41), dtype=torch.float32, device=hlo.device)
+    n = b * v * 112
+    _kernel(_k_decode_q, 4, 2, BR=128)(
+        (_cdiv(n, 128),), y, z_last, model.down_w, model.up_w, out, n
+    )
+    return out
+
+
 class FusedHead(pt.SurgicalCopyTrend):
     """The copy/trend head with the stages that have Triton kernels replaced one by one (the other stages and the order of
     the stages are the PyTorch code)."""
@@ -3221,11 +3613,13 @@ class FusedHead(pt.SurgicalCopyTrend):
         valid_j_f: torch.Tensor
         | None = None,  # (B, V, V) float32, cached by the caller
         final: bool = False,
+        h0_lo: torch.Tensor
+        | None = None,  # (B, D) bf16: the pooled state of the target variate, in place of h_origin (then None)
     ) -> torch.Tensor:
         """Inference only: the fused forecast is computed for the target variate (the others keep the base forecast). With `final` the
         result is the model's output, the nine reported quantiles of every variate (B, V, 112, 9) after the decode and cummax."""
         b, v, steps = x_ctx.shape
-        device = h_origin.device
+        device = base_z_q.device
         if not self._triton_ok(steps, device) or v < 2:
             return self._pure_forward(
                 h_origin,
@@ -3397,9 +3791,9 @@ class FusedHead(pt.SurgicalCopyTrend):
         tr_paths, tr_conf, valid_tr = self._compute_unchoked_trends(xw, ow, alw, asw)
 
         # softmax convex mixture of the candidates in asinh space
-        state = F.linear(
-            h_origin[:, :1].reshape(rows, -1).float().to(ld), self.w_state, self.b_state
-        )
+        if h0_lo is None:
+            h0_lo = h_origin[:, :1].reshape(rows, -1).float().to(ld)
+        state = F.linear(h0_lo, self.w_state, self.b_state)
         feats = torch.empty((rows, leads, 332), dtype=ld, device=device)
         d_all = torch.empty((rows, leads, 9, p), dtype=torch.float32, device=device)
         base_q = base_z_q if base_z_q.stride(-1) == 1 else base_z_q.contiguous()
@@ -3734,12 +4128,14 @@ class BasinTinyTriton(pt.BasinTiny):
             y,
             self.final_w,
             plan_t.h_dec,
+            plan_t.hlo,
+            plan_t.h0lo,
             plan_t.r_dec,
             s,
             n_enc,
+            v,
             self.final_norm.eps,
         )
-        h_dec = plan_t.h_dec.view(b, v, 1, hp, cfg.d_model)
 
         anc_loc = st["p_loc"][:, :, -1:]
         anc_scale = st["p_scale"][:, :, -1:]
@@ -3749,14 +4145,20 @@ class BasinTinyTriton(pt.BasinTiny):
         ).float()
 
         self._mark("final norm")
-        base_z_last = self._decode_asinh_quantiles(h_dec, z_last)[:, :, -1]
+        last_s_steps = n_enc * cfg.patch_size
+        if self.surgical_copy._triton_ok(last_s_steps, device):  # (v > 1 here)
+            base_z_last = decode_forward(self, plan_t.hlo, z_last, b, v)
+            h_origin, h0_lo = None, plan_t.h0lo
+        else:
+            h_dec = plan_t.h_dec.view(b, v, 1, hp, cfg.d_model)
+            base_z_last = self._decode_asinh_quantiles(h_dec, z_last)[:, :, -1]
+            h_origin, h0_lo = h_dec[:, :, -1].mean(dim=2), None
         self._mark("decode")
         loc_last = anc_loc[:, :, -1]
         scale_last = anc_scale[:, :, -1]
-        last_s_steps = n_enc * cfg.patch_size
 
         out = self.surgical_copy.forward(
-            h_dec[:, :, -1].mean(dim=2),
+            h_origin,
             base_z_last,
             st["x_padded"][..., :last_s_steps],
             st["obs_padded"][..., :last_s_steps],
@@ -3765,6 +4167,7 @@ class BasinTinyTriton(pt.BasinTiny):
             stat.var_mask,
             stat.valid_j_f,
             final=True,
+            h0_lo=h0_lo,
         )
         self._mark("copy/trend head")
         return out
