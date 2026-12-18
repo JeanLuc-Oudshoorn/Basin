@@ -112,7 +112,8 @@ the one before it, so the figures are not additive: their product is about 0.62,
 ## Verification: the forecasts do not change
 
 Rule for every commit: the forecast stays **bit-identical** to the research code (`src/15_basin_tiny`) on the GPU (bf16
-autocast, WSL2) and on the CPU (fp32, 6 threads: CPU results depend on the thread count, so parity is defined at 6 threads;
+autocast, WSL2) and on the CPU (fp32; the research code's own CPU output depends on the number of threads, so the module is
+compared with the research code at the same thread count, 6 for the full runs, and also checked at 4 and 12 threads;
 +0.0 and -0.0 count as equal in the comparisons).
 
 | Check | What | Result |
@@ -167,8 +168,8 @@ python src/16_basin_tiny_kernels/kernel_inventory.py --device cuda --length 256 
 * Numbers are for this machine: RTX 5070 in WSL2 (torch 2.12.0+cu130), Ryzen 5 7600X3D on Windows 11 (torch 2.12.0+cpu).
   GPU latency in eager PyTorch is dominated by the CPU's ability to launch kernels, so it depends on the CPU, the driver
   stack (WSL2 launches are slower than native Linux) and the torch version.
-* Bit-identity is with the research code run under the same torch/CUDA build and thread count; other builds can pick other
-  library kernels. Re-create the stored outputs (`make_oracle.py`) after upgrading torch or CUDA.
+* Bit-identity is with the research code run under the same torch/CUDA build and (on CPU) the same thread count; other
+  builds can pick other library kernels. Re-create the stored outputs (`make_oracle.py`) after upgrading torch or CUDA.
 * Not thread safe (reusable staging buffers and per-shape caches): one model object per thread.
 * The medians are for steady state. Start-up on the GPU: the model loads in 2.3 s and the first forecast of a process takes about
   3 s (CUDA context, cuBLAS, kernel loading); a history length not seen before costs 1 to 4 ms extra for the shape-only constants

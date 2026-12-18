@@ -52,7 +52,8 @@ Contexts longer than 128 steps need one model call; shorter ones need three, so 
 ## Rules
 
 * Every committed change keeps the forecasts bit-identical to the original on GPU (bf16 autocast, WSL) and on CPU
-  (float32, 6 threads: CPU results depend on the thread count, so parity is defined at 6 threads).
+  (float32; the original's CPU output depends on the thread count, so the stored outputs and the full runs use 6 threads;
+  the module also matches the original at 4 and 12 threads when both run at the same count).
 * Eager PyTorch only: no `torch.compile`, no CUDA graphs, no Triton or CUDA extensions (those are later stages).
 * **Elementwise operations can be merged, fused and shared freely. Sums, scans (`cumsum`), softmax and matrix products must keep the
   research code's tensor shapes, batch sizes and memory layout**: PyTorch picks the order of the additions from them (rows
