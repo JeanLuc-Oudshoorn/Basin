@@ -261,7 +261,79 @@ def test_gattn(args):
     return bad_calls == 0
 
 
+def test_lsum(args):
+    """The exact-order row sum against torch.sum for the configurations the kernels use (the kernel sums two rows of a
+    tensor that has `outputs` rows, so that torch picks the lane count of that many outputs)."""
+    import triton.language as tl
+
+    device = torch.device("cuda")
+    pure, tri, model = setup(device)
+    bad, total = [], 0
+    for dtype in (torch.float32, torch.float64):
+        for n in (
+            4,
+            8,
+            16,
+            20,
+            32,
+            40,
+            56,
+            64,
+            96,
+            100,
+            112,
+            124,
+            128,
+            132,
+            160,
+            192,
+            224,
+            256,
+            384,
+            512,
+            1024,
+            2048,
+        ):
+            for outputs in (2, 3, 4, 6, 8, 12, 16, 24, 48, 100):
+                vec, lanes, chunks = tri.reduce_config(n, outputs)
+                k_pad = 1
+                while k_pad < chunks:
+                    k_pad *= 2
+                width = k_pad * lanes * (4 if vec else 1)
+                x = (
+                    torch.randn(outputs, n, dtype=torch.float64)
+                    * 10.0 ** torch.randint(-2, 3, (outputs, 1))
+                ).to(dtype)
+                ref = x.to(device).sum(-1)[:2]
+                xp = torch.zeros(2, width, dtype=dtype)
+                xp[:, :n] = x[:2]
+                got = torch.empty(2, dtype=dtype, device=device)
+                tri._lsum_test_kernel[(1,)](
+                    xp.to(device),
+                    got,
+                    R=2,
+                    K=k_pad,
+                    L=lanes,
+                    VEC=vec,
+                    N=width,
+                    DT=tl.float32 if dtype == torch.float32 else tl.float64,
+                    enable_fp_fusion=False,
+                    num_warps=8,
+                )
+                nb, _ = bits_equal(got, ref)
+                total += 1
+                if nb:
+                    bad.append((str(dtype)[6:], n, outputs, vec, lanes, k_pad))
+    print(
+        f"lsum: {total - len(bad)} of {total} (dtype, row length, outputs) cases bit-identical"
+    )
+    for b in bad[:20]:
+        print("  differs:", b)
+    return not bad
+
+
 TESTS = {
+    "lsum": test_lsum,
     "ffn": test_ffn,
     "ffn_stages": test_ffn_stages,
     "tattn": test_tattn,

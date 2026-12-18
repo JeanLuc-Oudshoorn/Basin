@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import math
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -155,6 +156,115 @@ def _rstd384(ptr_rows, mask_rows, eps, BM: tl.constexpr, LANES64: tl.constexpr =
         s = _sumsq384(ptr_rows, mask_rows, BM)
     # 0.0026041667442768812 is float32(1/384), the factor torch's `mean` multiplies the sum with
     return tl.rsqrt(s * 0.0026041667442768812 + eps)
+
+
+def reduce_config(n: int, outputs: int) -> tuple[bool, int, int]:
+    """(vectorised, lanes, chunks) of torch's CUDA `sum(-1)` over `outputs` contiguous rows of n values with n a multiple of 4
+    (or < 128): the lane count and the number of vectors (or values) each lane adds up. Derived from ReduceConfig in
+    ATen/native/cuda/Reduce.cuh and checked against the real kernel for rows of 4 to 2052 values and 1 to 100 outputs
+    (emu_sum.py): rows of 128 or more values are read as vectors of 4, the block is up to 512 threads wide, ... see the test."""
+
+    def last_pow2(v: int) -> int:
+        p = 1
+        while p * 2 <= v:
+            p *= 2
+        return p
+
+    vec = n >= 128
+    dim0 = n // 4 if vec else n
+    d0 = last_pow2(dim0) if dim0 < 512 else 512
+    d1 = last_pow2(outputs) if outputs < 512 else 512
+    bw = min(d0, 32)
+    bh = min(d1, 512 // bw)
+    bw = min(d0, 512 // bh)
+    count = dim0
+    chunks = -(-count // bw)
+    return vec, bw, chunks
+
+
+@triton.jit
+def _pick(x, axis: tl.constexpr, idx: tl.constexpr, size: tl.constexpr):
+    """x[..., idx, ...] along `axis` as a masked sum (the other entries add exact zeros)."""
+    if axis == 1:
+        sel = tl.arange(0, size)[None, :, None]
+    elif axis == 2:
+        sel = tl.arange(0, size)[None, None, :]
+    return tl.sum(tl.where(sel == idx, x, 0.0), axis=axis)
+
+
+@triton.jit
+def _lsum(x, R: tl.constexpr, K: tl.constexpr, L: tl.constexpr, VEC: tl.constexpr):
+    """Sum over the last axis of x [R, K * L * (4 if VEC else 1)] in the order of torch's CUDA reduce kernel for a
+    configuration (VEC, L lanes, K chunks per lane) = `reduce_config`: the values are dealt to L lanes (VEC: in vectors of 4,
+    chunk k of lane t holding vector k * L + t; otherwise value k * L + t), a lane adds its chunks up in four interleaved
+    accumulators (VEC: one per vector element, otherwise chunk k to accumulator k % 4), the accumulators are added in order,
+    and the lanes are combined from the far end (lane t + L/2, then L/4, ... 1). Zero-padded entries add exact zeros."""
+    if VEC:
+        x4 = tl.reshape(x, [R, K, L, 4])
+        if K == 1:
+            acc = tl.reshape(x4, [R, L, 4])
+        else:
+            acc = _pick4(x4, 0, K)
+            for k in tl.static_range(1, K):
+                acc = acc + _pick4(x4, k, K)
+        v = _pick(acc, 2, 0, 4)
+        v = v + _pick(acc, 2, 1, 4)
+        v = v + _pick(acc, 2, 2, 4)
+        v = v + _pick(acc, 2, 3, 4)
+    else:
+        x3 = tl.reshape(x, [R, K, L])
+        if K == 1:
+            v = tl.reshape(x3, [R, L])
+        else:
+            a0 = _pick(x3, 1, 0, K)
+            if K > 1:
+                a1 = _pick(x3, 1, 1, K)
+            if K > 2:
+                a2 = _pick(x3, 1, 2, K)
+            if K > 3:
+                a3 = _pick(x3, 1, 3, K)
+            for k in tl.static_range(4, K):
+                if k % 4 == 0:
+                    a0 = a0 + _pick(x3, 1, k, K)
+                elif k % 4 == 1:
+                    a1 = a1 + _pick(x3, 1, k, K)
+                elif k % 4 == 2:
+                    a2 = a2 + _pick(x3, 1, k, K)
+                else:
+                    a3 = a3 + _pick(x3, 1, k, K)
+            v = a0 + a1
+            if K > 2:
+                v = v + a2
+            if K > 3:
+                v = v + a3
+    if L >= 512:
+        v = tl.sum(tl.reshape(v, [R, 2, L // 2]), axis=1)
+    if L >= 256:
+        v = tl.sum(tl.reshape(v, [R, 2, 128]), axis=1)
+    if L >= 128:
+        v = tl.sum(tl.reshape(v, [R, 2, 64]), axis=1)
+    if L >= 64:
+        v = tl.sum(tl.reshape(v, [R, 2, 32]), axis=1)
+    if L >= 32:
+        v = tl.sum(tl.reshape(v, [R, 2, 16]), axis=1)
+    if L >= 16:
+        v = tl.sum(tl.reshape(v, [R, 2, 8]), axis=1)
+    if L >= 8:
+        v = tl.sum(tl.reshape(v, [R, 2, 4]), axis=1)
+    if L >= 4:
+        v = tl.sum(tl.reshape(v, [R, 2, 2]), axis=1)
+    if L >= 2:
+        v = tl.sum(v, axis=1)
+    else:
+        v = tl.reshape(v, [R])
+    return v
+
+
+@triton.jit
+def _pick4(x4, k: tl.constexpr, size: tl.constexpr):
+    """x4[:, k] of a [R, K, L, 4] tensor (a masked sum over the chunk axis)."""
+    sel = tl.arange(0, size)[None, :, None, None]
+    return tl.sum(tl.where(sel == k, x4, 0.0), axis=1)
 
 
 @triton.jit
@@ -689,6 +799,11 @@ class BasinTinyTriton(pt.BasinTiny):
     a single variate, very small or very large batches) run the code of the pure PyTorch version."""
 
     MAX_ROWS = 1024  # rows of a projection (rows x tokens) the matrix-product kernels were compared with cuBLAS for
+    marks = None  # a list: forward appends (label, time) at the stage boundaries (for the CPU-time breakdown of profile_triton.py)
+
+    def _mark(self, label: str):
+        if self.marks is not None:
+            self.marks.append((label, time.perf_counter()))
 
     def prepare(self, device: torch.device, use_bf16: bool = True):
         super().prepare(device, use_bf16)
@@ -722,7 +837,9 @@ class BasinTinyTriton(pt.BasinTiny):
         device = context.device
         hp = self.n_out_patches
 
+        self._mark("start")
         st = self._compute_causal_patch_features(context)
+        self._mark("features")
         n_enc = st["n_enc"]
         s = n_enc + hp
         if not self._tri_ok(b, v, s):
@@ -761,6 +878,7 @@ class BasinTinyTriton(pt.BasinTiny):
                 vmask=stat.gbias,
             )
 
+        self._mark("embed and masks")
         cos = plan.cos.view(s, 32)
         sin = plan.sin.view(s, 32)
         bias = self._sdpa_bias(time_bias, rows, s)
@@ -779,6 +897,7 @@ class BasinTinyTriton(pt.BasinTiny):
                 b, v, s, cfg.d_model
             )
 
+        self._mark("layers")
         xd = x[:, :, n_enc:, :]
         h_dec = (
             xd
@@ -793,7 +912,9 @@ class BasinTinyTriton(pt.BasinTiny):
             ((anc_last - anc_loc) / anc_scale.clamp_min(1e-12)).clamp(-1e5, 1e5)
         ).float()
 
+        self._mark("final norm")
         base_z_last = self._decode_asinh_quantiles(h_dec, z_last)[:, :, -1]
+        self._mark("decode")
         loc_last = anc_loc[:, :, -1]
         scale_last = anc_scale[:, :, -1]
         last_s_steps = n_enc * cfg.patch_size
@@ -808,8 +929,11 @@ class BasinTinyTriton(pt.BasinTiny):
             stat.var_mask,
             stat.valid_j_f,
         )
+        self._mark("copy/trend head")
         q9 = self._invert_asinh(fused_z_last[..., 4:37:4], loc_last, scale_last)
-        return q9.cummax(dim=-1).values
+        out = q9.cummax(dim=-1).values
+        self._mark("sinh decode")
+        return out
 
 
 def load_model(ckpt_path, device: torch.device) -> BasinTinyTriton:
@@ -821,3 +945,21 @@ def load_model(ckpt_path, device: torch.device) -> BasinTinyTriton:
     model.eval()
     model.prepare(device)
     return model
+
+
+@triton.jit
+def _lsum_test_kernel(
+    x_ptr,
+    out_ptr,
+    R: tl.constexpr,
+    K: tl.constexpr,
+    L: tl.constexpr,
+    VEC: tl.constexpr,
+    N: tl.constexpr,
+    DT: tl.constexpr,
+):
+    """Test kernel of `_lsum`: row sums of a zero-padded [R, N] matrix."""
+    r = tl.arange(0, R)
+    c = tl.arange(0, N)
+    x = tl.load(x_ptr + r[:, None] * N + c[None, :])
+    tl.store(out_ptr + r, _lsum(x, R, K, L, VEC))
