@@ -9,19 +9,19 @@ not cover and for batches it runs the code of the Triton or pure version.
 
 ## Result
 
-Median latency of one forecast on the GPU (120 real requests, 15 interleaved passes, commit `a5859b1`): **1.50 ms** against 3.40 ms for the Triton version (**2.3 times
-faster**; the median of the per-request ratios is 0.350) and 21.25 ms for the pure PyTorch version (**14 times faster**; per-request ratio 0.051); the research code the work started from took
-33.4 ms (22 times). Mean 34.17 -> 5.16 -> 1.56 ms (pure, Triton, full custom), 95th percentile 62.3 -> 10.0 -> 2.25 ms, fastest request 0.96 ms. The forecasts are bit for bit those of the research code.
+Median latency of one forecast on the GPU (120 real requests, 15 interleaved passes, commit `f14158f`): **1.47 ms** against 3.41 ms for the Triton version (**2.3 times
+faster**; the median of the per-request ratios is 0.343) and 21.66 ms for the pure PyTorch version (**15 times faster**; per-request ratio 0.048); the research code the work started from took
+33.4 ms (23 times). Mean 35.16 -> 5.11 -> 1.55 ms (pure, Triton, full custom), 95th percentile 64.7 -> 10.1 -> 2.26 ms, fastest request 0.93 ms. The forecasts are bit for bit those of the research code.
 
 | History (steps) | 64 | 128 | 256 | 512 | 1,024 | 2,048 |
 |---|---|---|---|---|---|---|
-| Pure PyTorch, median ms | 59.4 | 60.3 | 20.2 | 20.4 | 20.4 | 20.5 |
-| Triton, median ms | 8.6 | 8.7 | 2.8 | 2.9 | 3.1 | 3.3 |
-| **Full custom**, median ms | **2.0** | **2.1** | **1.0** | **1.1** | **1.3** | **1.8** |
+| Pure PyTorch, median ms | 61.6 | 62.3 | 20.8 | 21.1 | 21.0 | 21.1 |
+| Triton, median ms | 8.6 | 8.7 | 2.8 | 2.9 | 3.0 | 3.4 |
+| **Full custom**, median ms | **1.9** | **2.0** | **1.0** | **1.1** | **1.2** | **1.8** |
 
-Fixed single-request probes: 128 steps 2.10 ms, 256 steps 0.99 ms, 1,024 steps 1.30 ms. Histories of 128 steps or fewer take three model calls (the 2x upsampled passes of
-the scoring recipe), the others one. The first request of a shape runs eagerly and records its graph (median 76 ms for the 35 shapes of the benchmark set, 1.6 s for the very first one, which compiles
-the kernels); the 35 graphs hold 556 MiB of GPU memory on top of the 190 MiB of the model; dropping them takes 15 ms (`graph_cost.py`).
+Fixed single-request probes: 128 steps 2.06 ms, 256 steps 0.97 ms, 1,024 steps 1.28 ms. Histories of 128 steps or fewer take three model calls (the 2x upsampled passes of
+the scoring recipe), the others one. The first request of a shape runs eagerly and records its graph (median 71 ms for the 35 shapes of the benchmark set, 1.4 s for the very first one, which compiles
+the kernels); the 35 graphs hold 556 MiB of GPU memory on top of the 190 MiB of the model; dropping them takes 14 ms (`graph_cost.py`).
 
 ## How a request runs
 
@@ -33,7 +33,8 @@ the kernels); the 35 graphs hold 556 MiB of GPU memory on top of the 190 MiB of 
    self-check of the shape against the pure forward), then recorded with `torch.cuda.graph` on a side stream, and one replay is compared bit for bit with the eager run of the
    same request. A shape the Triton kernels do not cover, a failed capture, a capture during which a cache grew, or a replay that differs: that key runs eagerly (the
    Triton version) from then on. The forecast of the first request is the eager one.
-3. **Later requests**: the host writes the mirror pair into a page-locked buffer (6 us), launches the graph (17 us) and waits; the result is in a second page-locked buffer.
+3. **Later requests**: the host writes the mirror pair into a page-locked buffer (6 us), launches the graph (20 us), forms the two bounds of the guard from the history while the GPU works (25 us that
+   used to come after the wait) and waits; the result is in a second page-locked buffer and is clamped straight from it.
 4. **What the graph contains**: the upload, every kernel of the Triton forward, the end of the request, the download; for a three-call request all three model calls and
    the glue between them. About 200 kernel nodes for a one-call request, 600 for a three-call one.
 5. **What runs at the same time inside the graph**: (a) the part of the copy/trend head that needs the history only (z-space, coupling of the variates, pattern lookup, read-outs,
@@ -69,6 +70,8 @@ A graph records the addresses of every buffer its kernels touch. What that took 
 | 3 | `f048fa1` | start-up test of zero copy, staging path as fallback | none |
 | 4 | `a323f80` | `graph_timeline.py`, switch of the call overlap | none |
 | 5 | `a5859b1` | the head forks after the embedding and is recorded after the layers; in a three-call request the chain of the second and third call is recorded first | 1,024 steps: replay 1,466 -> 1,162 us; median of the protocol 1.79 -> 1.49 ms (1,024 steps 1.5 -> 1.2, 2,048 steps 2.1 -> 1.8) |
+| 6 | `74293d8` | the bounds of the guard are formed on the host while the GPU runs; the result is clamped straight from the page-locked buffer (no copy) | one request at 256 steps 990 -> 970 us; protocol -1.3% |
+| 7 | `f14158f` | the features stage: `_k_f2` over a grid (row, block of 64 positions) instead of one program per row, `_k_f1` with a block that fits the series | `_k_f2` 13 to 25 us -> 2.5 to 10, `_k_f1` 5.9 -> 1.6 to 3.7 us; protocol -1.7% |
 
 Effect of the two kinds of concurrency on a three-call request of 64 steps (GPU time of a replay): everything in sequence 3,016 us, head beside the layers 2,547 us, plus the first call
 beside the other two 1,790 us.
@@ -88,6 +91,15 @@ beside the other two 1,790 us.
   overlap at all (the sum of the kernel durations equalled the busy time) and its embedding started at 438 us: the first node of the embedding's cuBLAS call (a memset of a split-K workspace, for some shapes) sat
   behind 330 us of head kernels. Forking the head after the embedding, and recording it after the layers, gave 1,466 -> 1,162 us. Moving the fork to after the first, second or fourth block changed
   nothing (+-2%). `graph_timeline.py` and the scan of all 36 shapes show this kind of thing at once.
+* **The GPU's clock runs 4 to 5% slow against the host's.** A graph with a stamp kernel (`%globaltimer`) before and after a busy kernel: 125.6 us on the GPU clock, 130.8 to 131.9 us on the host clock, and
+  the same ratio at 15 us (`clock_check.py`). Every time taken from events or from the profiler in this log is 4 to 5% below the wall time; the latencies of the protocol are host times and are not affected.
+* **The idle gap in the timeline of one replay is an artifact of the profiler.** Every one-call shape showed one gap of 23 to 110 us at about 90 us into the replay; it changed from run to run (27, 85, 5 us) and
+  with the position of the fork, while the time of back-to-back replays did not change at all, and the final timelines even charged 156 us to the float64 `asinh` of the features (18 us everywhere else). A graph
+  has no hidden stall; a single timeline is good for the order and the durations of the kernels, not for the gaps.
+* **Where the host's time goes** (256 steps, three covariates; flag kernels at the start and the end of the graph write a stamp to pinned memory behind a system-scope fence, the host spins on them): the launch call
+  returns after 19 us, the host sees the start 31 us after the call began (the GPU needs 12 us more), the end 912 us after the start was seen (869 us on the GPU clock), and `synchronize()` returns 15 us after that.
+  Spinning on the output buffer instead of waiting (the output poisoned before the launch, read by the host until no poison is left), with or without a fence or write-through stores in the finish kernel, saw
+  the result at most 5 us before `synchronize()` returned: not worth a busy-waiting host.
 * **Crashed runs leave 1 to 3 GB core dumps** in `%TEMP%\wsl-crashes` on C: (`ulimit -c 0` does not stop them): C: filled up twice and cut off the tool output. The folder is now a junction to drive D.
 
 ## Where the time goes
@@ -96,13 +108,13 @@ A replay of a 256-step request with three covariates (about 930 us, GPU busy 912
 
 | Part | us | Kernels |
 |---|---|---|
-| features (float64 statistics of the history) | 64 | `_k_f1` 6.5, `_k_f2` 16, `_k_f3` 14, float64 `asinh` 18, three scans of 2.5 each |
+| features (float64 statistics of the history) | 64, since commit 7 about 50 | `_k_f1` 6.5 -> 3, `_k_f2` 16 -> 2, `_k_f3` 14, float64 `asinh` 18, three scans of 2.5 each |
 | embedding MLPs of patches and origin | 43 | cuBLAS k8 products (5 to 8 each), the head's z-space and coupling beside them |
 | 12 blocks | about 750 | out-projection + residual + norm 18 x 15, attention 18 x 5.7, `qkvg` 12 x 6.7, up 8.5, down 6.4, `_k_phase_u` 12 |
 | tail (final norm, decode, state, mixer, mix, decode, finish) | 75 | `_k_mix` 14, `_k_decode` 12, `_k_lin_pair` 8, `_k_decode_q` 8 |
 
-The host adds about 60 us: fill 6, launch 17, the wait for the first kernel and the end about 50, copy out 4, the guard in numpy 25.
-At 2,048 steps the layers are throughput bound (the matrix kernels reach about 70% of the peak of `mma.sync`), little is left there.
+The host adds about 100 us (about 80 since commit 6): fill 6 (15 for a three-call request), launch 20, 12 until the first kernel starts, 15 from the end to the return of the wait, the guard in numpy 25
+(now hidden behind the GPU) and the copy out 4 (gone). At 2,048 steps the layers are throughput bound (the matrix kernels reach about 70% of the peak of `mma.sync`), little is left there.
 
 ## Tried and rejected
 
@@ -117,30 +129,37 @@ At 2,048 steps the layers are throughput bound (the matrix kernels reach about 7
   (the same norm sums when 16 or more encoder rows), but the fused kernel takes 36 us where the two kernels take 12.9 + 9.4 = 22.3 us (and 197 us for 680 rows): cutting the slices of 32 columns out of
   registers and 12 float32 `dot`s in the epilogue cost far more than the kernel it removes.
 * **Stream priorities** (main chain high, head low): 0.3%. **Fork of the head after block 0, 1 or 3** instead of after the embedding: within 2% either way.
+* **`_k_phase_u` as an explicit chain of fused multiply-adds per (row, head)** (384 `fma` with the loads inside, instead of 12 float32 `tl.dot`s): bit-identical for eight shapes, all six slice counts
+  and four magnitudes of the data, but 18.6 to 20.6 us against 7.5 to 10.8 us. Other warp and stage counts for the existing kernel: none is faster than 4 warps.
+* **`_k_decode`** (float64 `sinh` of nine columns per row, 12 us): other block sizes and warp counts change nothing (12.0 us for 1 to 4 warps and 16 to 128 rows per program), issuing all loads first
+  saves 1.2 us. The nine `sinh` run one after the other in every thread; only a layout with one column per lane and a scan for the running maximum would help (at best about 5 us).
+* **`_k_f3` with fewer patches per program** (the features' float64 kernel, 14 us): the time of a program is the same (about 12 us) for any number of patches, so more programs only add waves (87 us for one
+  patch per program at 2,048 steps). Replacing the float64 `asinh` of ATen (18 us, bound by the few float64 units) needs a libdevice `asinh` that gives the CUDA library's bits: not tried.
 * **A graph per request length** instead of per patch count: 120 graphs for the benchmark set instead of about 40; kept only for the three-call requests, whose glue depends on the length.
 
-## What is left (estimates for a 256-step request, 924 us)
+## What is left (estimates for a 256-step request, about 860 us on the GPU clock)
 
 | Idea | Gain | Cost |
 |---|---|---|
-| `_k_f1`, `_k_f2`, `_k_f3` over more programs (float64 kernels with 8 programs each) | about 20 us | low |
-| `_k_mix`, `_k_decode` over more programs | about 20 us | low |
-| the guard (numpy, 25 us) on the GPU | about 20 us | medium (the sign of zero in min and max) |
+| the glue between the model calls of a short history (about 10 small ATen kernels between the second and the third call, 8 after the third; elementwise float32) as two kernels | about 20 us for requests of 128 steps or fewer | low |
+| `_k_mix` with its loads issued first, `_k_decode` with one column per lane | about 10 us | medium |
+| the float64 `asinh` and `_k_f3` of the features (32 us, bound by the float64 units) | about 10 us | medium (the bits of `asinh`) |
+| the embedding MLPs (11 cuBLAS kernels, 31 us) as three Triton kernels in the order of cuBLAS | about 19 us | high (split-K orders) |
 | the attention of PyTorch's memory-efficient kernel (`fmha_cutlassF`) in Triton, fused with the gate, the out-projection and the norm | 80 to 110 us | high (the numerics of the CUTLASS kernel have to be reproduced) |
 | a persistent kernel for the layers | up to 300 us | very high |
 
 ## Verification
 
-Rule for every commit: the forecast stays bit-identical to the research code on the GPU. The campaign on the final commit (`a5859b1`, logs in `results/basin_tiny_kernels/full_campaign_final*.log`):
+Rule for every commit: the forecast stays bit-identical to the research code on the GPU. The campaign on the final commit (`f14158f`, logs in `results/basin_tiny_kernels/full_campaign_final2*.log`):
 
 | Check | What | Result |
 |---|---|---|
 | `full_eval.py --module` | every NASA forecast (4,985) and every validation forecast (3,058), research code against the full custom version, one request at a time | 4,985 of 4,985 and 3,058 of 3,058 identical (nMASE 0.744815, nCRPS 0.667172 from both) |
 | `parity.py --batched` | 260 requests and 64 batched calls against stored outputs of the research code | 260/260 and 64/64 identical |
-| `fuzz.py` | whole-model random requests (2 to 2,600 steps, 0 to 7 covariates, gaps, batches, masks), seeds 401 to 405 (and 411, 421, 306, 307 on commits before) | 3,000 of 3,000 identical on the final commit |
+| `fuzz.py` | whole-model random requests (2 to 2,600 steps, 0 to 7 covariates, gaps, batches, masks), seeds 401 to 405 (and 411, 421, 431, 432 and others on commits before) | 3,000 of 3,000 identical on the final commit |
 | request sequences of `fuzz.py` replayed with a loop that stops at the first CUDA error | 4 sequences of 500 requests (seeds 311 to 314) with 64 graphs cached: about 220 graphs captured and 192 dropped per sequence; also seeds 321, 322 | no error |
 | `edge_cases.py` | float64 and strided arrays, 1- and 2-step contexts, all-NaN contexts, infinities, a context over the maximum length | all identical |
-| `full_unit.py` | replays after other shapes were freed, the free GPU memory overwritten with NaN and the plan cache of 3 plans churned (24 of 24); eager requests between replays (36 of 36); graphs dropped and rebuilt; the path without zero copy (14 of 14) | all identical |
+| `full_unit.py` | the guard split in two against `guard_np` (4,000 random and extreme cases); the features stage against that of the Triton module (33 contexts, every tensor); replays after other shapes were freed, the free GPU memory overwritten with NaN and the plan cache of 3 plans churned (24 of 24); eager requests between replays (36 of 36); graphs dropped and rebuilt; the path without zero copy (14 of 14) | all identical |
 | default allocator | parity, `full_unit.py`, fuzz (600), two request sequences, without `expandable_segments` | identical, no error |
 | capture | the first replay of every graph is compared with the eager run of the same request (a graph that differs is not used) | built in |
 
