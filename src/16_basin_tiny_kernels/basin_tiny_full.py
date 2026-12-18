@@ -42,6 +42,7 @@ import basin_tiny_triton as tri  # noqa: E402
 from basin_tiny_triton import (  # noqa: E402
     _cdiv,
     _cfg,
+    _clamp_min,
     _empty,
     _k_calm,
     _k_decode,
@@ -107,6 +108,161 @@ def _k_copy(src_ptr, dst_ptr, N, BLK: tl.constexpr):
     i = tl.program_id(0) * BLK + tl.arange(0, BLK)
     m = i < N
     tl.store(dst_ptr + i, tl.load(src_ptr + i, mask=m), mask=m)
+
+
+@triton.jit(do_not_specialize=["LP"])
+def _k_f2s(
+    cx_ptr,
+    cw_ptr,
+    xd_ptr,
+    obs_ptr,
+    m2_ptr,
+    da_ptr,
+    dc_ptr,
+    LP,
+    BLK: tl.constexpr,
+    BLKC: tl.constexpr,
+):
+    """`basin_tiny_triton._k_f2` over a grid (row, block of BLK positions) instead of one program per row: the work per position is
+    the same, and the running count of valid steps (integers: exact in any order) starts from the count over the positions before
+    the block, which each program forms from the observed flags itself. One program per row ran on one SM, whose float64 units are
+    few: 13 to 25 us against 2.5 to 10 us."""
+    row = tl.program_id(0)
+    s0 = tl.program_id(1) * BLK
+    i = s0 + tl.arange(0, BLK)
+    m = i < LP
+    o = row * LP + i
+    first = i == 0
+    mp = m & (i >= 1)
+    cx = tl.load(cx_ptr + o, mask=m, other=0.0)
+    cw = tl.load(cw_ptr + o, mask=m, other=0.0)
+    cxp = tl.load(cx_ptr + o - 1, mask=mp, other=0.0)
+    cwp = tl.load(cw_ptr + o - 1, mask=mp, other=0.0)
+    xd = tl.load(xd_ptr + o, mask=m, other=0.0)
+    xdp = tl.load(xd_ptr + o - 1, mask=mp, other=0.0)
+    ob = tl.load(obs_ptr + o, mask=m, other=0) != 0
+    obp = (tl.load(obs_ptr + o - 1, mask=mp, other=0) != 0) & mp
+    od = ob.to(tl.float64)
+    means = cx / _clamp_min(cw, 1.0)
+    shifted = tl.where(first, 0.0, cxp / _clamp_min(cwp, 1.0))
+    tl.store(m2_ptr + o, ((xd - shifted) * (xd - means)) * od, mask=m)
+    both = ob & obp
+    both_d = both.to(tl.float64)
+    diffs = tl.where(both, xd - xdp, 0.0)
+    tl.store(da_ptr + o, tl.abs(diffs) * both_d, mask=m)
+    before = tl.sum(tl.zeros((1,), dtype=tl.int32), axis=0)
+    for p0 in range(0, s0, BLKC):
+        j = p0 + tl.arange(0, BLKC)
+        mj = j < s0
+        mjp = mj & (j >= 1)
+        o1 = tl.load(obs_ptr + row * LP + j, mask=mj, other=0) != 0
+        o0 = (tl.load(obs_ptr + row * LP + j - 1, mask=mjp, other=0) != 0) & mjp
+        before = before + tl.sum((o1 & o0 & mj).to(tl.int32), axis=0)
+    tl.store(dc_ptr + o, tl.cumsum(both_d, axis=0) + before.to(tl.float64), mask=m)
+
+
+def features_forward_full(model, context: torch.Tensor) -> dict:
+    """`basin_tiny_triton.features_forward` with the second kernel (`_k_f2s`) spread over several programs per row and the block of the
+    first one fitted to the series; every other line is that function's (full_unit.py features compares the two bit for bit)."""
+    cfg = model.cfg
+    p = cfg.patch_size
+    b, v, l_raw = context.shape
+    dev = context.device
+    max_len = cfg.max_context_patches * p
+    if l_raw > max_len:
+        context = context[..., -max_len:]
+        l_raw = max_len
+    pad = (-l_raw) % p
+    lp = l_raw + pad
+    n = lp // p
+    rows = b * v
+    kc = getattr(model, "_feat_k", None)
+    if kc is None or kc.device != dev:
+        kc = model._feat_k = torch.tensor(
+            [1e-12, 1e5, 1e4, 1.0, 0.0, 5.0, 6.0, 1.0 / 3.0, 0.25, 0.125],
+            dtype=torch.float64,
+            device=dev,
+        )
+    f64 = torch.float64
+    obs = _empty((b, v, lp), dtype=torch.bool, device=dev)
+    xd = _empty((b, v, lp), dtype=f64, device=dev)
+    xo = _empty((b, v, lp), dtype=f64, device=dev)
+    cw = _empty((b, v, lp), dtype=f64, device=dev)
+    lsi = _empty((b, v, lp), dtype=torch.int32, device=dev)
+    obs8 = obs.view(torch.int8)
+    # (a block that fits the series: the scans over the block cost less, the result is exact in any block size)
+    _kernel(tri._k_f1, 4, 2, BLK=min(1024, max(32, triton.next_power_of_2(lp))))(
+        (rows,),
+        context,
+        context.stride(0),
+        context.stride(1),
+        v,
+        l_raw,
+        pad,
+        lp,
+        obs8,
+        xd,
+        xo,
+        cw,
+        lsi,
+    )
+    cx = xo.cumsum(dim=-1)
+    m2in = _empty((b, v, lp), dtype=f64, device=dev)
+    dain = _empty((b, v, lp), dtype=f64, device=dev)
+    dc = _empty((b, v, lp), dtype=f64, device=dev)
+    _kernel(_k_f2s, 2, 2, BLK=64, BLKC=max(32, triton.next_power_of_2(lp)))(
+        (rows, _cdiv(lp, 64)), cx, cw, xd, obs8, m2in, dain, dc, lp
+    )
+    m2 = m2in.cumsum(dim=-1)
+    cda = dain.cumsum(dim=-1)
+    args = _empty((b, v, n, 128), dtype=f64, device=dev)
+    loc = _empty((b, v, n), dtype=f64, device=dev)
+    scale = _empty((b, v, n), dtype=f64, device=dev)
+    last = _empty((b, v, n), dtype=f64, device=dev)
+    fs = _empty((b, v, n, 5), dtype=torch.float32, device=dev)
+    valid = _empty((b, v, n), dtype=torch.bool, device=dev)
+    pb = 8
+    _kernel(tri._k_f3, 4, 2, PB=pb)(
+        (rows, _cdiv(n, pb)),
+        cx,
+        cw,
+        m2,
+        cda,
+        dc,
+        lsi,
+        xd,
+        obs8,
+        kc,
+        args,
+        loc,
+        scale,
+        last,
+        fs,
+        valid.view(torch.int8),
+        lp,
+        n,
+        rows,
+    )
+    az = torch.asinh(args)
+    patches = _empty((b, v, n, 133), dtype=torch.float32, device=dev)
+    patches_lo = _empty((b, v, n, 133), dtype=torch.bfloat16, device=dev)
+    fs_last_lo = _empty((b, v, 1, 5), dtype=torch.bfloat16, device=dev)
+    _kernel(tri._k_f4, 2, 2)(
+        (rows * n,), az, xd, obs8, kc, fs, patches, patches_lo, fs_last_lo, lp, n
+    )
+    return {
+        "patches": patches,
+        "patches_lo": patches_lo,
+        "frame_stats_last_lo": fs_last_lo,
+        "frame_stats": fs,
+        "ctx_valid": valid,
+        "p_loc": loc,
+        "p_scale": scale,
+        "p_last_val": last,
+        "x_padded": xd,
+        "obs_padded": obs,
+        "n_enc": n,
+    }
 
 
 class _HostAlias:
@@ -599,7 +755,9 @@ class BasinTinyFull(tri.BasinTinyTriton):
         # the first Triton launches of a forward that does not go through `_forward_fast` (single-variate requests run the pure
         # forward with the Triton features stage): they have to follow the stream of the caller, not that of a last capture
         tri._STREAM[0] = torch.cuda.current_stream().cuda_stream
-        return super()._compute_causal_patch_features(context)
+        if not self.tri:
+            return super()._compute_causal_patch_features(context)
+        return features_forward_full(self, context)
 
     # -----------------------------------------------------------------------------------------------------
     # filling the page-locked input of a graph

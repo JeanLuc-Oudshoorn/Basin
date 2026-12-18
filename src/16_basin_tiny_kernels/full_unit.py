@@ -1,6 +1,6 @@
 """Tests of the graph layer of `basin_tiny_full.py` (the kernels themselves are those of `basin_tiny_triton.py`, tested there).
 
-    python full_unit.py [stress] [streams] [pool] [copyengine] [guard] [--module basin_tiny_full.py] [--rounds 6]
+    python full_unit.py [stress] [streams] [pool] [copyengine] [features] [guard] [--module basin_tiny_full.py] [--rounds 6]
 
 stress   a graph keeps reading and writing the buffers it was captured with, so nothing it addresses may be freed or reused: with a
          cache of 4 graphs, a cache of 3 plans, eager requests of other shapes between the replays, and the free GPU memory
@@ -9,6 +9,8 @@ streams  eager requests that go through the pure code or the Triton kernels, bet
          disturbed by the stream the graphs were captured on
 pool     the graphs of a full cache are dropped together, and the graphs captured after that are not affected
 copyengine  the path without zero copy (staging buffers on the device and transfers of the copy engine) gives the same bits
+features the features stage with its second kernel spread over several programs per row gives the bits of the Triton module's
+         features for random contexts (gaps, all-missing rows, lengths off the patch grid, over the maximum)
 guard    the guard split in two (its bounds formed from the history while the GPU runs the request, the clamp after) gives the bits of
          `basin_tiny_pytorch.guard_np` for random and extreme histories and quantiles
 """
@@ -175,6 +177,58 @@ def test_copy_engine(mod, model) -> bool:
     return bad == 0 and model.graph_stats["replays"] >= 7
 
 
+def test_features(mod, model) -> bool:
+    """`features_forward_full` against `basin_tiny_triton.features_forward`: every tensor of the result, bit for bit."""
+    rng = np.random.default_rng(21)
+    bad = total = 0
+    for b, v, length in (
+        (2, 2, 64),
+        (2, 4, 256),
+        (2, 3, 33),
+        (1, 5, 100),
+        (2, 6, 1024),
+        (2, 2, 2048),
+        (2, 3, 2500),
+        (2, 7, 31),
+        (1, 2, 2),
+        (2, 4, 300),
+        (3, 2, 512),
+    ):
+        for gaps in (0.0, 0.2, 0.9):
+            ctx = (
+                rng.standard_normal((b, v, length)) * 10 ** rng.uniform(-3, 4)
+                + rng.uniform(-50, 50)
+            ).astype(np.float32)
+            ctx[rng.random(ctx.shape) < gaps] = np.nan
+            if gaps > 0.5:
+                ctx[0, 0, :] = np.nan  # a row without any observed value
+            t = torch.from_numpy(ctx).to(DEVICE)
+            with torch.inference_mode():
+                got = mod.features_forward_full(model, t)
+                want = mod.tri.features_forward(model, t)
+            torch.cuda.synchronize()
+            total += 1
+            for key, w in want.items():
+                g = got[key]
+                if isinstance(w, torch.Tensor):
+                    same = (
+                        g.shape == w.shape
+                        and g.dtype == w.dtype
+                        and torch.equal(
+                            g.contiguous().view(torch.uint8),
+                            w.contiguous().view(torch.uint8),
+                        )
+                    )
+                else:
+                    same = g == w
+                if not same:
+                    bad += 1
+                    print(f"  MISMATCH {key} for b={b} v={v} L={length} gaps={gaps}")
+                    break
+    print(f"features: {total - bad} of {total} identical")
+    return bad == 0
+
+
 def test_guard(mod) -> bool:
     """`_guard_apply(q, *_guard_bounds(ctx))` against `guard_np(q, ctx)`: the same bits for random and extreme histories and quantiles, for
     a C-ordered and for the transposed view of a (112, 9) array the one-call and the three-call results are clamped from."""
@@ -239,7 +293,9 @@ def test_guard(mod) -> bool:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument(
-        "tests", nargs="*", default=["guard", "stress", "streams", "pool", "copyengine"]
+        "tests",
+        nargs="*",
+        default=["guard", "features", "stress", "streams", "pool", "copyengine"],
     )
     ap.add_argument("--module", default=str(HERE / "basin_tiny_full.py"))
     ap.add_argument("--rounds", type=int, default=6)
@@ -260,6 +316,8 @@ def main():
             ok &= test_pool(mod, model)
         elif name == "copyengine":
             ok &= test_copy_engine(mod, model)
+        elif name == "features":
+            ok &= test_features(mod, model)
         else:
             raise SystemExit(f"unknown test {name}")
         del model
