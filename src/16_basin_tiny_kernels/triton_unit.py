@@ -225,7 +225,48 @@ def test_tattn(args):
     return bad_calls == 0 and bad_v == 0
 
 
-TESTS = {"ffn": test_ffn, "ffn_stages": test_ffn_stages, "tattn": test_tattn}
+def test_gattn(args):
+    """The whole group-attention layer (phase, norm + projection, q/k rotation, attention over the variates, gated output)."""
+    device = torch.device("cuda")
+    pure, tri, model = setup(device)
+    tri._STREAM[0] = torch.cuda.current_stream().cuda_stream
+    cap = Capture()
+    for i, blk in enumerate(model.blocks):
+        if blk.group_attn is not None:
+            cap.wrap(blk.group_attn, "forward", i)
+    for name, ctx, cov in pick_requests(args.n):
+        pure.forecast_one(model, device, ctx, cov)
+    weights = {
+        i: tri.GroupAttnWeights(blk.group_attn)
+        for i, blk in enumerate(model.blocks)
+        if blk.group_attn is not None
+    }
+    bad_calls, total, shapes = 0, 0, set()
+    for tag, call_args, out in cap.calls:
+        x, grp = call_args[:2]
+        b, v, s_len, d = x.shape
+        got = tri.group_attn_forward(
+            weights[tag], x.contiguous(), grp.n_enc, grp.cnt, grp.csm, grp.vmask
+        )
+        nb, n = bits_equal(got, out)
+        shapes.add((b, v, s_len))
+        total += 1
+        if nb:
+            bad_calls += 1
+            if bad_calls <= 5:
+                print(f"  layer {tag} B={b} V={v} S={s_len}: {nb} of {n} values differ")
+    print(
+        f"gattn: {total - bad_calls} of {total} calls bit-identical ({len(shapes)} different shapes)"
+    )
+    return bad_calls == 0
+
+
+TESTS = {
+    "ffn": test_ffn,
+    "ffn_stages": test_ffn_stages,
+    "tattn": test_tattn,
+    "gattn": test_gattn,
+}
 
 
 def main():

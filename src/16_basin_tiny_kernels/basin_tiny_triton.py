@@ -123,9 +123,36 @@ def _sumsq384(ptr_rows, mask_rows, BM: tl.constexpr):
 
 
 @triton.jit
-def _rstd384(ptr_rows, mask_rows, eps, BM: tl.constexpr):
-    """rsqrt(mean(x^2) + eps) of rows of 384 float32 values, as `torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + eps)`."""
-    s = _sumsq384(ptr_rows, mask_rows, BM)
+def _sumsq384_64(ptr_rows, mask_rows, BM: tl.constexpr):
+    """The same sum for fewer than 16 rows: the CUDA kernel then uses 64 lanes (two warps), lane t < 32 adds its second vector
+    (t + 64), and the second warp is added onto the first before the lane tree."""
+    t = tl.arange(0, 64)
+    tm = t < 32
+    for j in tl.static_range(4):
+        a0 = tl.load(
+            ptr_rows[:, None] + 4 * t[None, :] + j, mask=mask_rows[:, None], other=0.0
+        )
+        a1 = tl.load(
+            ptr_rows[:, None] + 4 * (t[None, :] + 64) + j,
+            mask=mask_rows[:, None] & tm[None, :],
+            other=0.0,
+        )
+        sj = a0 * a0 + a1 * a1
+        if j == 0:
+            total = sj
+        else:
+            total = total + sj
+    return _tree32(tl.sum(tl.reshape(total, [BM, 2, 32]), axis=1))
+
+
+@triton.jit
+def _rstd384(ptr_rows, mask_rows, eps, BM: tl.constexpr, LANES64: tl.constexpr = False):
+    """rsqrt(mean(x^2) + eps) of rows of 384 float32 values, as `torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + eps)`.
+    LANES64 for fewer than 16 rows in the reduction (see `_sumsq384_64`)."""
+    if LANES64:
+        s = _sumsq384_64(ptr_rows, mask_rows, BM)
+    else:
+        s = _sumsq384(ptr_rows, mask_rows, BM)
     # 0.0026041667442768812 is float32(1/384), the factor torch's `mean` multiplies the sum with
     return tl.rsqrt(s * 0.0026041667442768812 + eps)
 
@@ -249,7 +276,18 @@ def _k_ffn_down(
 # Time attention: rmsnorm + [q | k | v | gate] projection, q/k norm + RoPE + length scale + value residual, attention
 # (PyTorch's memory-efficient kernel, called directly), gated output projection + residual
 # ---------------------------------------------------------------------------------------------------------
-@triton.jit(do_not_specialize=["M", "eps"])
+@triton.jit
+def _xrow(rm, V, S, GROUP: tl.constexpr):
+    """Row of x (B, V, S, 384) of the projection row rm: rm itself, or for the group attention (rows ordered (b, s, v)) the
+    row of token s of variate v of batch b."""
+    if GROUP:
+        t = rm // V
+        return ((t // S) * V + (rm % V)) * S + (t % S)
+    else:
+        return rm
+
+
+@triton.jit(do_not_specialize=["M", "eps", "V", "S"])
 def _k_norm_gemm(
     x_ptr,
     nw_ptr,
@@ -257,7 +295,10 @@ def _k_norm_gemm(
     out_ptr,
     M,
     eps,
+    V,
+    S,
     N: tl.constexpr,
+    GROUP: tl.constexpr,
     BM: tl.constexpr,
     BN: tl.constexpr,
     BK: tl.constexpr,
@@ -267,13 +308,14 @@ def _k_norm_gemm(
     pid_n = tl.program_id(1)
     rm = pid_m * BM + tl.arange(0, BM)
     mm = rm < M
+    xr = _xrow(rm, V, S, GROUP)
     rn = pid_n * BN + tl.arange(0, BN)
-    rstd = _rstd384(x_ptr + rm * 384, mm, eps, BM)
+    rstd = _rstd384(x_ptr + xr * 384, mm, eps, BM)
     acc = tl.zeros((BM, BN), dtype=tl.float32)
     for k in range(0, 384, BK):
         rk = k + tl.arange(0, BK)
         xt = tl.load(
-            x_ptr + rm[:, None] * 384 + rk[None, :], mask=mm[:, None], other=0.0
+            x_ptr + xr[:, None] * 384 + rk[None, :], mask=mm[:, None], other=0.0
         )
         wn = tl.load(nw_ptr + rk)
         a = ((xt * rstd[:, None]) * wn[None, :]).to(tl.bfloat16)
@@ -357,7 +399,7 @@ def _k_qkv_prep(
             tl.store(vout + c[None, :], (t1 + t2).to(tl.bfloat16), mask=mm[:, None])
 
 
-@triton.jit(do_not_specialize=["M"])
+@triton.jit(do_not_specialize=["M", "V", "S"])
 def _k_attn_out(
     att_ptr,
     qg_ptr,
@@ -365,6 +407,9 @@ def _k_attn_out(
     x_ptr,
     out_ptr,
     M,
+    V,
+    S,
+    GROUP: tl.constexpr,
     BM: tl.constexpr,
     BN: tl.constexpr,
     BK: tl.constexpr,
@@ -391,8 +436,9 @@ def _k_attn_out(
         b = tl.load(w_ptr + rn[:, None] * 384 + rk[None, :])
         acc = tl.dot(a, tl.trans(b), acc)
     y = acc.to(tl.bfloat16).to(tl.float32)
-    xo = tl.load(x_ptr + rm[:, None] * 384 + rn[None, :], mask=mm[:, None], other=0.0)
-    tl.store(out_ptr + rm[:, None] * 384 + rn[None, :], xo + y, mask=mm[:, None])
+    xr = _xrow(rm, V, S, GROUP)
+    xo = tl.load(x_ptr + xr[:, None] * 384 + rn[None, :], mask=mm[:, None], other=0.0)
+    tl.store(out_ptr + xr[:, None] * 384 + rn[None, :], xo + y, mask=mm[:, None])
 
 
 def _splitk_rows(m: int) -> bool:
@@ -452,8 +498,8 @@ def time_attn_forward(w: TimeAttnWeights, x, bias, cos, sin, ls, vfirst, s: int)
     r = m // s
     dev = x.device
     qg = torch.empty((m, 1536), dtype=torch.bfloat16, device=dev)
-    _kernel(_k_norm_gemm, 4, 3, N=1536, BM=16, BN=64, BK=64)(
-        (triton.cdiv(m, 16), 1536 // 64), x, w.norm_w, w.qkvg_w, qg, m, w.eps
+    _kernel(_k_norm_gemm, 4, 3, N=1536, GROUP=False, BM=16, BN=64, BK=64)(
+        (triton.cdiv(m, 16), 1536 // 64), x, w.norm_w, w.qkvg_w, qg, m, w.eps, 1, 1
     )
     qkv = torch.empty(
         (3, m, 384), dtype=torch.bfloat16, device=dev
@@ -484,8 +530,153 @@ def time_attn_forward(w: TimeAttnWeights, x, bias, cos, sin, ls, vfirst, s: int)
         q4, k4, v4, bias, None, None, None, None, 0.0, 0, False
     )[0]
     out = torch.empty_like(x)
-    _kernel(_k_attn_out, 4, 3, BM=16, BN=32, BK=64)(
-        (triton.cdiv(m, 16), 384 // 32), att, qg, w.out_w, x, out, m
+    _kernel(_k_attn_out, 4, 3, GROUP=False, BM=16, BN=32, BK=64)(
+        (triton.cdiv(m, 16), 384 // 32), att, qg, w.out_w, x, out, m, 1, 1
+    )
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Group attention (attention over the variates of one token with the causal SeriesPhase rotation)
+# ---------------------------------------------------------------------------------------------------------
+@triton.jit(do_not_specialize=["R", "N", "S", "eps"])
+def _k_phase_in(x_ptr, y_ptr, R, N, S, eps, LANES64: tl.constexpr, BM: tl.constexpr):
+    """y[i] = x_enc[i] * rsqrt(mean(x_enc[i]^2) + eps) for the encoder tokens i = (b, v, n) of x (B, V, S, 384)."""
+    i = tl.program_id(0) * BM + tl.arange(0, BM)
+    mm = i < R
+    xr = (i // N) * S + (i % N)
+    rstd = _rstd384(x_ptr + xr * 384, mm, eps, BM, LANES64)
+    c = tl.arange(0, 128)
+    for k in range(0, 384, 128):
+        xt = tl.load(
+            x_ptr + xr[:, None] * 384 + (k + c)[None, :], mask=mm[:, None], other=0.0
+        )
+        tl.store(
+            y_ptr + i[:, None] * 384 + (k + c)[None, :],
+            xt * rstd[:, None],
+            mask=mm[:, None],
+        )
+
+
+@triton.jit(do_not_specialize=["B", "V", "N", "S"])
+def _k_phase(u_ptr, csm_ptr, cnt_ptr, ph_ptr, B, V, N, S):
+    """The causal (cos, sin) of every token for one (batch, variate, head): the running sum over the encoder patches of
+    u * (cos, -sin)(clock), divided by the running count, +1 on the real part, normalised; pairs that are not turned keep (1, 0).
+    ph[b, token, head, variate, {cos, sin}, 32]; the decoder tokens take the phase of the last encoder patch."""
+    pid = tl.program_id(0)
+    h = pid % 6
+    bv = pid // 6
+    v = bv % V
+    b = bv // V
+    c = tl.arange(0, 32)
+    turned = (c % 2) == 1
+    cum_re = tl.zeros((32,), dtype=tl.float32)
+    cum_im = tl.zeros((32,), dtype=tl.float32)
+    for i in range(0, N):
+        u = tl.load(u_ptr + (bv * N + i) * 6 + h)
+        cre = tl.load(csm_ptr + (bv * N + i) * 32 + c)
+        cim = tl.load(csm_ptr + ((B * V + bv) * N + i) * 32 + c)
+        cum_re = cum_re + u * cre
+        cum_im = cum_im + u * cim
+        cnt = tl.load(cnt_ptr + bv * N + i)
+        ri_re = tl.div_rn(cum_re, cnt) + 1.0
+        ri_im = tl.div_rn(cum_im, cnt)
+        r2 = ri_re * ri_re + ri_im * ri_im
+        inv = tl.rsqrt(tl.where(r2 < 1e-12, 1e-12, r2))
+        cos_v = tl.where((r2 > 0) & turned, ri_re * inv, 1.0)
+        sin_v = tl.where(turned, ri_im * inv, 0.0)
+        base = (((b * S + i) * 6 + h) * V + v) * 64
+        tl.store(ph_ptr + base + c, cos_v)
+        tl.store(ph_ptr + base + 32 + c, sin_v)
+        if i == N - 1:
+            for t in range(N, S):
+                base = (((b * S + t) * 6 + h) * V + v) * 64
+                tl.store(ph_ptr + base + c, cos_v)
+                tl.store(ph_ptr + base + 32 + c, sin_v)
+
+
+@triton.jit(do_not_specialize=["M", "V", "eps"])
+def _k_group_prep(qg_ptr, ph_ptr, qkw_ptr, out_ptr, M, V, eps, BR: tl.constexpr):
+    """q and k of the group attention (M, 384) bf16 from the projection qg (M, 1536): RMSNorm per head (rounded to bf16), times
+    the weight, rotated by the phase of its token / head / variate (both halves of the 64 channels use the 32 phases)."""
+    pid_m = tl.program_id(0)
+    pid_h = tl.program_id(1)
+    kind = pid_h // 6
+    h = pid_h % 6
+    rm = pid_m * BR + tl.arange(0, BR)
+    mm = rm < M
+    c = tl.arange(0, 64)
+    base_in = qg_ptr + rm[:, None] * 1536 + kind * 384 + h * 64
+    t = tl.arange(0, 32)
+    a0 = tl.load(base_in + t[None, :], mask=mm[:, None], other=0.0).to(tl.float32)
+    a1 = tl.load(base_in + 32 + t[None, :], mask=mm[:, None], other=0.0).to(tl.float32)
+    ss = _tree32(a0 * a0 + a1 * a1)
+    rms = tl.rsqrt(ss * 0.015625 + eps)
+    w = tl.load(qkw_ptr + kind * 64 + c)
+    f = tl.load(base_in + c[None, :], mask=mm[:, None], other=0.0).to(tl.float32)
+    z = (f * rms[:, None]).to(tl.bfloat16).to(tl.float32) * w[None, :]
+    cp = (c + 32) % 64
+    fp = tl.load(base_in + cp[None, :], mask=mm[:, None], other=0.0).to(tl.float32)
+    wp = tl.load(qkw_ptr + kind * 64 + cp)
+    zp = (fp * rms[:, None]).to(tl.bfloat16).to(tl.float32) * wp[None, :]
+    zp = tl.where(c[None, :] < 32, -zp, zp)
+    pbase = ph_ptr + (((rm // V) * 6 + h) * V + (rm % V)) * 64
+    cs = tl.load(pbase[:, None] + (c % 32)[None, :], mask=mm[:, None], other=0.0)
+    sn = tl.load(pbase[:, None] + 32 + (c % 32)[None, :], mask=mm[:, None], other=0.0)
+    val = z * cs + zp * sn
+    tl.store(
+        out_ptr + kind * M * 384 + rm[:, None] * 384 + h * 64 + c[None, :],
+        val.to(tl.bfloat16),
+        mask=mm[:, None],
+    )
+
+
+class GroupAttnWeights:
+    """The weights of one group-attention layer in the layouts the kernels read."""
+
+    def __init__(self, ga):
+        self.eps = ga.eps
+        self.norm_w = ga.norm_w.contiguous()
+        self.qkvg_w = ga.qkvg_w.contiguous()
+        self.out_w = ga.out_w.contiguous()
+        self.qk_w = ga.qk_w.reshape(2, 64).contiguous()
+        self.signal32 = ga.signal32.contiguous()  # (6, 384) float32
+
+
+def group_attn_forward(w: GroupAttnWeights, x, n_enc: int, cnt, csm, vmask):
+    """One group-attention layer of x (B, V, S, 384) float32, V > 1: returns x + group attention(x), same layout. `cnt` (B, V, N)
+    running count of valid patches, `csm` (2, B, V, N, 1, 32) clock table with the validity mask, `vmask` (B * S, 1, 1, V) bias."""
+    b, v, s, d = x.shape
+    m = b * v * s
+    dev = x.device
+    r_in = b * v * n_enc
+    y = torch.empty((r_in, d), dtype=torch.float32, device=dev)
+    _kernel(_k_phase_in, 4, 3, LANES64=r_in < 16, BM=16)(
+        (triton.cdiv(r_in, 16),), x, y, r_in, n_enc, s, w.eps
+    )
+    with torch.autocast(
+        "cuda", enabled=False
+    ):  # a float32 product, as in the PyTorch version
+        u = torch.einsum("bvnd,hd->bvnh", y.view(b, v, n_enc, d), w.signal32)
+    ph = torch.empty((b * s * 6 * v * 64,), dtype=torch.float32, device=dev)
+    _kernel(_k_phase, 2, 2)((b * v * 6,), u, csm, cnt, ph, b, v, n_enc, s)
+    qg = torch.empty((m, 1536), dtype=torch.bfloat16, device=dev)
+    _kernel(_k_norm_gemm, 4, 3, N=1536, GROUP=True, BM=16, BN=64, BK=64)(
+        (triton.cdiv(m, 16), 1536 // 64), x, w.norm_w, w.qkvg_w, qg, m, w.eps, v, s
+    )
+    qk = torch.empty((2, m, 384), dtype=torch.bfloat16, device=dev)
+    _kernel(_k_group_prep, 4, 3, BR=16)(
+        (triton.cdiv(m, 16), 12), qg, ph, w.qk_w, qk, m, v, w.eps
+    )
+    q4, k4 = qk[0].view(b * s, v, 6, 64), qk[1].view(b * s, v, 6, 64)
+    v4 = qg[:, 768:1152].view(b * s, v, 6, 64)
+    bias = vmask.expand(b * s, 6, v, v)
+    att = torch.ops.aten._efficient_attention_forward(
+        q4, k4, v4, bias, None, None, None, None, 0.0, 0, False
+    )[0]
+    out = torch.empty_like(x)
+    _kernel(_k_attn_out, 4, 3, GROUP=True, BM=16, BN=32, BK=64)(
+        (triton.cdiv(m, 16), 384 // 32), att, qg, w.out_w, x, out, m, v, s
     )
     return out
 
@@ -506,6 +697,11 @@ class BasinTinyTriton(pt.BasinTiny):
             self.ta_w = [
                 TimeAttnWeights(blk.time_attn, i) for i, blk in enumerate(self.blocks)
             ]
+            self.ga_w = {
+                i: GroupAttnWeights(blk.group_attn)
+                for i, blk in enumerate(self.blocks)
+                if blk.group_attn is not None
+            }
 
     def _tri_ok(self, b: int, v: int, s: int) -> bool:
         rows = b * v
@@ -576,7 +772,9 @@ class BasinTinyTriton(pt.BasinTiny):
             )
             x = flat.view(b, v, s, cfg.d_model)
             if block.group_attn is not None:
-                x = block.group_attn.forward(x, grp)
+                x = group_attn_forward(
+                    self.ga_w[i], x, n_enc, grp.cnt, grp.csm, grp.vmask
+                )
             x = ffn_forward(x.view(m, cfg.d_model), block.ffn).view(
                 b, v, s, cfg.d_model
             )
