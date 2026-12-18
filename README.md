@@ -31,7 +31,7 @@ deviation); they differ in what you need to install and how fast they run.
 | Version | Requirements | Set-up effort | Platform | Median latency per forecast* |
 |---|---|---|---|---|
 | **Full custom** (this repository) | CUDA toolkit, C compiler, custom RWKV-7 kernels | High | NVIDIA GPU, Linux / WSL2 | |
-| **FLA** (`basin-rwkv7-fla`) | `torch`, `safetensors`, `flash-linear-attention` (Triton) | Moderate | NVIDIA GPU, Linux / WSL2 | |
+| **Triton** (`basin-tiny-triton`) | `torch`, `safetensors`, `triton` (custom Triton kernels; no `flash-linear-attention` needed) | Moderate | NVIDIA GPU, Linux / WSL2 | |
 | **Pure PyTorch** (`basin-rwkv7-pytorch`) | `torch`, `safetensors` | Minimal | CPU or GPU, any OS including Windows | 21.3 ms on GPU, 70.9 ms on CPU |
 
 <sub>*Basin-Tiny (29.6M parameters). Pure PyTorch: one forecast of the next 112 steps from a history of 64 to 2,048 steps
@@ -40,7 +40,7 @@ with 0 to 5 covariates, history in and quantiles out (transfers included), media
 [Basin-Tiny PyTorch latency report](docs/benchmark_results/BASIN_TINY_PYTORCH_LATENCY.md).</sub>
 
 If you just want to try Basin, use the **pure PyTorch** version. Switch to
-FLA or the full custom build when forecast latency matters.
+the Triton or the full custom build when forecast latency matters.
 
 ### 1. Get the model
 
@@ -52,7 +52,7 @@ FLA or the full custom build when forecast latency matters.
 
 ```bash
 pip install torch safetensors                 # pure PyTorch version
-pip install torch safetensors flash-linear-attention   # FLA version (Linux + NVIDIA GPU)
+pip install torch safetensors triton          # Triton version (Linux + NVIDIA GPU; the Linux builds of torch already bring triton)
 ```
 
 ### 3. Forecast
@@ -76,8 +76,8 @@ forecast.point  # [target, horizon]: median forecast
 forecast.quantiles  # [target, horizon, 9]: quantiles 0.1 to 0.9
 ```
 
-For the FLA version, import `BasinFLA` from `modeling_basin_fla` and load it
-on `device="cuda"`; the interface is the same. Both portable versions run in
+For the Triton version, import `BasinTriton` from `modeling_basin_triton` and
+load it on `device="cuda"`; the interface is the same. Both portable versions run in
 the precision the model was trained and evaluated in (bfloat16, with float32
 inside the recurrence). Pass `dtype=torch.float32` for full precision.
 
