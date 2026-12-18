@@ -826,22 +826,59 @@ def _k_add_norm(
         tl.store(h_ptr + hr[:, None] * 384 + off, h, mask=mm[:, None])
 
 
-@triton.jit(do_not_specialize=["M"])
-def _k_gate_gemm(
+@triton.jit
+def _ginv(rg, V, S):
+    """Row of the (batch, variate, token)-ordered residual stream for row rg of the (batch, token, variate)-ordered matrices of the
+    group attention (the inverse of `_grow`)."""
+    rem = rg % (V * S)
+    return (rg // (V * S) * V + rem % V) * S + rem // V
+
+
+@triton.jit
+def _rstd3(x0, x1, x2, eps, BM: tl.constexpr):
+    """rsqrt(mean(x^2) + eps) of rows of 384 values given as three chunks of 128 [BM, 128], summed in the order of torch's
+    `pow(2).mean(-1)` (see `_sumsq_xy`, which reads the same values from memory): lane t holds the elements 4 t + j of the three
+    chunks, adds the chunks in order for each j, the four j are added in order, the 32 lanes combined by `_tree32`."""
+    sj = (
+        tl.reshape(x0 * x0, [BM, 32, 4]) + tl.reshape(x1 * x1, [BM, 32, 4])
+    ) + tl.reshape(x2 * x2, [BM, 32, 4])
+    sel = tl.arange(0, 4)[None, None, :]
+    t = tl.sum(tl.where(sel == 0, sj, 0.0), axis=2)
+    t = t + tl.sum(tl.where(sel == 1, sj, 0.0), axis=2)
+    t = t + tl.sum(tl.where(sel == 2, sj, 0.0), axis=2)
+    t = t + tl.sum(tl.where(sel == 3, sj, 0.0), axis=2)
+    return tl.rsqrt(_tree32(t) * 0.0026041667442768812 + eps)
+
+
+@triton.jit(do_not_specialize=["M", "V", "S", "eps"])
+def _k_gate_norm(
     att_ptr,
     qg_ptr,
     w_ptr,
-    out_ptr,
+    x_ptr,
+    nw_ptr,
+    xo_ptr,
+    h_ptr,
     M,
+    V,
+    S,
+    eps,
+    YG: tl.constexpr,
+    HG: tl.constexpr,
     BM: tl.constexpr,
-    BN: tl.constexpr,
     BK: tl.constexpr,
 ):
-    """out = bf16(gated @ Wout^T), gated = bf16(attended * bf16(sigmoid(gate))), gate = qg[:, 1152:1536] (K = N = 384)."""
+    """Gated output projection of an attention layer and the residual add and norm after it, one program per BM rows and all 384
+    columns (three accumulators of 128): y = bf16(bf16(att * bf16(sigmoid(gate))) @ Wout^T) for the rows rm of att / the gate
+    (columns 1152 .. 1535 of qg); then for the row r of the residual stream x that belongs to it (r = rm, or the inverse of the
+    group order when YG): x1 = x + float(y) is stored to xo and h = bf16((x1 * rsqrt(mean(x1^2) + eps)) * norm_w) to row r of h
+    (row `_grow(r)` when HG)."""
     rm = tl.program_id(0) * BM + tl.arange(0, BM)
     mm = rm < M
-    rn = tl.program_id(1) * BN + tl.arange(0, BN)
-    acc = tl.zeros((BM, BN), dtype=tl.float32)
+    n = tl.arange(0, 128)
+    acc0 = tl.zeros((BM, 128), dtype=tl.float32)
+    acc1 = tl.zeros((BM, 128), dtype=tl.float32)
+    acc2 = tl.zeros((BM, 128), dtype=tl.float32)
     for k in range(0, 384, BK):
         rk = k + tl.arange(0, BK)
         att = tl.load(
@@ -854,11 +891,37 @@ def _k_gate_gemm(
         ).to(tl.float32)
         sg = tl.div_rn(1.0, 1.0 + libdevice.exp(-g)).to(tl.bfloat16).to(tl.float32)
         a = (att * sg).to(tl.bfloat16)
-        b = tl.load(w_ptr + rn[:, None] * 384 + rk[None, :])
-        acc = tl.dot(a, tl.trans(b), acc)
-    tl.store(
-        out_ptr + rm[:, None] * 384 + rn[None, :], acc.to(tl.bfloat16), mask=mm[:, None]
+        b0 = tl.load(w_ptr + n[:, None] * 384 + rk[None, :])
+        b1 = tl.load(w_ptr + (128 + n)[:, None] * 384 + rk[None, :])
+        b2 = tl.load(w_ptr + (256 + n)[:, None] * 384 + rk[None, :])
+        acc0 = tl.dot(a, tl.trans(b0), acc0)
+        acc1 = tl.dot(a, tl.trans(b1), acc1)
+        acc2 = tl.dot(a, tl.trans(b2), acc2)
+    if YG:
+        r = _ginv(rm, V, S)
+    else:
+        r = rm
+    xo0 = tl.load(x_ptr + r[:, None] * 384 + n[None, :], mask=mm[:, None], other=0.0)
+    xo1 = tl.load(
+        x_ptr + r[:, None] * 384 + 128 + n[None, :], mask=mm[:, None], other=0.0
     )
+    xo2 = tl.load(
+        x_ptr + r[:, None] * 384 + 256 + n[None, :], mask=mm[:, None], other=0.0
+    )
+    x10 = xo0 + acc0.to(tl.bfloat16).to(tl.float32)
+    x11 = xo1 + acc1.to(tl.bfloat16).to(tl.float32)
+    x12 = xo2 + acc2.to(tl.bfloat16).to(tl.float32)
+    tl.store(xo_ptr + r[:, None] * 384 + n[None, :], x10, mask=mm[:, None])
+    tl.store(xo_ptr + r[:, None] * 384 + 128 + n[None, :], x11, mask=mm[:, None])
+    tl.store(xo_ptr + r[:, None] * 384 + 256 + n[None, :], x12, mask=mm[:, None])
+    rstd = _rstd3(x10, x11, x12, eps, BM)
+    hr = _grow(r, V, S, HG)
+    h0 = ((x10 * rstd[:, None]) * tl.load(nw_ptr + n)[None, :]).to(tl.bfloat16)
+    h1 = ((x11 * rstd[:, None]) * tl.load(nw_ptr + 128 + n)[None, :]).to(tl.bfloat16)
+    h2 = ((x12 * rstd[:, None]) * tl.load(nw_ptr + 256 + n)[None, :]).to(tl.bfloat16)
+    tl.store(h_ptr + hr[:, None] * 384 + n[None, :], h0, mask=mm[:, None])
+    tl.store(h_ptr + hr[:, None] * 384 + 128 + n[None, :], h1, mask=mm[:, None])
+    tl.store(h_ptr + hr[:, None] * 384 + 256 + n[None, :], h2, mask=mm[:, None])
 
 
 @triton.jit(do_not_specialize=["M"])
@@ -1017,22 +1080,6 @@ class FfnWeights:
 # Tile shapes of the layer kernels measured by `tune_tiles.py` (RTX 5070): row count m -> (BM, BN, BK, warps, stages).
 # Every configuration gives the same bits (the tool checks each one); only the time differs.
 _TILES = {
-    "gate": {
-        16: (16, 32, 64, 4, 4),
-        24: (16, 32, 64, 4, 3),
-        32: (16, 32, 64, 4, 3),
-        48: (16, 32, 64, 4, 3),
-        64: (16, 32, 64, 4, 3),
-        96: (16, 64, 64, 4, 3),
-        128: (16, 64, 64, 4, 3),
-        160: (16, 128, 64, 4, 3),
-        224: (16, 128, 64, 4, 3),
-        288: (16, 64, 32, 2, 3),
-        384: (16, 64, 64, 2, 3),
-        544: (16, 128, 32, 2, 3),
-        800: (16, 128, 32, 2, 3),
-        1024: (16, 128, 32, 2, 3),
-    },
     "down": {
         16: (16, 32, 32, 2, 4),
         24: (16, 32, 32, 2, 4),
@@ -1097,6 +1144,15 @@ _TILES = {
         800: (64, 64, 32, 4, 3),
         1024: (64, 64, 32, 4, 3),
     },
+}
+
+
+# the fused out-projection + residual + norm (tune_tiles.py --kernels gate_norm; 12.6 us whatever the row count up to 544)
+_TILES["gate_norm"] = {
+    16: (16, 384, 32, 4, 3),
+    544: (16, 384, 32, 4, 3),
+    800: (16, 384, 32, 4, 2),
+    1024: (16, 384, 32, 4, 2),
 }
 
 
@@ -1239,28 +1295,6 @@ def make_plan(b: int, v: int, n_enc: int, hp: int, device) -> SimpleNamespace:
         LANES64=m < 16,
         BM=8,
     )
-    p.add_norm_to_group = _kernel(
-        _k_add_norm,
-        2,
-        2,
-        HAS_Y=True,
-        YG=False,
-        HG=True,
-        STORE_X=True,
-        LANES64=m < 16,
-        BM=8,
-    )
-    p.add_norm_from_group = _kernel(
-        _k_add_norm,
-        2,
-        2,
-        HAS_Y=True,
-        YG=True,
-        HG=False,
-        STORE_X=True,
-        LANES64=m < 16,
-        BM=8,
-    )
     p.grid_norm = (nm,)
     qb, _, qk_, qw, qs = _tile_cfg("qkvg_time", m)
     p.qkvg0 = _kernel(_k_qkvg_time, qw, qs, LAYER0=True, BM=qb, BK=qk_)
@@ -1269,9 +1303,15 @@ def make_plan(b: int, v: int, n_enc: int, hp: int, device) -> SimpleNamespace:
     gb, _, gk, gw_, gs = _tile_cfg("qkvg_group", m)
     p.qkvg_group = _kernel(_k_qkvg_group, gw_, gs, BM=gb, BK=gk)
     p.grid_qkvg_group = (_cdiv(m, gb), 1536 // 64)
-    ab, an, ak, aw, ast = _tile_cfg("gate", m)
-    p.gate_gemm = _kernel(_k_gate_gemm, aw, ast, BM=ab, BN=an, BK=ak)
-    p.grid_out = (_cdiv(m, ab), 384 // an)
+    ab, _, ak, aw, ast = _tile_cfg("gate_norm", m)
+    p.gate_norm = _kernel(_k_gate_norm, aw, ast, YG=False, HG=False, BM=ab, BK=ak)
+    p.gate_norm_to_group = _kernel(
+        _k_gate_norm, aw, ast, YG=False, HG=True, BM=ab, BK=ak
+    )
+    p.gate_norm_from_group = _kernel(
+        _k_gate_norm, aw, ast, YG=True, HG=False, BM=ab, BK=ak
+    )
+    p.grid_gn = (_cdiv(m, ab),)
     ub, un, uk, uw, us_ = _tile_cfg("up", m)
     p.up = _kernel(_k_up_swiglu, uw, us_, BM=ub, BN=un, BK=uk)
     p.grid_up = (_cdiv(m, ub), 992 // un)
@@ -1293,7 +1333,7 @@ def make_plan(b: int, v: int, n_enc: int, hp: int, device) -> SimpleNamespace:
     p.h, p.hg, p.hf = buf(m, 384), buf(m, 384), buf(m, 384)
     p.qg, p.qgg = buf(m, 1536), buf(m, 1536)
     p.qkv, p.qk = buf(3, m, 384), buf(2, m, 384)
-    p.ya, p.yg, p.yf = buf(m, 384), buf(m, 384), buf(m, 384)
+    p.yf = buf(m, 384)
     p.sw = buf(m, 992)
     p.yin = buf(r_in, 384, dtype=f32)
     p.ph = buf(b * s * 6 * v * 64, dtype=f32)
@@ -1383,14 +1423,15 @@ def block_forward(p, tw: TimeAttnWeights, gw, fw: FfnWeights, c, x, y_prev):
     att = torch.ops.aten._efficient_attention_forward(
         p.q4, p.k4, v4, c.bias, None, None, None, None, 0.0, 0, False
     )[0]
-    p.gate_gemm(p.grid_out, att, qg, tw.out_w, p.ya, m)
     x2 = p.xa
     if gw is None:
-        p.add_norm(p.grid_norm, x1, p.ya, fw.norm_w, x2, p.hf, m, v, s, fw.eps)
+        p.gate_norm(
+            p.grid_gn, att, qg, tw.out_w, x1, fw.norm_w, x2, p.hf, m, v, s, fw.eps
+        )
     else:
         x1g = p.xc
-        p.add_norm_to_group(
-            p.grid_norm, x1, p.ya, gw.norm_w, x1g, p.hg, m, v, s, gw.eps
+        p.gate_norm_to_group(
+            p.grid_gn, att, qg, tw.out_w, x1, gw.norm_w, x1g, p.hg, m, v, s, gw.eps
         )
         p.phase_in(p.grid_phase_in, x1g, p.yin, p.r_in, p.n_enc, s, gw.eps)
         # the float32 product of the PyTorch version (an einsum, which runs as this bmm); the out= form is no autocast operation
@@ -1411,9 +1452,8 @@ def block_forward(p, tw: TimeAttnWeights, gw, fw: FfnWeights, c, x, y_prev):
         attg = torch.ops.aten._efficient_attention_forward(
             p.q4g, p.k4g, p.v4g, c.vbias, None, None, None, None, 0.0, 0, False
         )[0]
-        p.gate_gemm(p.grid_out, attg, p.qgg, gw.out_w, p.yg, m)
-        p.add_norm_from_group(
-            p.grid_norm, x1g, p.yg, fw.norm_w, x2, p.hf, m, v, s, fw.eps
+        p.gate_norm_from_group(
+            p.grid_gn, attg, p.qgg, gw.out_w, x1g, fw.norm_w, x2, p.hf, m, v, s, fw.eps
         )
     p.up(p.grid_up, p.hf, fw.w12_w, p.sw, m)
     p.down(p.grid_down, p.sw, fw.w3_w, p.yf, m)

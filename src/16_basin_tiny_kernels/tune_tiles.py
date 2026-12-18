@@ -46,7 +46,7 @@ def main():
     ap.add_argument(
         "--kernels",
         nargs="+",
-        default=["gate", "down", "up", "qkvg_time", "qkvg_group"],
+        default=["gate_norm", "down", "up", "qkvg_time", "qkvg_group"],
     )
     ap.add_argument("--module", default=str(HERE / "basin_tiny_triton.py"))
     args = ap.parse_args()
@@ -65,19 +65,22 @@ def main():
     for m in args.rows:
         sk = T._splitk_rows(m)
         for kname in args.kernels:
-            if kname == "gate":
+            if kname == "gate_norm":
                 att, qg, w = r(m, 384), r(m, 1536), r(384, 384)
-                out0 = torch.empty(m, 384, dtype=torch.bfloat16, device=dev)
+                xr = torch.randn(m, 384, device=dev)
+                nw = torch.rand(384, device=dev) + 0.5
+                xo = torch.empty(m, 384, device=dev)
+                out0 = torch.zeros(m, 384, dtype=torch.bfloat16, device=dev)
 
                 def run(bm, bn, bk, wp, st, out):
-                    T._kernel(T._k_gate_gemm, wp, st, BM=bm, BN=bn, BK=bk)(
-                        (T._cdiv(m, bm), 384 // bn), att, qg, w, out, m
+                    T._kernel(T._k_gate_norm, wp, st, YG=False, HG=False, BM=bm, BK=bk)(
+                        (T._cdiv(m, bm),), att, qg, w, xr, nw, xo, out, m, 1, 1, 1e-6
                     )
 
                 space = itertools.product(
-                    (16, 32, 64), (32, 64, 128), (32, 64), (2, 4), (2, 3, 4)
+                    (16, 32), (384,), (16, 32), (2, 4, 8), (2, 3, 4, 5)
                 )
-                name = "_k_gate_gemm"
+                name = "_k_gate_norm"
             elif kname == "down":
                 a, w3 = r(m, 992), r(384, 992)
                 out0 = torch.empty(m, 384, dtype=torch.bfloat16, device=dev)
@@ -143,7 +146,7 @@ def main():
                 raise SystemExit(f"unknown kernel {kname}")
             bm0, wp0 = T._tiles(m)
             ref = {
-                "gate": (bm0, 64, 64, wp0, 3),
+                "gate_norm": (16, 384, 32, 4, 3),
                 "down": (bm0, 64, 32, wp0, 3),
                 "up": (bm0, 32, 64, wp0, 3),
                 "qkvg_time": (bm0, 64, 64, wp0, 3),
