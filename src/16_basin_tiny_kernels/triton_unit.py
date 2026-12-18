@@ -398,7 +398,9 @@ def deep_compare(a, b, path="out", bad=None):
             for i, (x, y) in enumerate(zip(a, b)):
                 deep_compare(x, y, f"{path}[{i}]", bad)
     elif isinstance(a, dict):
-        for k in a:
+        for (
+            k
+        ) in b:  # the fields of the reference (the Triton dictionary may carry more)
             deep_compare(a[k], b[k], f"{path}[{k!r}]", bad)
     elif isinstance(a, SimpleNamespace):
         for k in vars(

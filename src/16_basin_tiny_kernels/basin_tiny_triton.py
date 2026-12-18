@@ -930,6 +930,11 @@ def _k_final_norm(
     out_ptr,
     hlo_ptr,
     h0_ptr,
+    loc_ptr,
+    scale_ptr,
+    last_ptr,
+    k64_ptr,
+    arg_ptr,
     R,
     S,
     NE,
@@ -944,6 +949,14 @@ def _k_final_norm(
     writes the mean over the HP tokens (four accumulators added in order, times 1/HP) as bf16 for the first variate of every batch
     row (h0, the input of the state projection)."""
     pid = tl.program_id(0)
+    # the argument of the asinh of the origin value of this sequence: clamp((last - loc) / max(scale, 1e-12), +-1e5) in float64
+    o = pid * NE + NE - 1
+    a_cl = _clamp_min(tl.load(scale_ptr + o), tl.load(k64_ptr + 0))
+    big = tl.load(k64_ptr + 1)
+    tl.store(
+        arg_ptr + pid,
+        _clampf((tl.load(last_ptr + o) - tl.load(loc_ptr + o)) / a_cl, -big, big),
+    )
     i = pid * BM + tl.arange(0, BM)
     mm = i < R
     xr = (i // HP) * S + NE + (i % HP)
@@ -1168,6 +1181,7 @@ def make_plan(b: int, v: int, n_enc: int, hp: int, device) -> SimpleNamespace:
     p.h_dec = buf(r_dec, 384, dtype=f32)
     p.hlo = buf(r_dec, 384)
     p.h0lo = buf(b, 384)
+    p.argz = buf(b * v, dtype=torch.float64)
     p.q4 = p.qkv[0].view(b * v, s, 6, 64)
     p.k4 = p.qkv[1].view(b * v, s, 6, 64)
     p.v4 = p.qkv[2].view(b * v, s, 6, 64)
@@ -2643,7 +2657,7 @@ def _k_f3(
 
 
 @triton.jit(do_not_specialize=["LP", "N"])
-def _k_f4(az_ptr, xd_ptr, obs_ptr, kc, fs_ptr, patches_ptr, LP, N):
+def _k_f4(az_ptr, xd_ptr, obs_ptr, kc, fs_ptr, patches_ptr, plo_ptr, fslo_ptr, LP, N):
     """The patch features (B, V, N, 133) float32: the four value channels (asinh of the arguments where observed) and the five frame
     statistics, the location shift (asinh / 3) being the one that needed the asinh."""
     pid = tl.program_id(0)
@@ -2659,14 +2673,19 @@ def _k_f4(az_ptr, xd_ptr, obs_ptr, kc, fs_ptr, patches_ptr, LP, N):
     both = ob & obp
     base_az = az_ptr + pid * 128
     out = patches_ptr + pid * 133
-    tl.store(out + k32, tl.where(ob, tl.load(base_az + k32), 0.0).to(tl.float32))
-    tl.store(
-        out + 32 + k32, tl.where(both, tl.load(base_az + 32 + k32), 0.0).to(tl.float32)
-    )
-    tl.store(
-        out + 64 + k32, tl.where(ob, tl.load(base_az + 64 + k32), 0.0).to(tl.float32)
-    )
-    tl.store(out + 96 + k32, ob.to(tl.float32))
+    lo = plo_ptr + pid * 133
+    v0 = tl.where(ob, tl.load(base_az + k32), 0.0).to(tl.float32)
+    tl.store(out + k32, v0)
+    tl.store(lo + k32, v0.to(tl.bfloat16))
+    v1 = tl.where(both, tl.load(base_az + 32 + k32), 0.0).to(tl.float32)
+    tl.store(out + 32 + k32, v1)
+    tl.store(lo + 32 + k32, v1.to(tl.bfloat16))
+    v2 = tl.where(ob, tl.load(base_az + 64 + k32), 0.0).to(tl.float32)
+    tl.store(out + 64 + k32, v2)
+    tl.store(lo + 64 + k32, v2.to(tl.bfloat16))
+    v3 = ob.to(tl.float32)
+    tl.store(out + 96 + k32, v3)
+    tl.store(lo + 96 + k32, v3.to(tl.bfloat16))
     c8 = tl.arange(0, 8)
     ms = c8 < 5
     fs = tl.load(fs_ptr + pid * 5 + c8, mask=ms, other=0.0)
@@ -2674,6 +2693,9 @@ def _k_f4(az_ptr, xd_ptr, obs_ptr, kc, fs_ptr, patches_ptr, LP, N):
     fs = tl.where(c8 == 1, shift, fs)
     tl.store(fs_ptr + pid * 5 + c8, fs, mask=ms)
     tl.store(out + 128 + c8, fs, mask=ms)
+    tl.store(lo + 128 + c8, fs.to(tl.bfloat16), mask=ms)
+    if n == N - 1:
+        tl.store(fslo_ptr + row * 5 + c8, fs.to(tl.bfloat16), mask=ms)
 
 
 def features_forward(model, context: torch.Tensor) -> dict:
@@ -2758,9 +2780,15 @@ def features_forward(model, context: torch.Tensor) -> dict:
     )
     az = torch.asinh(args)
     patches = _empty((b, v, n, 133), dtype=torch.float32, device=dev)
-    _kernel(_k_f4, 2, 2)((rows * n,), az, xd, obs8, kc, fs, patches, lp, n)
+    patches_lo = _empty((b, v, n, 133), dtype=torch.bfloat16, device=dev)
+    fs_last_lo = _empty((b, v, 1, 5), dtype=torch.bfloat16, device=dev)
+    _kernel(_k_f4, 2, 2)(
+        (rows * n,), az, xd, obs8, kc, fs, patches, patches_lo, fs_last_lo, lp, n
+    )
     return {
         "patches": patches,
+        "patches_lo": patches_lo,
+        "frame_stats_last_lo": fs_last_lo,
         "frame_stats": fs,
         "ctx_valid": valid,
         "p_loc": loc,
@@ -3610,7 +3638,7 @@ def _k_decode_q(y_ptr, z_ptr, dw_ptr, uw_ptr, out_ptr, R, BR: tl.constexpr):
     bv = i // 112
     step = i % 112
     yrow = (bv * 4 + step // 32) * 1344 + (step % 32) * 42
-    z_last = tl.load(z_ptr + bv, mask=mi, other=0.0)
+    z_last = tl.load(z_ptr + bv, mask=mi, other=0.0).to(tl.float32)
     a = tl.load(y_ptr + yrow, mask=mi, other=0.0).to(tl.float32)
     delta = tl.load(y_ptr + yrow + 1, mask=mi, other=0.0).to(tl.float32)
     g = tl.div_rn(1.0, 1.0 + libdevice.exp(-a))
@@ -4513,9 +4541,9 @@ class BasinTinyTriton(pt.BasinTiny):
         plan = stat.plan
         rows = b * v
         self._mark("static")
-        x_enc = self.patch_embed.forward(st["patches"])
+        x_enc = self.patch_embed.forward(st["patches_lo"])
         self._mark("patch embed")
-        ori_summary = self.origin_stats_proj.forward(st["frame_stats"][:, :, -1:])
+        ori_summary = self.origin_stats_proj.forward(st["frame_stats_last_lo"])
         self._mark("origin stats")
         plan_t.embed(
             plan_t.grid_embed,
@@ -4568,6 +4596,11 @@ class BasinTinyTriton(pt.BasinTiny):
             plan_t.h_dec,
             plan_t.hlo,
             plan_t.h0lo,
+            st["p_loc"],
+            st["p_scale"],
+            st["p_last_val"],
+            self.surgical_copy._k64(device),
+            plan_t.argz,
             plan_t.r_dec,
             s,
             n_enc,
@@ -4577,19 +4610,20 @@ class BasinTinyTriton(pt.BasinTiny):
 
         anc_loc = st["p_loc"][:, :, -1:]
         anc_scale = st["p_scale"][:, :, -1:]
-        anc_last = st["p_last_val"][:, :, -1:]
-        z_last = torch.asinh(
-            ((anc_last - anc_loc) / anc_scale.clamp_min(1e-12)).clamp(-1e5, 1e5)
-        ).float()
+        z_last64 = torch.asinh(plan_t.argz).view(
+            b, v, 1
+        )  # float64; the decode rounds it to float32
 
         self._mark("final norm")
         last_s_steps = n_enc * cfg.patch_size
         if self.surgical_copy._triton_ok(last_s_steps, device):  # (v > 1 here)
-            base_z_last = decode_forward(self, plan_t.hlo, z_last, b, v)
+            base_z_last = decode_forward(self, plan_t.hlo, z_last64, b, v)
             h_origin, h0_lo = None, plan_t.h0lo
         else:
             h_dec = plan_t.h_dec.view(b, v, 1, hp, cfg.d_model)
-            base_z_last = self._decode_asinh_quantiles(h_dec, z_last)[:, :, -1]
+            base_z_last = self._decode_asinh_quantiles(h_dec, z_last64.float())[
+                :, :, -1
+            ]
             h_origin, h0_lo = h_dec[:, :, -1].mean(dim=2), None
         self._mark("decode")
         loc_last = anc_loc[:, :, -1]
