@@ -437,11 +437,40 @@ def test_stage(args, method):
     return bad_calls == 0
 
 
+def test_pattern(args):
+    """The pattern lookup (log-spaced windows, products, distances) against `_pattern_distances` of the PyTorch head."""
+    device = torch.device("cuda")
+    pure, tri, model = setup(device)
+    sct = model.surgical_copy
+    cap = Capture(clone=True)
+    cap.wrap(sct, "_pattern_distances", 0)
+    for name, ctx, cov in pick_requests(args.n):
+        pure.forecast_one(model, device, ctx, cov)
+    bad_calls, total = 0, 0
+    for _, (y, obs_f), out in cap.calls:
+        if y.shape[1] < 64:
+            continue
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            got = tri.pattern_forward(sct, y, obs_f)
+        names = ("relative", "extra", "level", "recent", "usable")
+        bad = []
+        for i, nm in enumerate(names):
+            deep_compare(getattr(got, nm), out[i].contiguous(), nm, bad)
+        total += 1
+        if bad:
+            bad_calls += 1
+            if bad_calls <= 4:
+                print(f"  rows={y.shape[0]} steps={y.shape[1]}: " + "; ".join(bad[:5]))
+    print(f"pattern: {total - bad_calls} of {total} calls bit-identical")
+    return bad_calls == 0
+
+
 TESTS = {
     "lsum": test_lsum,
     "block": test_block,
     "trends": test_trends,
     "trends_fuzz": test_trends_fuzz,
+    "pattern": test_pattern,
 }
 
 

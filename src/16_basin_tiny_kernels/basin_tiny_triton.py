@@ -2659,6 +2659,497 @@ def coupling_forward(y_bv, m, valid_j_f):
     return out
 
 
+# ---------------------------------------------------------------------------------------------------------
+# Pattern lookup: log-spaced multi-resolution windows of the history and the distance of every earlier position to the last one
+# ---------------------------------------------------------------------------------------------------------
+@triton.jit(do_not_specialize=["T", "z_ptr", "of_ptr"])
+def _k_p_cnt(z_ptr, of_ptr, z64_ptr, cnt_ptr, T, BLK: tl.constexpr):
+    """One program per row: z as float64 (input of the running sum, an ATen call) and the running count of observed values with a
+    leading zero (integers: exact in any order). cnt[0] = 0, cnt[i] = number of observed values among the first i."""
+    row = tl.program_id(0)
+    carry = tl.sum(tl.zeros((1,), dtype=tl.float64), axis=0)
+    tl.store(cnt_ptr + row * (T + 1), carry)
+    for s0 in range(0, T, BLK):
+        i = s0 + tl.arange(0, BLK)
+        m = i < T
+        z = tl.load(z_ptr + row * T + i, mask=m, other=0.0)
+        of = tl.load(of_ptr + row * T + i, mask=m, other=0.0).to(tl.float64)
+        tl.store(z64_ptr + row * T + i, z.to(tl.float64), mask=m)
+        c = tl.cumsum(of, axis=0) + carry
+        carry = carry + tl.sum(tl.where(m, of, 0.0), axis=0)
+        tl.store(cnt_ptr + row * (T + 1) + i + 1, c, mask=m)
+
+
+@triton.jit(do_not_specialize=["T", "cs_ptr", "cnt_ptr"])
+def _k_p_wm(cs_ptr, cnt_ptr, mean_ptr, seen_ptr, lvl_ptr, rec_ptr, T, BS: tl.constexpr):
+    """The pooled means (float32) and the 'seen' flags of the three resolutions (spans 1, 4, 16) at every position s = 0 .. T:
+    mean = (sum over the span / max(count, 1)), seen = count >= span / 2; the level (mean of the 16-step resolution) and the count."""
+    row = tl.program_id(0)
+    S = T + 1
+    s = tl.program_id(1) * BS + tl.arange(0, BS)
+    ms = s < S
+    # running sums with the leading zero: tn0[i] = 0 (i = 0), cs[i - 1] otherwise
+    t0s = tl.where(
+        s > 0, tl.load(cs_ptr + row * T + s - 1, mask=ms & (s > 0), other=0.0), 0.0
+    )
+    n1s = tl.load(cnt_ptr + row * S + s, mask=ms, other=0.0)
+    for k in tl.static_range(3):
+        span = 1 if k == 0 else (4 if k == 1 else 16)
+        first = tl.where(s - span > 0, s - span, 0)
+        t0f = tl.where(
+            first > 0,
+            tl.load(cs_ptr + row * T + first - 1, mask=ms & (first > 0), other=0.0),
+            0.0,
+        )
+        n1f = tl.load(cnt_ptr + row * S + first, mask=ms, other=0.0)
+        d0 = t0s - t0f
+        d1 = n1s - n1f
+        mean = (d0 / _clamp_min(d1, 1.0)).to(tl.float32)
+        cnt_f = d1.to(tl.float32)
+        half = 0.5 if k == 0 else (2.0 if k == 1 else 8.0)
+        seen = (cnt_f >= half).to(tl.float32)
+        tl.store(mean_ptr + (row * 3 + k) * S + s, mean, mask=ms)
+        tl.store(seen_ptr + (row * 3 + k) * S + s, seen, mask=ms)
+        if k == 2:
+            tl.store(lvl_ptr + row * S + s, mean, mask=ms)
+            tl.store(rec_ptr + row * S + s, cnt_f, mask=ms)
+
+
+@triton.jit(
+    do_not_specialize=[
+        "T",
+        "mean_ptr",
+        "seen_ptr",
+        "lvl_ptr",
+        "gidx_ptr",
+        "km_ptr",
+        "sq_ptr",
+        "ft_ptr",
+    ]
+)
+def _k_p_win(
+    mean_ptr,
+    seen_ptr,
+    lvl_ptr,
+    gidx_ptr,
+    km_ptr,
+    sq_ptr,
+    ft_ptr,
+    T,
+    BS: tl.constexpr,
+    BJ: tl.constexpr,
+):
+    """The window matrix at every position and its three bf16 operands of the distance products, stored transposed (row, window
+    element, position): key mask, f squared and f, with f = (window - level) * mask."""
+    row = tl.program_id(0)
+    S = T + 1
+    s = tl.program_id(1) * BS + tl.arange(0, BS)
+    j = tl.program_id(2) * BJ + tl.arange(0, BJ)
+    ms = s < S
+    mj = j < 160
+    m2 = ms[:, None] & mj[None, :]
+    idx = tl.load(gidx_ptr + s[:, None] * 160 + j[None, :], mask=m2, other=0)
+    wm = tl.load(mean_ptr + row * 3 * S + idx, mask=m2, other=0.0)
+    wk = tl.load(seen_ptr + row * 3 * S + idx, mask=m2, other=0.0)
+    lvl = tl.load(lvl_ptr + row * S + s, mask=ms, other=0.0)
+    f = (wm - lvl[:, None]) * wk
+    o = row * 160 * S + j[None, :] * S + s[:, None]
+    tl.store(km_ptr + o, wk.to(tl.bfloat16), mask=m2)
+    tl.store(ft_ptr + o, f.to(tl.bfloat16), mask=m2)
+    tl.store(sq_ptr + o, (f * f).to(tl.bfloat16), mask=m2)
+
+
+@triton.jit(
+    do_not_specialize=[
+        "T",
+        "ROWMUL",
+        "Q",
+        "mean_ptr",
+        "seen_ptr",
+        "lvl_ptr",
+        "gidx_ptr",
+        "lagw_ptr",
+    ]
+)
+def _k_p_q(
+    mean_ptr,
+    seen_ptr,
+    lvl_ptr,
+    gidx_ptr,
+    lagw_ptr,
+    w_ptr,
+    own_ptr,
+    twg_ptr,
+    sums_ptr,
+    T,
+    ROWMUL,
+    Q,
+    CFG: tl.constexpr,
+    N: tl.constexpr,
+):
+    """The query of the distance products at position Q of row (program * ROWMUL): the weights (mask times the lag weights), the
+    weighted own energy and the weighted cross term as bf16 vectors of 160 values, and the two float32 sums over them
+    (sums[row] = [own sum, weight sum])."""
+    pr = tl.program_id(0)
+    row = pr * ROWMUL
+    S = T + 1
+    j = tl.arange(0, N)
+    mj = j < 160
+    idx = tl.load(gidx_ptr + Q * 160 + j, mask=mj, other=0)
+    wm = tl.load(mean_ptr + row * 3 * S + idx, mask=mj, other=0.0)
+    wk = tl.load(seen_ptr + row * 3 * S + idx, mask=mj, other=0.0)
+    lvl = tl.load(lvl_ptr + row * S + Q)
+    g = tl.where(mj, (wm - lvl) * wk, 0.0)
+    weighted = tl.where(mj, wk * tl.load(lagw_ptr + j, mask=mj, other=0.0), 0.0)
+    own = weighted * (g * g)
+    twg = (weighted * g) * 2.0
+    tl.store(w_ptr + pr * 160 + j, weighted.to(tl.bfloat16), mask=mj)
+    tl.store(own_ptr + pr * 160 + j, own.to(tl.bfloat16), mask=mj)
+    tl.store(twg_ptr + pr * 160 + j, twg.to(tl.bfloat16), mask=mj)
+    tl.store(sums_ptr + pr * 2 + 0, _s1(own, N, CFG))
+    tl.store(sums_ptr + pr * 2 + 1, _s1(weighted, N, CFG))
+
+
+@triton.jit(
+    do_not_specialize=[
+        "T",
+        "sh_ptr",
+        "t1_ptr",
+        "t2_ptr",
+        "ok_ptr",
+        "sums_ptr",
+        "lvl_ptr",
+        "rec_ptr",
+    ]
+)
+def _k_p_dist(
+    sh_ptr,
+    t1_ptr,
+    t2_ptr,
+    ok_ptr,
+    sums_ptr,
+    lvl_ptr,
+    rec_ptr,
+    rel_ptr,
+    ext_ptr,
+    us_ptr,
+    T,
+    BS: tl.constexpr,
+):
+    """From the four products (bf16 (rows, 1, S): weights x mask, own energy x mask, weights x f^2, 2 w g x f): the distance
+    relative to the energy of the query, the extra level distance and the 'usable' flag of every position (all float32 except the
+    bf16 intermediate sums of the products, exactly as the PyTorch expression rounds them)."""
+    row = tl.program_id(0)
+    S = T + 1
+    s = tl.program_id(1) * BS + tl.arange(0, BS)
+    ms = s < S
+    shared = tl.load(sh_ptr + row * S + s, mask=ms, other=0.0).to(tl.float32)
+    own_km = tl.load(ok_ptr + row * S + s, mask=ms, other=0.0).to(tl.float32)
+    t1 = tl.load(t1_ptr + row * S + s, mask=ms, other=0.0).to(tl.float32)
+    t2 = tl.load(t2_ptr + row * S + s, mask=ms, other=0.0).to(tl.float32)
+    own_sum = tl.load(sums_ptr + row * 2 + 0)
+    every = tl.load(sums_ptr + row * 2 + 1)
+    fill = 0.25
+    lacking = own_sum - own_km
+    a = (t1 - t2).to(tl.bfloat16).to(tl.float32)
+    b = (a + own_km).to(tl.bfloat16).to(tl.float32)
+    num = b + fill * lacking
+    den = _clamp_min(shared + fill * (every - shared), 1e-6)
+    dist = tl.div_rn(num, den)
+    energy = tl.div_rn(own_sum, _clamp_min(every, 1e-6))
+    floor = energy + 1e-4
+    rel = tl.div_rn(_clamp_min(dist, 0.0), floor)
+    lvl = tl.load(lvl_ptr + row * S + s, mask=ms, other=0.0)
+    lvl_at = tl.load(lvl_ptr + row * S + S - 1)
+    dl = lvl - lvl_at
+    ext = tl.div_rn(dl * dl, floor)
+    rec = tl.load(rec_ptr + row * S + s, mask=ms, other=0.0)
+    rec_at = tl.load(rec_ptr + row * S + S - 1)
+    usable = (shared >= 0.02 * every) & (rec >= 1.0) & (s >= 16) & (rec_at >= 1.0)
+    tl.store(rel_ptr + row * S + s, rel, mask=ms)
+    tl.store(ext_ptr + row * S + s, ext, mask=ms)
+    tl.store(us_ptr + row * S + s, usable.to(tl.int8), mask=ms)
+
+
+def pattern_forward(sct, y, obs_f):
+    """The pattern lookup for rows y (R, T) float32 (z values) and obs_f (R, T): returns a namespace with the distances
+    `relative` and `extra` (R, S), `level` and `recent` (R, S), `usable` (R, S) bool (S = T + 1) and the transposed bf16 operands
+    of the products (R, 160, S) for the self-check, the pooled means and flags and the constants."""
+    rows, steps = y.shape
+    dev = y.device
+    c = sct._wconsts(steps, dev)
+    s_len = c.s
+    f32, f64, bf = torch.float32, torch.float64, torch.bfloat16
+    z64 = torch.empty((rows, steps), dtype=f64, device=dev)
+    cnt = torch.empty((rows, s_len), dtype=f64, device=dev)
+    _kernel(_k_p_cnt, 4, 2, BLK=1024)((rows,), y, obs_f, z64, cnt, steps)
+    cs = z64.cumsum(dim=-1)
+    mean = torch.empty((rows, 3, s_len), dtype=f32, device=dev)
+    seen = torch.empty((rows, 3, s_len), dtype=f32, device=dev)
+    level = torch.empty((rows, s_len), dtype=f32, device=dev)
+    recent = torch.empty((rows, s_len), dtype=f32, device=dev)
+    _kernel(_k_p_wm, 4, 2, BS=256)(
+        (rows, _cdiv(s_len, 256)), cs, cnt, mean, seen, level, recent, steps
+    )
+    km = torch.empty((rows, 160, s_len), dtype=bf, device=dev)
+    sq = torch.empty((rows, 160, s_len), dtype=bf, device=dev)
+    ft = torch.empty((rows, 160, s_len), dtype=bf, device=dev)
+    _kernel(_k_p_win, 4, 2, BS=32, BJ=64)(
+        (rows, _cdiv(s_len, 32), 3), mean, seen, level, c.gidx, km, sq, ft, steps
+    )
+    n160 = _tile_of(160, rows)
+    cfg160 = _cfg(160, rows)
+    lagw = sct.lag_weights
+    w_lo = torch.empty((rows, 1, 160), dtype=bf, device=dev)
+    own_lo = torch.empty((rows, 1, 160), dtype=bf, device=dev)
+    twg_lo = torch.empty((rows, 1, 160), dtype=bf, device=dev)
+    sums = torch.empty((rows, 2), dtype=f32, device=dev)
+    _kernel(_k_p_q, 4, 2, CFG=cfg160, N=n160)(
+        (rows,),
+        mean,
+        seen,
+        level,
+        c.gidx,
+        lagw,
+        w_lo,
+        own_lo,
+        twg_lo,
+        sums,
+        steps,
+        1,
+        s_len - 1,
+    )
+    shared = torch.bmm(w_lo, km)
+    own_km = torch.bmm(own_lo, km)
+    t1 = torch.bmm(w_lo, sq)
+    t2 = torch.bmm(twg_lo, ft)
+    rel = torch.empty((rows, s_len), dtype=f32, device=dev)
+    ext = torch.empty((rows, s_len), dtype=f32, device=dev)
+    us = torch.empty((rows, s_len), dtype=torch.bool, device=dev)
+    _kernel(_k_p_dist, 4, 2, BS=256)(
+        (rows, _cdiv(s_len, 256)),
+        shared,
+        t1,
+        t2,
+        own_km,
+        sums,
+        level,
+        recent,
+        rel,
+        ext,
+        us.view(torch.int8),
+        steps,
+    )
+    return SimpleNamespace(
+        relative=rel,
+        extra=ext,
+        level=level,
+        recent=recent,
+        usable=us,
+        km=km,
+        sq=sq,
+        ft=ft,
+        mean=mean,
+        seen=seen,
+        consts=c,
+        s=s_len,
+    )
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Coupled scores, self-check of the pattern lookup and the gates of the analog candidates
+# ---------------------------------------------------------------------------------------------------------
+@triton.jit(do_not_specialize=["S", "V", "rel_ptr", "ext_ptr", "wp_ptr"])
+def _k_mv1(
+    rel_ptr,
+    ext_ptr,
+    wp_ptr,
+    relc_ptr,
+    extc_ptr,
+    wlo_ptr,
+    wsum_ptr,
+    S,
+    V,
+    NV: tl.constexpr,
+    CFGV: tl.constexpr,
+    BS: tl.constexpr,
+):
+    """For every batch row: the scores clamped to 1e4 as bf16 (operands of the coupling products), the coupling weights of the target
+    variate as bf16 and their sum (float32, in the order of the CUDA sum over V values)."""
+    b = tl.program_id(0)
+    s = tl.program_id(1) * BS + tl.arange(0, BS)
+    ms = s < S
+    for v in range(0, V):
+        r = tl.load(rel_ptr + (b * V + v) * S + s, mask=ms, other=0.0)
+        e = tl.load(ext_ptr + (b * V + v) * S + s, mask=ms, other=0.0)
+        tl.store(
+            relc_ptr + (b * V + v) * S + s,
+            tl.where(r > 1e4, 1e4, r).to(tl.bfloat16),
+            mask=ms,
+        )
+        tl.store(
+            extc_ptr + (b * V + v) * S + s,
+            tl.where(e > 1e4, 1e4, e).to(tl.bfloat16),
+            mask=ms,
+        )
+    if tl.program_id(1) == 0:
+        j = tl.arange(0, NV)
+        w = tl.load(wp_ptr + b * V * V + j, mask=j < V, other=0.0)
+        tl.store(wlo_ptr + b * V + j, w.to(tl.bfloat16), mask=j < V)
+        tl.store(wsum_ptr + b, _s1(w, NV, CFGV))
+
+
+@triton.jit(
+    do_not_specialize=[
+        "S",
+        "V",
+        "rel_ptr",
+        "ext_ptr",
+        "mr_ptr",
+        "me_ptr",
+        "wsum_ptr",
+        "lw_ptr",
+        "sc_ptr",
+        "hm_ptr",
+    ]
+)
+def _k_mv2(
+    rel_ptr,
+    ext_ptr,
+    mr_ptr,
+    me_ptr,
+    wsum_ptr,
+    lw_ptr,
+    sc_ptr,
+    hm_ptr,
+    S,
+    V,
+    BS: tl.constexpr,
+):
+    """The five scores (three univariate sharpnesses and two coupled): clamp(rel + level_weight * ext, 0, 1e6)."""
+    b = tl.program_id(0)
+    s = tl.program_id(1) * BS + tl.arange(0, BS)
+    ms = s < S
+    wsum = tl.load(wsum_ptr + b)
+    denom = 1.0 + wsum
+    ru = tl.load(rel_ptr + b * V * S + s, mask=ms, other=0.0)
+    eu = tl.load(ext_ptr + b * V * S + s, mask=ms, other=0.0)
+    rmv = tl.div_rn(
+        ru + tl.load(mr_ptr + b * S + s, mask=ms, other=0.0).to(tl.float32), denom
+    )
+    emv = tl.div_rn(
+        eu + tl.load(me_ptr + b * S + s, mask=ms, other=0.0).to(tl.float32), denom
+    )
+    for k in tl.static_range(5):
+        lw = tl.load(lw_ptr + k)
+        if k < 3:
+            x = ru + lw * eu
+        else:
+            x = rmv + lw * emv
+        tl.store(sc_ptr + (b * 5 + k) * S + s, _clampf(x, 0.0, 1e6), mask=ms)
+    if tl.program_id(1) == 0:
+        tl.store(hm_ptr + b, (wsum > 0.04).to(tl.int8))
+
+
+@triton.jit(
+    do_not_specialize=[
+        "T", "V", "Q", "HOR", "sh_ptr", "ok_ptr", "t1_ptr", "t2_ptr", "sums_ptr", "lvl_ptr", "z_ptr", "msc_ptr",
+        "ncp_ptr", "hm_ptr", "vr_ptr", "sc_out_ptr", "vu_ptr", "vmv_ptr"
+    ]
+)  # fmt: skip
+def _k_gate(
+    sh_ptr,
+    ok_ptr,
+    t1_ptr,
+    t2_ptr,
+    sums_ptr,
+    lvl_ptr,
+    z_ptr,
+    msc_ptr,
+    ncp_ptr,
+    hm_ptr,
+    vr_ptr,
+    sc_out_ptr,
+    vu_ptr,
+    vmv_ptr,
+    T,
+    V,
+    Q,
+    HOR,
+    DO_SC: tl.constexpr,
+    CFG112: tl.constexpr,
+    N112: tl.constexpr,
+    BS: tl.constexpr,
+):
+    """Hold-out self-check of the pattern lookup at position Q = T - 112 (best earlier position, its forecast of the next 112 steps
+    against the truth, relative to the naive step error) and the validity flags of the analog candidates of every lead:
+    valid_u = valid & calm & pass, valid_mv = valid & coupled & calm & pass."""
+    bi = tl.program_id(0)
+    S = T + 1
+    pass_t = tl.load(msc_ptr + (bi * 7) * 3 + 2) < 0.12
+    has_sc = tl.sum(tl.zeros((1,), dtype=tl.int32), axis=0) > 0
+    sc_pass = pass_t
+    err = tl.sum(tl.zeros((1,), dtype=tl.float32), axis=0)
+    if DO_SC:
+        own_sum = tl.load(sums_ptr + bi * 2 + 0)
+        every = tl.load(sums_ptr + bi * 2 + 1)
+        en = tl.div_rn(own_sum, _clamp_min(every, 1e-6))
+        best_v = tl.sum(tl.zeros((1,), dtype=tl.float32), axis=0) + 1e30
+        best_i = tl.sum(tl.zeros((1,), dtype=tl.int32), axis=0)
+        for s0 in range(0, S, BS):
+            s = s0 + tl.arange(0, BS)
+            m = s < S
+            shared = tl.load(sh_ptr + bi * S + s, mask=m, other=0.0).to(tl.float32)
+            own_km = tl.load(ok_ptr + bi * S + s, mask=m, other=0.0).to(tl.float32)
+            t1 = tl.load(t1_ptr + bi * S + s, mask=m, other=0.0).to(tl.float32)
+            t2 = tl.load(t2_ptr + bi * S + s, mask=m, other=0.0).to(tl.float32)
+            lacking = own_sum - own_km
+            a = (t1 - t2).to(tl.bfloat16).to(tl.float32)
+            bb = (a + own_km).to(tl.bfloat16).to(tl.float32)
+            num = bb + 0.25 * lacking
+            den = _clamp_min(shared + 0.25 * (every - shared), 1e-6)
+            d_sc = tl.div_rn(num, den)
+            rel = tl.div_rn(_clamp_min(d_sc, 0.0), en + 1e-4)
+            ok = (shared >= 0.02 * every) & (s + HOR <= Q) & (s >= 16) & m
+            has_sc = has_sc | (tl.sum(ok.to(tl.int32), axis=0) > 0)
+            masked = tl.where(ok, rel, 1e9)
+            masked = tl.where(m, masked, 3e38)
+            bv = tl.min(masked, axis=0)
+            bidx = tl.min(tl.where(masked == bv, s, 2147483647), axis=0)
+            take = bv < best_v
+            best_i = tl.where(take, bidx, best_i)
+            best_v = tl.where(take, bv, best_v)
+        j = tl.arange(0, N112)
+        mj = j < HOR
+        zr = z_ptr + bi * V * T
+        lvl_best = tl.load(lvl_ptr + bi * V * S + best_i)
+        lvl_at = tl.load(lvl_ptr + bi * V * S + Q)
+        ahead = tl.load(zr + best_i + j, mask=mj, other=0.0)
+        pred = (ahead - lvl_best) + lvl_at
+        true = tl.load(zr + Q + j, mask=mj, other=0.0)
+        prev = tl.load(zr + Q - 1)
+        inv112 = 0.008928571827709675  # float32(1 / 112): the factor of the mean over 112 values
+        naive = _clamp_min(
+            _s1(tl.where(mj, tl.abs(true - prev), 0.0), N112, CFG112) * inv112, 1e-4
+        )
+        mae = _s1(tl.where(mj, tl.abs(pred - true), 0.0), N112, CFG112) * inv112
+        err = tl.div_rn(mae, naive)
+        sc_pass = (has_sc & (err < 0.90)) | (tl.load(msc_ptr + (bi * 7) * 3 + 2) < 0.08)
+        e10 = tl.where(err < 0.0, 0.0, tl.where(err > 10.0, 10.0, err))
+        tl.store(sc_out_ptr + bi * 2 + 0, tl.where(has_sc, libdevice.log1p(e10), 0.0))
+        tl.store(sc_out_ptr + bi * 2 + 1, has_sc.to(tl.float32))
+    else:
+        tl.store(sc_out_ptr + bi * 2 + 0, 0.0 * err)
+        tl.store(sc_out_ptr + bi * 2 + 1, 0.0 * err)
+    gate = (tl.load(ncp_ptr + bi) != 0) & sc_pass
+    hm = tl.load(hm_ptr + bi) != 0
+    ld_ = tl.arange(0, 8)
+    ml = ld_ < 7
+    vr = tl.load(vr_ptr + bi * 7 + ld_, mask=ml, other=0) != 0
+    tl.store(vu_ptr + bi * 7 + ld_, (vr & gate).to(tl.int8), mask=ml)
+    tl.store(vmv_ptr + bi * 7 + ld_, (vr & hm & gate).to(tl.int8), mask=ml)
+
+
 class FusedHead(pt.SurgicalCopyTrend):
     """The copy/trend head with the stages that have Triton kernels replaced one by one (the other stages and the order of
     the stages are the PyTorch code)."""
@@ -2788,168 +3279,121 @@ class FusedHead(pt.SurgicalCopyTrend):
         _kernel(_k_calm, 2, 2)(
             (b,), x_ctx, obs_u8, a_cl, k64, calm_feats, ncp, steps, v
         )
-        not_calm_plateau = ncp.view(torch.bool)
 
         w_pair = self._compute_cov_coupling(z_bv, obs_f_bv, var_mask, valid_j_f)
 
         # univariate and recent-gated multivariate exact pattern lookup (asinh space)
         s = steps + 1
-        multi = v > 1
-        rel_all, ext_all, lvl_all, _, us_all, f_all, mask_all, km_all, ft_all = (
-            self._pattern_distances(
-                z_bv.reshape(b * v, steps), obs_f_bv.reshape(b * v, steps)
-            )
+        pat = pattern_forward(
+            self, z_bv.reshape(b * v, steps), obs_f_bv.reshape(b * v, steps)
         )
-        if multi:
-            rel_bv = rel_all.view(b, v, s)
-            ext_bv = ext_all.view(b, v, s)
-            rel_u, ext_u, lvl_u = (
-                rel_bv[:, 0],
-                ext_bv[:, 0],
-                lvl_all.view(b, v, s)[:, 0],
-            )
-            us_u = us_all.view(b, v, s)[:, 0]
-            f_u, mask_u = (
-                f_all.view(b, v, s, -1)[:, 0],
-                mask_all.view(b, v, s, -1)[:, 0],
-            )
-            km_u, ft_u = km_all.view(b, v, -1, s)[:, 0], ft_all.view(b, v, -1, s)[:, 0]
-            w_work = w_pair[:, :1, :]
-            w_sum_cov = w_work.sum(dim=-1, keepdim=True)
-            has_mv = (w_sum_cov.squeeze(-1) > 0.04).reshape(rows)
-            # the coupled score rows (relative and extra): two products of batch B each, as in the research code (one
-            # product of batch 2B can round differently in the last bits of the bf16 result: found on a batched call)
-            w_lo = w_work.to(ld)
-            mixed_rel = torch.bmm(w_lo, rel_bv.clamp_max(1e4).to(ld))
-            mixed_ext = torch.bmm(w_lo, ext_bv.clamp_max(1e4).to(ld))
-            denom = 1.0 + w_sum_cov
-            rel_mv = (rel_bv[:, 0] + mixed_rel[:, 0]) / denom.squeeze(1)
-            ext_mv = (ext_bv[:, 0] + mixed_ext[:, 0]) / denom.squeeze(1)
-        else:
-            rel_u, ext_u, lvl_u, us_u = rel_all, ext_all, lvl_all, us_all
-            f_u, mask_u, km_u, ft_u = f_all, mask_all, km_all, ft_all
+        lvl_u = pat.level.view(b, v, s)[:, 0]
+        us_u = pat.usable.view(b, v, s)[:, 0]
+        bf = torch.bfloat16
+        f32 = torch.float32
+        # the coupled score rows (relative and extra): two products of batch B each, as in the research code (one
+        # product of batch 2B can round differently in the last bits of the bf16 result: found on a batched call)
+        relc = torch.empty((b, v, s), dtype=bf, device=device)
+        extc = torch.empty((b, v, s), dtype=bf, device=device)
+        w_lo = torch.empty((b, 1, v), dtype=bf, device=device)
+        wsum = torch.empty((b,), dtype=f32, device=device)
+        _kernel(_k_mv1, 2, 2, NV=_tile_of(v, b), CFGV=_cfg(v, b), BS=512)(
+            (b, _cdiv(s, 512)),
+            pat.relative,
+            pat.extra,
+            w_pair,
+            relc,
+            extc,
+            w_lo,
+            wsum,
+            s,
+            v,
+        )
+        mixed_rel = torch.bmm(w_lo, relc)
+        mixed_ext = torch.bmm(w_lo, extc)
+        scored = torch.empty((b, 5, s), dtype=f32, device=device)
+        has_mv = torch.empty((b,), dtype=torch.int8, device=device)
+        _kernel(_k_mv2, 2, 2, BS=512)(
+            (b, _cdiv(s, 512)),
+            pat.relative,
+            pat.extra,
+            mixed_rel,
+            mixed_ext,
+            wsum,
+            t.level_w5,
+            scored,
+            has_mv,
+            s,
+            v,
+        )
+        sharp = t.sharp5
 
         z_work = z_bv[:, 0]
         obs_f_work = obs_f_bv[:, 0]
         readout_cache = self._prep_readout_cache(z_work, obs_f_work)
 
-        # all candidate sharpnesses in one read-out
-        if multi:
-            rel5 = torch.cat(
-                (
-                    rel_u[:, None, :].expand(rows, self.n_u_rel, s),
-                    rel_mv[:, None, :].expand(rows, self.n_mv, s),
-                ),
-                dim=1,
-            )
-            ext5 = torch.cat(
-                (
-                    ext_u[:, None, :].expand(rows, self.n_u_rel, s),
-                    ext_mv[:, None, :].expand(rows, self.n_mv, s),
-                ),
-                dim=1,
-            )
-            scored = (rel5 + t.level_w5[None, :, None] * ext5).clamp(0.0, 1e6)
-            sharp = t.sharp5
-        else:
-            scored = (
-                rel_u[:, None, :]
-                + self.level_weights[None, :, None] * ext_u[:, None, :]
-            ).clamp(0.0, 1e6)
-            sharp = self.sharp_t
-        if multi:
-            # Two read-outs (3 and 2 candidates), as the research code has them, not one with 5: the sums over the
-            # pattern positions (`n_eff`, `mean_score`) are float32 reductions over rows of s = steps + 1 values, and
-            # a row longer than 128 values is summed in an order that depends on where it sits in memory (vectorised
-            # loads with an alignment prologue), so merging the candidates moves the rows and changes the last bit
-            # (found on 1 of 3,058 validation forecasts). On CPU exp, log and log1p depend on the array size in the
-            # same way.
-            nu_ = self.n_u_rel
-            shared_ro = self._readout_shared(readout_cache, lvl_u, us_u)
-            first_ = self._readout_all(
-                readout_cache, scored[:, :nu_], lvl_u, us_u, sharp[:nu_], shared_ro
-            )
-            second_ = self._readout_all(
-                readout_cache, scored[:, nu_:], lvl_u, us_u, sharp[nu_:], shared_ro
-            )
-            valid_raw, ahead = first_[4], first_[5]
-            mean_sc_u = first_[
-                6
-            ]  # (rows, 7, 3): the sharpest univariate candidate is the last one
-        else:
-            rel_out_a, abs_out_a, spr_out_a, conf_out_a, valid_raw, ahead, mean_sc = (
-                self._readout_all(readout_cache, scored, lvl_u, us_u, sharp)
-            )
-        nu = self.n_u_rel
+        # Two read-outs (3 and 2 candidates), as the research code has them, not one with 5: the sums over the pattern
+        # positions (`n_eff`, `mean_score`) are float32 reductions over rows of s = steps + 1 values, and a row longer than
+        # 128 values is summed in an order that depends on where it sits in memory (vectorised loads with an alignment
+        # prologue), so merging the candidates moves the rows and changes the last bit.
+        nu_ = self.n_u_rel
+        shared_ro = self._readout_shared(readout_cache, lvl_u, us_u)
+        first_ = self._readout_all(
+            readout_cache, scored[:, :nu_], lvl_u, us_u, sharp[:nu_], shared_ro
+        )
+        second_ = self._readout_all(
+            readout_cache, scored[:, nu_:], lvl_u, us_u, sharp[nu_:], shared_ro
+        )
+        valid_raw = first_[4]
+        mean_sc_u = first_[
+            6
+        ]  # (rows, 7, 3): the sharpest univariate candidate is the last one
 
-        # hold-out self-check of the pattern lookup (blocks jitter on i.i.d. noise)
+        # hold-out self-check of the pattern lookup (blocks jitter on i.i.d. noise) and the gates of the analog candidates
+        vu = torch.empty((b, leads), dtype=torch.int8, device=device)
+        vmv = torch.empty((b, leads), dtype=torch.int8, device=device)
+        self_check = torch.empty((b, 2), dtype=f32, device=device)
+        n112, cfg112 = _tile_of(self.horizon, b), _cfg(self.horizon, b)
         if steps >= 2 * self.horizon:
             q_sc = steps - self.horizon
-            g_sc = f_u[:, q_sc : q_sc + 1, :]
-            w_sc = mask_u[:, q_sc : q_sc + 1, :] * self.lag_weights
-            km_lo = km_u.to(ld)
-            w_sc_lo = w_sc.to(ld)
-            sh_sc = w_sc_lo @ km_lo
-            own_sc = w_sc * g_sc.square()
-            own_sum = own_sc.sum(-1, keepdim=True)
-            own_km = own_sc.to(ld) @ km_lo
-            lack_sc = own_sum - own_km
-            ev_sc = w_sc.sum(-1, keepdim=True)
-            d_sc = (
-                w_sc_lo @ _square_to(ft_u, ld)
-                - _mul_to(w_sc * g_sc, 2.0, ld) @ ft_u.to(ld)
-                + own_km
-                + self.fill_val * lack_sc
-            ) / (sh_sc + self.fill_val * (ev_sc - sh_sc)).clamp_min(1e-6)
-            en_sc = own_sum / ev_sc.clamp_min(1e-6)
-            rel_sc = (d_sc.clamp_min(0.0) / (en_sc + 1e-4)).squeeze(1)
-            ok_sc = (
-                (sh_sc.squeeze(1) >= 0.02 * ev_sc.squeeze(-1))
-                & (c.pos[None, :] + self.horizon <= q_sc)
-                & c.pos_ge_p
+            w_sc = torch.empty((b, 1, 160), dtype=bf, device=device)
+            own_sc = torch.empty((b, 1, 160), dtype=bf, device=device)
+            twg_sc = torch.empty((b, 1, 160), dtype=bf, device=device)
+            sums = torch.empty((b, 2), dtype=f32, device=device)
+            _kernel(_k_p_q, 4, 2, CFG=_cfg(160, b), N=_tile_of(160, b))(
+                (b,),
+                pat.mean,
+                pat.seen,
+                pat.level,
+                c.gidx,
+                self.lag_weights,
+                w_sc,
+                own_sc,
+                twg_sc,
+                sums,
+                steps,
+                v,
+                q_sc,
             )
-            has_sc = ok_sc.any(dim=-1)
-            best_i = rel_sc.masked_fill(~ok_sc, 1e9).argmin(dim=-1)
-            ar_idx = self._const(
-                ("ar", rows, device), lambda: torch.arange(rows, device=device)
-            )
-            pred_sc = (
-                ahead[ar_idx, best_i]
-                - lvl_u[ar_idx, best_i, None]
-                + lvl_u[:, q_sc : q_sc + 1]
-            )
-            true_sc = z_work[:, q_sc : q_sc + self.horizon]
-            naive_sc = (
-                (true_sc - z_work[:, q_sc - 1 : q_sc])
-                .abs()
-                .mean(dim=-1)
-                .clamp_min(1e-4)
-            )
-            err_sc = (pred_sc - true_sc).abs().mean(dim=-1) / naive_sc
-            self_check = torch.stack(
-                (
-                    torch.where(has_sc, torch.log1p(err_sc.clamp(0, 10)), t.zero32),
-                    has_sc.float(),
-                ),
-                dim=1,
-            )
-            # copy if the hold-out beats naive (< 0.90) or the sharp match is very tight (< 0.08)
-            sc_pass = (has_sc & (err_sc < 0.90)) | (mean_sc_u[:, 0, nu - 1] < 0.08)
+            km_u = pat.km.view(b, v, 160, s)[:, 0]
+            sq_u = pat.sq.view(b, v, 160, s)[:, 0]
+            ft_u = pat.ft.view(b, v, 160, s)[:, 0]
+            sh_sc = torch.bmm(w_sc, km_u)
+            own_km = torch.bmm(own_sc, km_u)
+            t1_sc = torch.bmm(w_sc, sq_u)
+            t2_sc = torch.bmm(twg_sc, ft_u)
+            _kernel(_k_gate, 4, 2, DO_SC=True, CFG112=cfg112, N112=n112, BS=512)(
+                (b,), sh_sc, own_km, t1_sc, t2_sc, sums, pat.level, z_bv, mean_sc_u, ncp, has_mv,
+                valid_raw.view(torch.uint8), self_check, vu, vmv, steps, v, q_sc, self.horizon,
+            )  # fmt: skip
         else:
             # short context (< 224): only genuinely tight matches (< 0.12)
-            self_check = self._const(
-                ("z2", rows, device), lambda: torch.zeros(rows, 2, device=device)
-            )
-            sc_pass = mean_sc_u[:, 0, nu - 1] < 0.12
-        analog_gate = (not_calm_plateau & sc_pass)[:, None]
-        valid_u = valid_raw & analog_gate
-        if multi:
-            valid_mv = valid_raw & has_mv[:, None] & analog_gate
-        else:
-            valid_mv = self._const(
-                ("f", rows, device),
-                lambda: torch.zeros(rows, leads, dtype=torch.bool, device=device),
-            )
+            _kernel(_k_gate, 4, 2, DO_SC=False, CFG112=cfg112, N112=n112, BS=512)(
+                (b,), vu, vu, vu, vu, vu, pat.level, z_bv, mean_sc_u, ncp, has_mv,
+                valid_raw.view(torch.uint8), self_check, vu, vmv, steps, v, 0, self.horizon,
+            )  # fmt: skip
+        valid_u = vu.view(torch.bool)
+        valid_mv = vmv.view(torch.bool)
 
         # safe local trends (asinh space)
         tr_paths, tr_conf, valid_tr = self._compute_unchoked_trends(xw, ow, alw, asw)
