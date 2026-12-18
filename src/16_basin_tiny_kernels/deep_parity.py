@@ -243,7 +243,7 @@ def request_sets(args):
                 k = int(
                     rng.choice([0, 1, 2, 3, 4, 5], p=[0.1, 0.25, 0.2, 0.2, 0.15, 0.1])
                 )
-                b = int(rng.choice([2, 3, 4, 5, 6, 8]))
+                b = int(rng.choice(args.batch_sizes))
                 ctx = np.stack(
                     [fuzz.add_gaps(rng, fuzz.make_series(rng, n)) for _ in range(b)]
                 )[:, None, :]
@@ -309,6 +309,13 @@ def main():
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--n", type=int, default=200, help="fuzz requests")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument(
+        "--batch-sizes",
+        type=int,
+        nargs="+",
+        default=[2, 3, 4, 5, 6, 8],
+        help="batch sizes of the fuzzbatch set",
+    )
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument(
         "--max-report",
