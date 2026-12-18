@@ -28,6 +28,8 @@ from types import SimpleNamespace
 import numpy as np
 import torch
 import torch.nn.functional as F
+import triton
+import triton.language as tl
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -67,6 +69,33 @@ def _is_float_array(a) -> bool:
     return isinstance(a, np.ndarray) and a.dtype in _FLOAT_DTYPES
 
 
+@triton.jit(do_not_specialize=["N"])
+def _k_copy(src_ptr, dst_ptr, N, BLK: tl.constexpr):
+    """dst[i] = src[i] for the float32 values i < N (a kernel, where `copy_` between a device tensor and host memory would be a
+    transfer of the copy engine)."""
+    i = tl.program_id(0) * BLK + tl.arange(0, BLK)
+    m = i < N
+    tl.store(dst_ptr + i, tl.load(src_ptr + i, mask=m), mask=m)
+
+
+class _HostAlias:
+    """A CUDA array interface over page-locked host memory: with unified addressing a kernel can read and write it directly."""
+
+    def __init__(self, tensor: torch.Tensor):
+        self.__cuda_array_interface__ = {
+            "data": (tensor.data_ptr(), False),
+            "shape": tuple(tensor.shape),
+            "typestr": "<f4",
+            "version": 2,
+            "strides": None,
+        }
+
+
+def _host_alias(tensor: torch.Tensor, device: torch.device) -> torch.Tensor:
+    """A CUDA tensor over the memory of the page-locked float32 tensor `tensor` (no copy)."""
+    return torch.as_tensor(_HostAlias(tensor), device=device)
+
+
 class _Entry:
     """One captured request shape: the graph and everything it reads or writes."""
 
@@ -79,12 +108,12 @@ class _Entry:
         "host_up_np",
         "host_out",
         "host_out_np",
-        "dev_in",
-        "dev_up",
-        "dev_q",
         "vm2",
         "plans",
         "overlap",
+        "alias_in",
+        "alias_up",
+        "alias_out",
         "ok",
         "n_fill",
     )
@@ -567,23 +596,19 @@ class BasinTinyFull(tri.BasinTinyTriton):
         if ent.kind == "one":
 
             def body():
-                ent.dev_in.copy_(ent.host_in, non_blocking=True)
                 with amp:
-                    q2 = self(ent.dev_in, vm2)  # (2, V, 112, 9)
+                    q2 = self(ent.alias_in, vm2)  # (2, V, 112, 9)
                 tri._STREAM[0] = torch.cuda.current_stream().cuda_stream
                 tri._kernel(tri._k_finish, 2, 2, BR=128)(
-                    (tri._cdiv(112, 128),), q2, ent.dev_q, 1, q2.shape[1], 112
+                    (tri._cdiv(112, 128),), q2, ent.alias_out, 1, q2.shape[1], 112
                 )
-                ent.host_out.copy_(ent.dev_q, non_blocking=True)
 
             return body
 
         w = pt.UPSAMPLE_W
 
         def body():  # the three model calls of a short history: `basin_tiny_pytorch.predict_batch` for one request
-            ent.dev_in.copy_(ent.host_in, non_blocking=True)
-            ent.dev_up.copy_(ent.host_up, non_blocking=True)
-            pack = ent.dev_in
+            pack = ent.alias_in
             main = torch.cuda.current_stream()
             first = self._call_stream if ent.overlap else None
             if first is not None:
@@ -600,7 +625,7 @@ class BasinTinyFull(tri.BasinTinyTriton):
                 q = 0.5 * (q2[:1] - q2[1:].flip(dims=[-1]))
             self._head_stream = self._head_streams[1]
             with amp:
-                q1_all = self(ent.dev_up, vm2)
+                q1_all = self(ent.alias_up, vm2)
             q1 = 0.5 * (q1_all[:1] - q1_all[1:].flip(dims=[-1]))
             q1_true = q1[:, :, 1::2, :]
             med1_true = q1_true[..., 4]
@@ -615,7 +640,10 @@ class BasinTinyFull(tri.BasinTinyTriton):
             q_up = torch.cat([q1_true[:, 0], q2_true], dim=1)
             q = (1.0 - w) * q + w * q_up
             q = q.cummax(dim=-1).values
-            ent.host_out.copy_(q, non_blocking=True)
+            tri._STREAM[0] = torch.cuda.current_stream().cuda_stream
+            _kernel(_k_copy, 2, 2, BLK=1024)(
+                (_cdiv(q.numel(), 1024),), q, ent.alias_out, q.numel()
+            )
 
         return body
 
@@ -706,7 +734,7 @@ class BasinTinyFull(tri.BasinTinyTriton):
 
     def _call_shapes(self, ent: _Entry) -> list[tuple[int, int, int]]:
         """(rows, variates, context patches) of every model call of the request of `ent`."""
-        b, v, n_hist = ent.dev_in.shape
+        b, v, n_hist = ent.alias_in.shape
         lengths = [n_hist]
         if ent.kind == "multi":
             # the upsampled history, and the history with the first forecast appended, upsampled
@@ -842,16 +870,16 @@ class BasinTinyFull(tri.BasinTinyTriton):
             shape_out = (1, 9, 112)
         ent.host_in = torch.empty(shape_in, dtype=torch.float32).pin_memory()
         ent.host_in_np = ent.host_in.numpy()
-        ent.dev_in = torch.empty(shape_in, dtype=torch.float32, device=device)
         if shape_up is not None:
             ent.host_up = torch.empty(shape_up, dtype=torch.float32).pin_memory()
             ent.host_up_np = ent.host_up.numpy()
-            ent.dev_up = torch.empty(shape_up, dtype=torch.float32, device=device)
         else:
-            ent.host_up = ent.host_up_np = ent.dev_up = None
+            ent.host_up = ent.host_up_np = None
+        ent.alias_in = _host_alias(ent.host_in, device)
+        ent.alias_up = None if ent.host_up is None else _host_alias(ent.host_up, device)
         ent.host_out = torch.empty(shape_out, dtype=torch.float32).pin_memory()
+        ent.alias_out = _host_alias(ent.host_out, device)
         ent.host_out_np = ent.host_out.numpy()
-        ent.dev_q = torch.empty((1, 9, 112), dtype=torch.float32, device=device)
         ok = self._capture(key, ent, lambda: self._fill(ent, ctx, cov, multi))
         if not ok:
             self._bad[key] = self._bad.get(key, 0) + 1
