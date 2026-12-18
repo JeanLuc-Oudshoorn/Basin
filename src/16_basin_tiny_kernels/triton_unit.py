@@ -712,6 +712,62 @@ def test_prelude(args):
     return bad_calls == 0
 
 
+def test_features_fuzz(args):
+    """The features stage (causal per-patch statistics in float64, patch features) on random contexts: 1 to 8 rows, 1 to 8 variates,
+    2 to 2,600 steps (the longest are cut to 2,048), gaps, NaN blocks, wide dynamic range, scale changes."""
+    import head_fuzz
+
+    device = torch.device("cuda")
+    pure, tri, model = setup(device)
+    tmodel = tri.load_model(CKPT, device)
+    rng = np.random.default_rng(args.seed)
+    amp = torch.amp.autocast("cuda", dtype=torch.bfloat16)
+    bad_calls, total = 0, 0
+    for _ in range(10 * args.n):
+        b = int(rng.choice([1, 2, 2, 3, 4, 8]))
+        v = int(rng.integers(1, 9))
+        length = int(
+            rng.choice(
+                [
+                    2,
+                    5,
+                    31,
+                    33,
+                    64,
+                    100,
+                    128,
+                    129,
+                    255,
+                    256,
+                    500,
+                    1024,
+                    2047,
+                    2600,
+                    rng.integers(2, 2600),
+                ]
+            )
+        )
+        x = head_fuzz.random_series(rng, b * v, length).reshape(b, v, length)
+        gaps = rng.random((b, v, length)) < rng.choice([0.0, 0.0, 0.02, 0.3, 0.9])
+        x = np.where(gaps, np.nan, x).astype(np.float32)
+        if rng.random() < 0.2:
+            x[..., : int(rng.integers(0, length))] = np.nan
+        ctx = torch.from_numpy(x).to(device)
+        with torch.inference_mode(), amp:
+            want = model._compute_causal_patch_features(ctx)
+            got = tri.features_forward(tmodel, ctx)
+        bad = deep_compare(got, want)
+        total += 1
+        if bad:
+            bad_calls += 1
+            if bad_calls <= 4:
+                print(f"  b={b} v={v} L={length}: " + "; ".join(bad[:4]))
+    print(
+        f"features fuzz: {total - bad_calls} of {total} random contexts bit-identical"
+    )
+    return bad_calls == 0
+
+
 TESTS = {
     "lsum": test_lsum,
     "block": test_block,
@@ -722,6 +778,7 @@ TESTS = {
     "decode_fuzz": test_decode_fuzz,
     "prelude": test_prelude,
     "block_fuzz": test_block_fuzz,
+    "features_fuzz": test_features_fuzz,
 }
 
 

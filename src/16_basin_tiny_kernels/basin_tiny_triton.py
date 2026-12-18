@@ -619,7 +619,57 @@ def _lin_ok(a, w, b, silu: bool, bn: int) -> bool:
             ref = F.silu(ref)
         return ref, _lin(x, w, b, silu, bn)
 
-    return _calibrated(("lin", m, n, k, silu), pair, device)
+    return _acc_ok(m, k, n, device) and _calibrated(
+        ("lin", m, n, k, silu), pair, device
+    )
+
+
+@triton.jit(do_not_specialize=["M"])
+def _k_acc32(
+    a_ptr,
+    w_ptr,
+    o_ptr,
+    M,
+    N: tl.constexpr,
+    K: tl.constexpr,
+    BM: tl.constexpr,
+    BN: tl.constexpr,
+    BK: tl.constexpr,
+):
+    """The float32 accumulators of a (M, K) x (N, K)^T bf16 product: one chain over K, no bias, no rounding."""
+    rm = tl.program_id(0) * BM + tl.arange(0, BM)
+    mm = rm < M
+    rn = tl.program_id(1) * BN + tl.arange(0, BN)
+    acc = _gemm_rows(a_ptr, w_ptr, rm, mm, rn, K, BM, BN, BK)
+    tl.store(o_ptr + rm[:, None] * N + rn[None, :], acc, mask=mm[:, None])
+
+
+def _acc_ok(m: int, k: int, n: int, device) -> bool:
+    """Whether the Triton chain over K gives the float32 accumulators of cuBLAS for a product of m rows (K = k, N = n). A bf16
+    result hides a different order of the additions in all but about one element in 65,000, a float32 one does not
+    (`mm(out_dtype=float32)`). For one row cuBLAS runs a gemv kernel in another order than the chain; the other row counts
+    tested (1 to 1,024) match."""
+    key = ("acc", m, k, n)
+    ok = _CAL.get(key)
+    if ok is None:
+
+        def pair(g):
+            x = _rand_bf16((m, k), g, device)
+            w = _rand_bf16((n, k), g, device)
+            ref = torch.mm(x, w.t(), out_dtype=torch.float32)
+            out = torch.empty((m, n), dtype=torch.float32, device=device)
+            bm, wp = _tiles(m)
+            bn = 64 if n % 64 == 0 else 16
+            _kernel(
+                _k_acc32, wp, 3, N=n, K=k, BM=bm, BN=bn, BK=64 if k % 64 == 0 else 32
+            )((_cdiv(m, bm), n // bn), x, w, out, m)
+            return ref, out
+
+        try:
+            ok = _calibrated(key, pair, device)
+        except Exception:  # a torch without `out_dtype` for mm: no Triton linear layers
+            ok = _CAL[key] = False
+    return ok
 
 
 @triton.jit
@@ -4228,7 +4278,12 @@ def _residual_mlp_2(head, x):
         xr = _rand_bf16((m, 384), g, device)
         return _residual_mlp_ref(head, xr), _residual_mlp_tri(head, xr)
 
-    if _calibrated(("mlp2", m), pair, device):
+    if (
+        _acc_ok(m, 384, 768, device)
+        and _acc_ok(m, 768, 1344, device)
+        and _acc_ok(m, 384, 1344, device)
+        and _calibrated(("mlp2", m), pair, device)
+    ):
         return _residual_mlp_tri(head, x)
     return _residual_mlp_ref(head, x)
 
@@ -4611,7 +4666,11 @@ class FusedHead(pt.SurgicalCopyTrend):
             r, t = ref(x), tri(x)
             return torch.cat([r[0], r[1]], dim=1), torch.cat([t[0], t[1]], dim=1)
 
-        if _calibrated(("mixer", m), pair, device):
+        if (
+            _acc_ok(m, 192, 192, device)
+            and _acc_ok(m, 192, 176, device)
+            and _calibrated(("mixer", m), pair, device)
+        ):
             return tri(h0)
         return ref(h0)
 
