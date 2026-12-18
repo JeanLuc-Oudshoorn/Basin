@@ -1,13 +1,14 @@
 """Tests of the graph layer of `basin_tiny_full.py` (the kernels themselves are those of `basin_tiny_triton.py`, tested there).
 
-    python full_unit.py [stress] [streams] [pool] [--module basin_tiny_full.py] [--rounds 6]
+    python full_unit.py [stress] [streams] [pool] [copyengine] [--module basin_tiny_full.py] [--rounds 6]
 
 stress   a graph keeps reading and writing the buffers it was captured with, so nothing it addresses may be freed or reused: with a
          cache of 4 graphs, a cache of 3 plans, eager requests of other shapes between the replays, and the free GPU memory
          overwritten with NaN before every request, every replay must still give the bits of the eager Triton forecast
 streams  eager requests that go through the pure code or the Triton kernels, between replays and after captures, must not be
          disturbed by the stream the graphs were captured on
-pool     a graph that is dropped from the cache gives its memory back and the graphs captured after it are not affected
+pool     the graphs of a full cache are dropped together, and the graphs captured after that are not affected
+copyengine  the path without zero copy (staging buffers on the device and transfers of the copy engine) gives the same bits
 """
 
 import argparse
@@ -142,9 +143,41 @@ def test_pool(mod, model) -> bool:
     return ok
 
 
+def test_copy_engine(mod, model) -> bool:
+    """Without zero copy (the history and the result move through staging buffers and transfers of the copy engine) the forecasts are the
+    same: the path used on systems where a kernel cannot read host memory."""
+    print(f"zero copy on this system: {model.zero_copy}")
+    model.zero_copy = False
+    rng = np.random.default_rng(9)
+    bad = total = 0
+    for length, k in (
+        (64, 0),
+        (100, 2),
+        (256, 3),
+        (700, 0),
+        (130, 1),
+        (2100, 4),
+        (300, 5),
+    ):
+        ctx, cov = make_request(rng, length, k)
+        for _ in range(2):  # the capture and a replay
+            got = mod.forecast_one(model, DEVICE, ctx, cov)
+            want = mod.tri.forecast_one(model, DEVICE, ctx, cov)
+            total += 1
+            if not same_bits(got, want):
+                bad += 1
+                print(f"  MISMATCH L={length} K={k}")
+    print(
+        f"copy engine: {total - bad} of {total} identical ({model.graph_stats}, failures {model.graph_failures})"
+    )
+    return bad == 0 and model.graph_stats["replays"] >= 7
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("tests", nargs="*", default=["stress", "streams", "pool"])
+    ap.add_argument(
+        "tests", nargs="*", default=["stress", "streams", "pool", "copyengine"]
+    )
     ap.add_argument("--module", default=str(HERE / "basin_tiny_full.py"))
     ap.add_argument("--rounds", type=int, default=6)
     args = ap.parse_args()
@@ -159,6 +192,8 @@ def main():
             ok &= test_streams(mod, model, args.rounds)
         elif name == "pool":
             ok &= test_pool(mod, model)
+        elif name == "copyengine":
+            ok &= test_copy_engine(mod, model)
         else:
             raise SystemExit(f"unknown test {name}")
         del model

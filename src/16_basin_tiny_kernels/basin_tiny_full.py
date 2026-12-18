@@ -111,9 +111,9 @@ class _Entry:
         "vm2",
         "plans",
         "overlap",
-        "alias_in",
-        "alias_up",
-        "alias_out",
+        "io_in",
+        "io_up",
+        "io_out",
         "ok",
         "n_fill",
     )
@@ -408,6 +408,7 @@ class BasinTinyFull(tri.BasinTinyTriton):
     """`BasinTinyTriton` whose requests are replayed from CUDA graphs (see the module doc string)."""
 
     use_graphs = True
+    zero_copy = False  # set by `prepare`: kernels read the history from, and write the result to, page-locked host memory
     concurrent_head = True  # in a graph, the part of the head that needs the history only runs beside the layers
     graph_cache = (
         64  # request shapes kept as graphs (least recently used ones are dropped)
@@ -436,6 +437,7 @@ class BasinTinyFull(tri.BasinTinyTriton):
         }
         self._pool = None
         self._side = None
+        self.zero_copy = self.tri and self._probe_zero_copy(device)
         if self.tri:
             self._pool = torch.cuda.graph_pool_handle()
             self._side = torch.cuda.Stream(device)
@@ -596,19 +598,26 @@ class BasinTinyFull(tri.BasinTinyTriton):
         if ent.kind == "one":
 
             def body():
+                if not self.zero_copy:
+                    ent.io_in.copy_(ent.host_in, non_blocking=True)
                 with amp:
-                    q2 = self(ent.alias_in, vm2)  # (2, V, 112, 9)
+                    q2 = self(ent.io_in, vm2)  # (2, V, 112, 9)
                 tri._STREAM[0] = torch.cuda.current_stream().cuda_stream
                 tri._kernel(tri._k_finish, 2, 2, BR=128)(
-                    (tri._cdiv(112, 128),), q2, ent.alias_out, 1, q2.shape[1], 112
+                    (tri._cdiv(112, 128),), q2, ent.io_out, 1, q2.shape[1], 112
                 )
+                if not self.zero_copy:
+                    ent.host_out.copy_(ent.io_out, non_blocking=True)
 
             return body
 
         w = pt.UPSAMPLE_W
 
         def body():  # the three model calls of a short history: `basin_tiny_pytorch.predict_batch` for one request
-            pack = ent.alias_in
+            if not self.zero_copy:
+                ent.io_in.copy_(ent.host_in, non_blocking=True)
+                ent.io_up.copy_(ent.host_up, non_blocking=True)
+            pack = ent.io_in
             main = torch.cuda.current_stream()
             first = self._call_stream if ent.overlap else None
             if first is not None:
@@ -625,7 +634,7 @@ class BasinTinyFull(tri.BasinTinyTriton):
                 q = 0.5 * (q2[:1] - q2[1:].flip(dims=[-1]))
             self._head_stream = self._head_streams[1]
             with amp:
-                q1_all = self(ent.alias_up, vm2)
+                q1_all = self(ent.io_up, vm2)
             q1 = 0.5 * (q1_all[:1] - q1_all[1:].flip(dims=[-1]))
             q1_true = q1[:, :, 1::2, :]
             med1_true = q1_true[..., 4]
@@ -642,8 +651,10 @@ class BasinTinyFull(tri.BasinTinyTriton):
             q = q.cummax(dim=-1).values
             tri._STREAM[0] = torch.cuda.current_stream().cuda_stream
             _kernel(_k_copy, 2, 2, BLK=1024)(
-                (_cdiv(q.numel(), 1024),), q, ent.alias_out, q.numel()
+                (_cdiv(q.numel(), 1024),), q, ent.io_out, q.numel()
             )
+            if not self.zero_copy:
+                ent.host_out.copy_(ent.io_out, non_blocking=True)
 
         return body
 
@@ -732,9 +743,23 @@ class BasinTinyFull(tri.BasinTinyTriton):
             )
         )
 
+    def _probe_zero_copy(self, device: torch.device) -> bool:
+        """Whether a kernel can read and write page-locked host memory directly on this system (it can with unified addressing; where
+        it cannot, the graphs use staging buffers on the device and transfers of the copy engine, which cost about 150 us here)."""
+        try:
+            h_in = torch.arange(1024, dtype=torch.float32).pin_memory()
+            h_out = torch.zeros(1024, dtype=torch.float32).pin_memory()
+            a_in, a_out = _host_alias(h_in, device), _host_alias(h_out, device)
+            tri._STREAM[0] = torch.cuda.current_stream().cuda_stream
+            _kernel(_k_copy, 2, 2, BLK=1024)((1,), a_in, a_out, 1024)
+            torch.cuda.synchronize()
+            return bool(torch.equal(h_out, h_in))
+        except Exception:  # noqa: BLE001 - no zero copy on this system
+            return False
+
     def _call_shapes(self, ent: _Entry) -> list[tuple[int, int, int]]:
         """(rows, variates, context patches) of every model call of the request of `ent`."""
-        b, v, n_hist = ent.alias_in.shape
+        b, v, n_hist = ent.io_in.shape
         lengths = [n_hist]
         if ent.kind == "multi":
             # the upsampled history, and the history with the first forecast appended, upsampled
@@ -875,10 +900,23 @@ class BasinTinyFull(tri.BasinTinyTriton):
             ent.host_up_np = ent.host_up.numpy()
         else:
             ent.host_up = ent.host_up_np = None
-        ent.alias_in = _host_alias(ent.host_in, device)
-        ent.alias_up = None if ent.host_up is None else _host_alias(ent.host_up, device)
+        if self.zero_copy:
+            ent.io_in = _host_alias(ent.host_in, device)
+            ent.io_up = (
+                None if ent.host_up is None else _host_alias(ent.host_up, device)
+            )
+        else:  # staging buffers on the device and transfers of the copy engine
+            ent.io_in = torch.empty(shape_in, dtype=torch.float32, device=device)
+            ent.io_up = (
+                None
+                if shape_up is None
+                else torch.empty(shape_up, dtype=torch.float32, device=device)
+            )
         ent.host_out = torch.empty(shape_out, dtype=torch.float32).pin_memory()
-        ent.alias_out = _host_alias(ent.host_out, device)
+        if self.zero_copy:
+            ent.io_out = _host_alias(ent.host_out, device)
+        else:
+            ent.io_out = torch.empty(shape_out, dtype=torch.float32, device=device)
         ent.host_out_np = ent.host_out.numpy()
         ok = self._capture(key, ent, lambda: self._fill(ent, ctx, cov, multi))
         if not ok:
