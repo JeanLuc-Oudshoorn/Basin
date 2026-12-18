@@ -28,6 +28,12 @@ def main():
     ap.add_argument("--length", type=int, default=256)
     ap.add_argument("--variates", type=int, default=4)
     ap.add_argument(
+        "--batch",
+        type=int,
+        default=2,
+        help="rows of the call (a request is a mirror pair: 2)",
+    )
+    ap.add_argument(
         "--first", type=int, default=60, help="how many kernels to list in launch order"
     )
     args = ap.parse_args()
@@ -39,8 +45,8 @@ def main():
     rng = np.random.default_rng(0)
     t = np.arange(args.length, dtype=np.float32)
     x = np.sin(t * 0.21)[None, None, :] * (
-        1 + rng.random((1, args.variates, 1))
-    ) + 0.1 * rng.standard_normal((1, args.variates, args.length))
+        1 + rng.random((args.batch, args.variates, 1))
+    ) + 0.1 * rng.standard_normal((args.batch, args.variates, args.length))
     x = torch.from_numpy(x.astype(np.float32)).to(dev)
     with torch.inference_mode(), amp:
         for _ in range(5):
@@ -62,7 +68,7 @@ def main():
         prev_end = start + dur
     span = events[-1].time_range.end - events[0].time_range.start
     print(
-        f"L={args.length} V={args.variates}: {len(rows)} kernels, kernel time {sum(r[1] for r in rows):.0f} us, "
+        f"L={args.length} V={args.variates} B={args.batch}: {len(rows)} kernels, kernel time {sum(r[1] for r in rows):.0f} us, "
         f"first start to last end {span:.0f} us"
     )
     agg = collections.OrderedDict()
