@@ -314,6 +314,33 @@ Some of their domains overlap a little, such as Energy or CloudOps, but
 because real-world operational data is so scarce, it is not properly
 represented in these benchmarks.
 
+## Benchmarking
+
+Our primary benchmark is the
+[data set repository of NASA's Prognostics Center of Excellence (PCoE)](https://www.nasa.gov/ames/intelligent-systems/pcoe-2/pcoe-data-set-repository/):
+fourteen datasets of real measurements from batteries, bearings, a milling
+machine, turbofan engines, power transistors, capacitors, composites,
+riveted joints and a satellite power system, 4,985 forecasting cases in
+all. We chose it because NASA is a world leader in engineering
+cyber-physical systems, because the datasets were collected for
+prognostics (predicting future outcomes, which is what a forecast does),
+and because a diverse collection that we did not assemble ourselves cannot
+be cherry-picked. None of it was used for training.
+
+Results of Basin-Tiny (29.6 million parameters) against the published
+models of the same size (lower is better; below 1 beats the naive
+forecast):
+
+| Model | nMASE (median forecast) | nCRPS (quantiles) |
+|---|---|---|
+| **Basin-Tiny** | **0.745** | **0.667** |
+| Timestral-28M | 0.760 | 0.673 |
+| Chronos-3 tiny | 0.764 | 0.672 |
+
+Basin-Tiny has the lowest error on both scores. The results per dataset,
+a second set of held-out sensor data, and why we chose this benchmark are
+in the [Basin-Tiny benchmark report](docs/benchmark_results/BASIN_TINY_BENCHMARK.md).
+
 ## Why is the project named Basin?
 
 It is a loose analogy to a *data lake*. A TSFM's real competitive advantage

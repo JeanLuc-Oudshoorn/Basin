@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -44,6 +45,24 @@ class DealTests(unittest.TestCase):
         used = [c for outcome, covariates in tables for c in (outcome, *covariates)]
         self.assertEqual(sorted(used), list(range(23)))
         self.assertLessEqual(max(len(c) for _, c in tables), real.MAX_COVARIATES)
+
+    def test_a_lower_limit_on_covariates_holds_and_still_uses_every_channel(self):
+        item = stretch(channels=23, covariate_only=frozenset({"sensor 0", "sensor 1"}))
+        for seed in range(20):
+            tables = real.deal(item, item.values[:2000], np.random.default_rng(seed), 5)
+            self.assertLessEqual(max(len(c) for _, c in tables), 5)
+            used = [c for outcome, covariates in tables for c in (outcome, *covariates)]
+            self.assertEqual(len(used), len(set(used)))
+        named = stretch(channels=9, outcomes=("sensor 8",))
+        self.assertEqual(
+            real.deal(named, named.values[:2000], np.random.default_rng(0), 5)[0][0], 8
+        )
+        self.assertEqual(
+            len(
+                real.deal(named, named.values[:2000], np.random.default_rng(0), 5)[0][1]
+            ),
+            5,
+        )
 
     def test_a_named_outcome_is_the_outcome_and_the_rest_describe_it(self):
         item = stretch(outcomes=("sensor 4",))
@@ -170,6 +189,16 @@ class BuildTests(unittest.TestCase):
                 self.assertEqual(str(frame.time_index.dtype), "int64")
                 self.assertTrue((frame.dtypes.iloc[1:] == "float64").all())
                 self.assertLessEqual(len(frame), real.MAX_ROWS)
+            self.assertEqual(summary["max_covariates"], real.MAX_COVARIATES)
+            fewer = real.build(
+                "fewer", readers=readers, progress=lambda m: None, max_covariates=2
+            )
+            self.assertEqual(fewer["max_covariates"], 2)
+            self.assertLessEqual(max(int(k) for k in fewer["covariates_per_table"]), 2)
+            with self.assertRaises(ValueError):
+                real.build(
+                    "too_many", readers=readers, max_covariates=real.MAX_COVARIATES + 1
+                )
             # A collection is made once.
             with self.assertRaises(FileExistsError):
                 real.build("trial", readers=readers, progress=lambda m: None)
@@ -718,6 +747,192 @@ class SpacecraftAndBuildingTests(unittest.TestCase):
         self.assertTrue(
             (np.diff(np.concatenate([s.values[:, 0] for s in fine])) > 0).all()
         )
+
+
+class AddedOnDecember13Tests(unittest.TestCase):
+    """Readers of the collection real_add_v2, on small files of the publishers' formats."""
+
+    def test_a_log_written_on_change_holds_its_reading_until_a_long_silence(self):
+        clock = np.array([0, 1, 2, 10, 11, 100, 101, 102], dtype=float)
+        values = np.arange(8, dtype=float).reshape(-1, 1)
+        grid, edges = real._held_grid(clock, values, 1, 20)
+        # Seconds 3 to 9 hold the reading of second 2; 89 silent seconds end the stretch.
+        self.assertEqual(edges, [0, 12, 15])
+        np.testing.assert_array_equal(
+            grid[:12, 0], [0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 4]
+        )
+        np.testing.assert_array_equal(grid[12:, 0], [5, 6, 7])
+
+    def test_screw_driving_joins_the_steps_of_a_run(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary) / "screw_driving"
+            folder.mkdir()
+            runs = []
+            for n in range(3):
+                steps = [
+                    {
+                        "graph": {
+                            "torque values": [0.1 * k for k in range(150)],
+                            "angle values": list(range(150)),
+                            "gradient values": [0] * 150,
+                        }
+                    },
+                    {
+                        "graph": {
+                            "torque values": [1.0] * 50,
+                            "angle values": list(range(150, 200)),
+                        }
+                    },
+                ]
+                runs.append(
+                    (f"json/001/Ch_{n}.json", json.dumps({"tightening steps": steps}))
+                )
+            with zipfile.ZipFile(folder / "s01_trial.zip", "w") as archive:
+                for name, text in runs:
+                    archive.writestr(name, text)
+                archive.writestr("labels.csv", "run_id\n")
+            found = list(real.screw_driving(Path(temporary)))
+        self.assertEqual(len(found), 3)
+        self.assertEqual(found[0].channels, ["torque", "angle"])
+        self.assertEqual(found[0].values.shape, (200, 2))
+        np.testing.assert_array_equal(found[0].values[:, 1], np.arange(200))
+
+    def test_a_supercapacitor_curve_is_one_grid_of_about_the_set_length(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary) / "supercap_discharge"
+            folder.mkdir()
+            clock = np.round(np.arange(0, 100, 0.01), 2)
+            curve = "\n".join(f"{t},{3 - 0.02 * t},0" for t in clock)
+            text = f"Signal Name,Original\nholding_voltage,3.0\ncapacitance,25\n\n\ntime,value,derivative\n{curve}\n"
+            with zipfile.ZipFile(folder / "set.zip", "w") as archive:
+                archive.writestr("set/25F/Maker/C_A2_DUT1.csv", text)
+                archive.writestr("set/README.md", "not a curve")
+            with patch.object(real, "SUPERCAP_ROWS", 500):
+                (found,) = list(real.supercap_discharge(Path(temporary)))
+        self.assertEqual(found.channels, ["voltage"])
+        self.assertTrue(490 <= len(found.values) <= 501)
+        self.assertAlmostEqual(found.values[0, 0], 3.0 - 0.02 * 0.095, places=6)
+
+    def test_the_milling_currents_are_kept_on_their_own_clock(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary) / "rzeszow_milling" / "cycles"
+            folder.mkdir(parents=True)
+            rows = 60_000
+            frame = {
+                name: np.sin(np.arange(rows) / 50.0)
+                for name in (
+                    "Accelerometer - Spindle +Y",
+                    "Accelerometer - Spindle -Z",
+                    "Accelerometer - Spindle -X",
+                    "Accelerometer - X Driving axle +Z",
+                    "Accelerometer - X Driving axle -X",
+                    "Accelerometer - Y Driving axle +Z",
+                    "Accelerometer - Y Driving axle +Y",
+                    "Accelerometer - Y Driving axle -X",
+                )
+            }
+            clock = np.full(rows, np.nan)
+            clock[:30_000] = (
+                np.arange(30_000) * 2.0
+            )  # the currents end before the vibration
+            frame["Timestamps - Current"] = clock
+            for k, name in enumerate(
+                (
+                    "Current - Spindle L1",
+                    "Current - Driving axle X L1",
+                    "Current - Driving axle Y L1",
+                    "Current - Driving axle Z L1",
+                )
+            ):
+                values = np.full(rows, np.nan)
+                values[:30_000] = np.repeat(np.arange(300) + k, 100)
+                frame[name] = values
+            pd.DataFrame(frame).astype(np.float32).to_parquet(
+                folder / "P001_F01_C1.parquet"
+            )
+            found = list(real.rzeszow_milling(Path(temporary)))
+        vibration = [
+            s
+            for s in found
+            if s.name.endswith("/vibration@0") or "/vibration@" in s.name
+        ]
+        (currents,) = [s for s in found if s.name.endswith("/current")]
+        self.assertEqual(len(vibration), real.RZESZOW_VIBRATION_PIECES)
+        self.assertEqual(currents.values.shape, (300, 4))
+        np.testing.assert_array_equal(currents.values[:, 0], np.arange(300))
+
+    def test_cfrp_tubes_pair_peaks_with_valleys_and_keep_the_load_as_a_covariate(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary) / "cfrp_tube_fatigue"
+            folder.mkdir()
+            cycles = 1000
+            rows = []
+            for k in range(cycles):
+                rows.append(
+                    f"{0.5 + 0.001 * k}\t{2 * k}\t5.0\t{0.1 * k}"
+                )  # peak: displacement creeps up
+                rows.append(f"{-0.1}\t{2 * k + 1}\t-0.5\t{0.1 * k + 0.05}")  # valley
+            text = (
+                "MTS793|MPT|PLK\n\nData Acquisition\t\tMultiaxial Fatigue\n"
+                "Axial Displacement\tAxial Count\tAxial Force\tTime\nmm\tsegments\tkN\tSec\n"
+                + "\n".join(rows)
+                + "\n"
+            )
+            (folder / "R05_1_45_1pp.dat").write_text(text, encoding="latin-1")
+            snapshot = (
+                "MTS793|MPT|PLK\n\nCyclic Acquisition\t\tMultiaxial fatigue\n"
+                "Axial Displacement\tAxial Force\tAxial Count\tTime\nmm\tkN\tsegments\tSec\n"
+                + "\n".join(
+                    f"{np.sin(k / 5):.4f}\t{5 * np.sin(k / 5):.4f}\t2998\t{k / 100}"
+                    for k in range(300)
+                )
+                + "\n"
+            )
+            (folder / "R05_1_45_1.dat").write_text(snapshot, encoding="latin-1")
+            (folder / "R05_1_45_3.dat").write_text(
+                "MTS793|MPT|PLK\n", encoding="latin-1"
+            )  # an empty export
+            with (
+                patch.object(real, "CFRP_TUBE_PIECES", 1),
+                patch.object(real, "CFRP_TUBE_CYCLES", 10),
+            ):
+                found = {s.name: s for s in real.cfrp_tube_fatigue(Path(temporary))}
+        self.assertEqual(
+            sorted(found),
+            ["R05_1_45_1", "R05_1_45_1pp/by_cycles", "R05_1_45_1pp/cycles@0"],
+        )
+        cycles_view = found["R05_1_45_1pp/cycles@0"]
+        self.assertEqual(
+            cycles_view.channels[:2],
+            ["axial displacement, peak", "axial displacement, valley"],
+        )
+        self.assertIn("axial force, peak", cycles_view.covariate_only)
+        np.testing.assert_allclose(cycles_view.values[:3, 0], [0.5, 0.501, 0.502])
+        self.assertEqual(found["R05_1_45_1pp/by_cycles"].values.shape, (100, 4))
+        self.assertEqual(found["R05_1_45_1"].covariate_only, frozenset({"axial force"}))
+
+    def test_steel_beams_keep_the_places_whose_strain_changed_most(self):
+        import h5py
+
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary) / "steel_fatigue_dfos"
+            folder.mkdir()
+            with h5py.File(folder / "SpecimenB1_dfos_fatigue.h5", "w") as data:
+                for hold in range(5):
+                    strain = np.zeros((29, 40))
+                    strain[:, 10] = 100.0 * hold  # grows the most
+                    strain[:, 11] = 99.0 * hold  # its neighbour: left out
+                    strain[:, 30] = 50.0 * hold
+                    strain[:, 2] = np.nan
+                    data[f"measurement_cycle_{hold:05d}/strain_upper_load"] = strain
+                    data[f"measurement_cycle_{hold:05d}/strain_lower_load"] = strain[
+                        :19
+                    ]
+            with patch.object(real, "DFOS_POINTS", 2):
+                (found,) = list(real.steel_fatigue_dfos(Path(temporary)))
+        self.assertEqual(found.name, "SpecimenB1")
+        self.assertEqual(found.channels, ["strain at place 10", "strain at place 30"])
+        self.assertEqual(found.values.shape, (145, 2))
 
 
 if __name__ == "__main__":

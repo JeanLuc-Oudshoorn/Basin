@@ -913,6 +913,56 @@ def battery_hirf(root, options):
                     )
 
 
+# --------------------------------------------- 16 small satellite power
+
+
+def satellite_power(root, options):
+    """Two battery packs (two cells in series) under a small satellite's load profile.
+
+    continuous: the pack's voltage and current, logged every second for 26.5
+    hours (PK31) and 2.2 hours (PK35) in steps of 61 points with 3-second
+    pauses between them, which the 1-second grid fills in. The long logs are
+    cut into tables of `satellite_hours_per_table` hours, so that they give
+    windows like the other datasets' tables do. Left out: the temperature
+    channel (zero throughout, or -0.001 for PK35: no sensor was connected)
+    and the stand's capacity and energy counters, which are the current
+    summed up.
+    """
+    period = 1.0
+    length = int(round(options["satellite_hours_per_table"] * 3600 / period))
+    path = next(folder(root, 16).glob("*.zip"))
+    with zipfile.ZipFile(path) as archive:
+        for member in mat_members(archive):
+            pack = PurePosixPath(member).stem
+            time, columns = [], [[], []]
+            for step in items(load_mat(archive.read(member))["data"].step):
+                stamp = np.atleast_1d(step.time).astype(float)
+                fields = [
+                    np.atleast_1d(getattr(step, name)).astype(float)
+                    for name in ("voltage", "current")
+                ]
+                if any(len(f) != len(stamp) for f in fields):
+                    continue
+                time.append(stamp)
+                for column, field in zip(columns, fields):
+                    column.append(field)
+            values = np.stack([np.concatenate(c) for c in columns], axis=1)
+            number = 0
+            for rows in regrid(np.concatenate(time), values, period, 10 * period):
+                for start in range(0, len(rows), length):
+                    number += 1
+                    yield Table(
+                        "satellite_power",
+                        f"{pack}_{number:02d}",
+                        CONTINUOUS,
+                        pack,
+                        ["voltage", "current"],
+                        rows[start : start + length],
+                        seconds(period),
+                        f"{path.name}/{member}",
+                    )
+
+
 # ---------------------------------------- 17 turbofan engines in flight (N-CMAPSS)
 
 # Files of the download that cannot be read, and why.
@@ -998,6 +1048,54 @@ def _engine_flights(file, split, name, columns, count, source):
             )
 
 
+# ------------------------------------- 18 fatigue cracks in aluminium lap joints
+
+
+def lap_joint_cracks(root, options):
+    """Lamb waves through riveted aluminium lap joints growing a fatigue crack.
+
+    Eight specimens (T1 to T8, the PHM Society's 2019 data challenge) were
+    loaded on a fatigue machine; at several moments of their life (a number
+    of load cycles) a piezo actuator sent a burst through the joint and a
+    piezo sensor across the first rivet row received it. waveform: one such
+    measurement, 4,000 points at 20 MHz, of the excitation and the received
+    signal, both in volts. Every measurement was made twice in a row; the
+    repetitions agree closely (correlation 0.97), so only the first is used.
+    Left out: the applied load profiles (the machine's programme, not a
+    measurement) and the crack lengths of the specimens' descriptions (one
+    value per measurement, a handful per specimen).
+    """
+    path = folder(root, 18) / "PHMDC2019_Data.zip"
+    with zipfile.ZipFile(path) as archive:
+        members = sorted(
+            m
+            for m in archive.namelist()
+            if re.fullmatch(r"PHMDC2019_Data/\w+/T\d+/\d+/signal_1\.csv", m)
+        )
+        for member in members:
+            parts = PurePosixPath(member).parts
+            specimen, cycles = parts[2], int(parts[3])
+            # Some files end their lines with a carriage return only.
+            raw = archive.read(member).replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+            # "NA" (38 time stamps in the middle of most captures) becomes NaN.
+            frame = np.genfromtxt(io.BytesIO(raw), delimiter=",", skip_header=1)
+            # T6's time column is rounded to 0.1 microseconds, so the step is
+            # taken over the whole capture, from its first and last time stamp.
+            stamped = np.flatnonzero(np.isfinite(frame[:, 0]))
+            first, last = stamped[0], stamped[-1]
+            period = (frame[last, 0] - frame[first, 0]) / (last - first)
+            yield Table(
+                "lap_joint_cracks",
+                f"{specimen}_cycle{cycles:06d}",
+                WAVEFORM,
+                specimen,
+                ["excitation", "received"],
+                frame[:, 1:3],
+                seconds(float(f"{period:.3g}")),
+                f"{path.name}/{member}",
+            )
+
+
 # The datasets in the order of NASA's list; the number is the download folder's.
 READERS = {
     "composites": (2, composites),
@@ -1011,7 +1109,9 @@ READERS = {
     "capacitor_stress": (12, capacitor_stress),
     "mosfet_aging": (13, mosfet_aging),
     "battery_hirf": (15, battery_hirf),
+    "satellite_power": (16, satellite_power),
     "turbofan_flights": (17, turbofan_flights),
+    "lap_joint_cracks": (18, lap_joint_cracks),
 }
 TITLES = {
     "composites": "CFRP Composites",
@@ -1025,5 +1125,7 @@ TITLES = {
     "capacitor_stress": "Capacitor electrical stress",
     "mosfet_aging": "MOSFET thermal overstress",
     "battery_hirf": "HIRF battery (flights)",
+    "satellite_power": "Small satellite power",
     "turbofan_flights": "Turbofan engines in flight (N-CMAPSS)",
+    "lap_joint_cracks": "Lap joint fatigue cracks",
 }

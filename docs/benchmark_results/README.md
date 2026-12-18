@@ -27,15 +27,23 @@ parameters).
   training or in the synthetic data, Basin is third on the median forecast,
   6% behind Timestral, and best on four of the twelve datasets. Its
   quantiles are last of the four: on 5% of the cases its bands are far too
-  wide. It is the fastest model there as well (6.0 ms).
+  wide. It is the fastest model there as well (6.0 ms). Two datasets were
+  added on 2026-12-07 (small satellite power, lap joint fatigue cracks);
+  the scores above are of the twelve before them. After training round 2
+  Basin is fifth of the pretrained models on fourteen datasets: its
+  quantiles are much better, its median forecast is 5% worse because of 17
+  forecasts that run away ([round 2](NASA_PROGNOSTICS_ROUND2.md)).
 
 ## The benchmarks
 
 | Document | Benchmark |
 |---|---|
 | [HOLDOUT_SET.md](HOLDOUT_SET.md) | Forecasts of the holdout tables: independent of the training data, from the same generator. Also compares Holt-Winters and the naive forecast. |
+| [HOLDOUT_SET_ROUND2.md](HOLDOUT_SET_ROUND2.md) | The same benchmark for the weights after training round 2, on the holdout tables of the round-2 dataset (2026-12-07). Adds Chronos-3 small. Not comparable with the round-1 figures. |
 | [FAKEBENCH_TS.md](FAKEBENCH_TS.md) | [FakeBench-TS](https://github.com/JeanLuc-Oudshoorn/fakebench-ts): random walks, where the best forecast is known exactly. Accuracy, uncertainty bands, meaningless covariates and speed. |
-| [NASA_PROGNOSTICS.md](NASA_PROGNOSTICS.md) | Twelve datasets of the NASA Prognostics Data Repository: real measurements with no part in training or in the synthetic data. Median forecast and quantiles per dataset and overall, against Holt-Winters, AutoTheta, AutoARIMA and the naive forecast, and the time of one forecast. |
+| [NASA_PROGNOSTICS.md](NASA_PROGNOSTICS.md) | Twelve datasets of the NASA Prognostics Data Repository, weights after epoch 3 (training round 1): real measurements with no part in training or in the synthetic data. Median forecast and quantiles per dataset and overall, against Holt-Winters, AutoTheta, AutoARIMA and the naive forecast, and the time of one forecast. |
+| [NASA_PROGNOSTICS_ROUND2.md](NASA_PROGNOSTICS_ROUND2.md) | The same benchmark for the weights after training round 2, on fourteen datasets (2026-12-07), with a case-by-case comparison against round 1. Adds Chronos-3 small. |
+| [BASIN_TINY_BENCHMARK.md](BASIN_TINY_BENCHMARK.md) | Basin-Tiny (29.6 million parameters, 2026-12-17) against Timestral-28M and Chronos-3 tiny: the fourteen NASA datasets and the fourteen-source validation set, nMASE and nCRPS per dataset and overall. |
 
 ## Former benchmarks: real-world reference data
 

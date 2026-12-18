@@ -14,6 +14,8 @@ import numpy as np
 import pandas as pd
 
 _settings = None
+# The largest magnitude the float32 corpus can hold.
+FLOAT32_MAX = float(np.finfo(np.float32).max)
 
 
 def column_roles(names, data):
@@ -56,8 +58,14 @@ def decode_table(task, settings):
     if set(columns) & set(excluded):
         result["problem"] = "roles"
         return result
-    if np.isinf(frame[columns].to_numpy(dtype=np.float32)).any():
+    values = frame[columns].to_numpy(dtype=np.float64)
+    if np.isinf(values).any():
         result["problem"] = "infinity"
+        return result
+    if (np.abs(values) > FLOAT32_MAX).any():
+        # Finite in the file but too large for the float32 corpus (a runaway
+        # simulation): the table is left out instead of stopping the stage.
+        result["problem"] = "overflow"
         return result
     result["sha256"] = hashlib.sha256(content).hexdigest()
     result["names"] = names

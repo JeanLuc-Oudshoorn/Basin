@@ -574,7 +574,234 @@ Checked and not taken:
   answer from this machine) and the CMT#10-3 IGBT power cycling data (IEEE
   DataPort, doi:10.21227/zx0k-ky08, CC BY 4.0; the page asks for a login).
 - **Still open:** the F-MOC fatigue data of composites (Mendeley Data
-  4zm6jh8jkd, 9.2 GB, CC BY 4.0): acoustic emission, to be opened first.
+  4zm6jh8jkd, 9.2 GB, CC BY 4.0): acoustic emission, to be opened first. Read since 2026-12-13
+  (collection `real_add_v2`, see the next section).
+
+### Cyber-physical datasets, added on 2026-12-13 (collection `real_add_v2`)
+
+The user asked for more real recordings of cyber-physical systems, closest
+to the domains of the NASA benchmark first (milling, bearings, batteries,
+fatigue and cracks, capacitors), then a few battery and machine sets, small
+ones first ("1,000 measurements from 100 sources is worth more than 100,000
+from one"). Rules: CC0 or CC BY 4.0 (no share-alike), real and continuous
+recordings, at most 12 GB downloaded per dataset, nothing already in the
+collections, no NASA prognostics data. Every licence below was read on the
+repository's own record (Zenodo, Mendeley Data, figshare API) on
+2026-12-13; all are **CC BY 4.0**. None is NASA data or made from it.
+
+The collection holds at most five covariates per table (`--max-covariates
+5`; the earlier collections allowed six). **The raw downloads were deleted
+after the build**, as the user asked: to rebuild the collection, fetch the
+files again (the readers' docstrings say which files) into
+`data/00_public/<source name>`. Each download was checked against the
+checksum its repository states (Zenodo MD5, Mendeley SHA-256, figshare MD5,
+CRC of the zip member for files read out of an archive).
+
+The collection: `data/01_real_tables/real_add_v2`, 5,995 tables, 10.6
+million rows, 25 sources, 196 MB, built in 9 minutes. "Tables" below is
+the number of its tables per source.
+
+| Dataset | Where from (what was fetched) | What it is | Source name | Tables |
+|---|---|---|---|---|
+| Milling cutters used until they failed (Rzeszów University of Technology) | figshare 28589216; 53 of 968 cycles read out of the 25 GB zip (1.7 GB) | 14 cutters, 968 milling cycles; 8 accelerometers at 25 kHz, 12 current clamps | `rzeszow_milling` | 343 |
+| Milling forces and tool wear, tools T01-T03 | Mendeley tczdvdhtvh, version 1; three force records (3.7 GB) out of a byte-split 6 GB zip | three end mills over about 1,000 cuts each, Kistler forces at 25 kHz | `milling_force_wear` | 153 |
+| XJTU-SY bearings, run to failure | Zenodo 24373802 (1.1 GB) | ten bearings until failure, two accelerometers, a snapshot every minute | `xjtu_sy_bearing` | 175 |
+| i-CNC milling vibration and chatter (University of Patras, CNC Solutions) | Zenodo 15308467 (3.0 GB) | two CNC machines cutting, bursts of a two-axis accelerometer at 10 kHz | `icnc_milling` | 232 |
+| Trochoidal milling (UPV/EHU, Tecnológico de Monterrey) | Zenodo 23688554 (1.5 GB) | 72 tests with 8, 10 and 12 mm end mills: forces at 25 kHz, spindle power | `trochoidal_milling` | 331 |
+| Wind turbine blade in a fatigue test (ETH Zurich, IMP PAN) | Zenodo 13692213; the curated strain file (0.5 GB) out of the 1.7 GB zip | 1.8 million load cycles, 17 strain gauges and a thermocouple, two crack extensions | `blade_fatigue` | 161 |
+| Steel beams in fatigue, fibre-optic strain (TU Braunschweig) | Zenodo 23033202 (0.08 GB) | four beams with web cut-outs, strain read at 1,649 places every 10,000 cycles | `steel_fatigue_dfos` | 15 |
+| Supercapacitor discharge curves (University of Innsbruck) | Zenodo 19221698 (0.08 GB) | 96 curves of 25 F and 50 F devices of six makers | `supercap_discharge` | 96 |
+| Flexible supercapacitors over 10,000 cycles (Tampere University) | Zenodo 22106814 (13 MB, on disk since 2026-12-09) | cycler logs of six devices: long-term cycling and the tests around it | `tampere_supercapacitor` | 204 |
+| Fuel cell stack, accelerated stress tests (FCLAB) | Mendeley dygg6swnpt, version 3; the three continuous logs (0.5 GB) | 22-cell stack under square-wave load for 24 to 104 hours | `fuel_cell_stack` | 278 |
+| DGEN 380 turbofan on a test bench (Safran Tech) | Zenodo 13860307 (1.0 GB) | four 40 s recordings: 9 accelerometer channels, 11 microphones | `dgen_turbofan` | 283 |
+| Fatigue of composite laminates (F-MOC, TU Delft) | Mendeley 4zm6jh8jkd (9.2 GB, fetched 2026-12-11) | seven laminates to failure: acoustic emission and rig signals | `fmoc_composites` | 126 |
+| Lithium-ion cells under a forklift's load (Aalborg University) | Mendeley yz4pttm73n, version 2; 17 ageing logs (0.5 GB of 4.9) | three prismatic cells, a load profile from a forklift in use | `forklift_battery` | 443 |
+| Zero-gap redox flow cells (KCrPDTA, 59 cells) | Zenodo 21238174; BatteryData.zip (0.7 GB of 1.5) | 50 cycles per cell: voltage, current, ambient temperature | `redox_flow` | 220 |
+| Lithium-ion cell ageing, 48 cells (University of Bayreuth) | Zenodo 15755725 (0.9 GB) | short ageing tests on a Basytec tester | `bayreuth_cells` | 235 |
+| LFP cells cycled to end of life, 77 cells (HUST) | Mendeley nsc7hnsg4s, version 2 (1.2 GB) | one charge protocol, different multi-stage discharges, every cycle | `hust_lfp` | 500 |
+| Robot-built coin cells, AutoBASS (Helmholtz Institute Ulm) | Zenodo 7299473, version 2; the file of finished cells (1.5 GB) | 47 NMC coin cells formed and cycled up to 500 times | `autobass_coin` | 327 |
+| 300 kW ORC turbogenerator (IMP PAN, Marani) | Zenodo 24497285 (4 MB) | run-ups and run-downs: shaft vibration per window, plant process data | `orc_turbogenerator` | 32 |
+| Large machine tool warming up (UPV/EHU) | Zenodo 16579804 (0.06 GB) | 25 hours: drive loads and temperatures, 49 thermocouples, 14 deformation bars | `machine_tool_heating` | 40 |
+| Axial ball bearings with spalls (DLR, Tekniker) | Mendeley chwhh9n3bf, version 2 (0.16 GB) | 28 recordings, six spall sizes, four loads | `dlr_axial_bearing` | 168 |
+| Engine main journal bearings in a climatic chamber (NUST, Air University) | Mendeley 3fcrrdjjvk, version 5 (0.27 GB) | logs of the shaker controller: three accelerometers, demand, drive | `engine_journal_bearing` | 388 |
+| Industrial screw driving (TU Dortmund) | Zenodo 23853641, version 1.2.4 (0.3 GB) | 34,000 runs in six scenarios: torque and angle | `screw_driving` | 360 |
+| HUST bearings (Hanoi University of Science and Technology) | Mendeley cbv7jyx4p9, version 3 (0.7 GB) | 99 recordings, five bearing types, six faults | `hust_bearing` | 297 |
+| Bearings at changing speed (University of Ottawa) | Mendeley v43hmbwxpm, version 2 (0.8 GB) | 60 recordings at 200 kHz: accelerometer and shaft encoder | `ottawa_bearing` | 240 |
+| Synchronous generators with internal faults (University of São Paulo) | Zenodo 13685630, release v1.0.2 (1.2 GB) | 2 and 3 kVA machines at fixed and variable speed: voltages and currents | `synchronous_generators` | 348 |
+
+Notes:
+
+- **Read in part, out of large archives.** The Rzeszów milling archive is
+  25 GB in one zip: 4 milling cycles per cutter (53 cycles, about 1.7 GB)
+  were read out of it by range requests, with the zip's CRC check. The
+  milling force data come as a 6 GB zip split into byte volumes, with code
+  and model files beside them: only the force records of tools T01 to T03
+  (3.7 GB) were read out of it. Of the wind turbine blade archive (1.7 GB,
+  mostly 12,795 guided-wave files) only the curated strain and temperature
+  file (0.5 GB) was read. Of the forklift cells, the ageing logs of six of
+  about fifty rounds per cell; of the redox flow record only the battery
+  data archive (not the figure files).
+- **Not NASA's.** The benchmark's milling is the NASA and UC Berkeley
+  experiment, its bearings are IMS and FEMTO, its batteries NASA Ames, its
+  turbofan C-MAPSS and N-CMAPSS (simulated), its capacitors and IGBTs NASA
+  Ames ageing tests, its composites NASA's CFRP coupons. The datasets here
+  are other laboratories' tests on other machines and parts; the DGEN 380
+  is a real engine on Safran's test bench.
+- **XJTU-SY.** The data was released in 2018 by Xi'an Jiaotong University
+  without a licence; in 2026 one of its authors (Biao Wang) uploaded two of
+  the three operating conditions to Zenodo under CC BY 4.0, and that upload
+  is what is used.
+- **Synchronous generators.** The Zenodo record is a release of the
+  publisher's GitHub repository; its LICENSE.txt is the CC BY 4.0 text.
+- **HUST cells.** Python pickles of pandas tables, read with the loader
+  that lets through only the names a table of numbers is built from (two
+  numpy names for single numbers were added to it).
+- **Views by cycle.** Where the slow change over a life matters (milling
+  tools, XJTU-SY bearings, the blade, the fuel cell stack, the forklift and
+  HUST cells), a view with one row per cut, minute, 1,000 load cycles or
+  battery cycle is added, as for the earlier sources.
+- **Engine journal bearings.** The record's larger archive (254 MB) holds
+  its logs as Word and RTF reports only; the 134 CSV logs of the smaller
+  archive are what is read.
+- **F-MOC** (Mendeley 4zm6jh8jkd, downloaded on 2026-12-11) is in this
+  collection for the first time; its raw files are kept in
+  `D:\Basin\claude_scratch\public_new\fmoc_composites` because they were
+  fetched for the development set.
+
+Checked on 2026-12-13 and not taken: the medical-device battery set
+(Zenodo 17390606, simulated by its own description), the aviation piston
+pump data (Mendeley xw8gjjk9km, "obtained from simulated tests"), the
+Oxford battery degradation sets (ODbL), the 4TU acoustic emission data of
+crack growth in FM94 epoxy (4TU terms of use, not CC), Zenodo 279783p5df's
+cell (a copy of a UCL file next to simulation results), the Navy pump set
+of 4TU (CC0, but one 20.8 GB archive), two records that are restricted or
+under embargo (Zenodo 15613954, 23320044), the Ottawa bearing set with
+added noise (Zenodo 17972208), and the Battery Data Commons, batteryarchive
+and IEEE DataPort leads (no licence found, or a login asked). Shortlisted
+and checked but not fetched this time (all CC BY 4.0): Fraunhofer LBF wind
+turbine (Zenodo 11820598), KAIST bearings at varying speed (Mendeley
+j8d8pfkvj2), spur gearbox of Jinan (Mendeley gwdwjyyk39), AURSAD (Zenodo
+4559556), Hill of Towie (Zenodo
+14870023), ISU-ILCC (figshare 22582234), second-life batteries (Zenodo
+14859405), Offenburg LFP (Zenodo 22939281), 40/280 Ah cells (Zenodo
+14576042), Birmingham LFP (Zenodo 22286450), Panasonic NCR18650B (Zenodo
+7896429), Empa Aurora coin cells (Zenodo 15481956).
+
+### Second batch, added on 2026-12-13 (collection `real_add_v3`)
+
+After a last search the user asked for the eight sets nearest to NASA's
+domains that were not yet used, and for three or four more battery sets,
+on the condition that batteries must not come to dominate the real data:
+there are many more battery sets to be found than other cyber-physical
+ones. The battery sources here give about 150 tables each or fewer. Same
+rules and checks as the first batch above; the raw downloads were deleted
+after the build, and each download was checked against the repository's
+checksum (or the zip's CRC where only part of an archive was read). Every
+readme that came with the data was searched for licence text as well.
+
+The collection: `data/01_real_tables/real_add_v3`, 1,443 tables,
+2.8 million rows, 12 sources, at most five covariates per table.
+
+| Dataset | Where from (what was fetched) | What it is | Source name | Tables |
+|---|---|---|---|---|
+| Guided waves through a wind turbine blade in fatigue (ETH Zurich) | Zenodo 13692213; the whole 1.7 GB archive, of which the averaged waves at 60 and 100 kHz are read | a 5-cycle burst every 1,000 load cycles over 1.8 million cycles, four sensors at 5 MHz | `blade_guided_waves` | 91 |
+| 3D-printed robotic grippers run to failure (University of Porto) | Zenodo 23900128, version 1.0; arms 1 and 2 (1.9 GB of 3.8) | 22 one-hour sessions until failure, an accelerometer and a piezoelectric sensor | `gripper_wear` | 131 |
+| Electromechanical cylinder on the ZeMA test bed (ZeMA, PTB) | Zenodo 5185953 (2.7 GB) | 4,766 working cycles over 17 days: motor currents, force, pressure, velocity, vibration, sound | `zema_cylinder` | 110 |
+| 3.3 kV SiC MOSFET traction converter test rig (Mitsubishi modules) | Zenodo 20395811; the two RAW archives (0.22 GB) | a 1 MW converter in a mission profile: electrical log, 31 chip and coolant temperatures, a 20 kHz log | `sic_traction_converter` | 32 |
+| CFRP tubes in multiaxial fatigue | Zenodo 17963959 (0.5 GB), **CC0** | peak and valley of every load cycle, axial and torsional, and snapshots of the cycles | `cfrp_tube_fatigue` | 155 |
+| Lamb waves in a CFRP plate from -50 to 50 °C (IMP PAN) | Zenodo 7018859 (0.54 GB) | bursts of 20 to 250 kHz, seven sensors at 10 MHz; the climate chamber log | `cfrp_lamb_waves` | 162 |
+| Guided waves through a water tank, 2012-2020 | Zenodo 18879904 (1.4 GB) | 120 measurements over eight years, 72 transducer pairs at 5 MHz | `water_tank_waves` | 190 |
+| KAIST bearings at varying speed | Mendeley j8d8pfkvj2, version 7; run 5 of four bearing states (2.8 GB) out of the 5.5 GB archive | two housings' vibration at 25.6 kHz, motor currents at 100 kHz, speed | `kaist_varying_speed` | 119 |
+| ISU-ILCC battery ageing (Iowa State University) | figshare 22582234, version 2; reference tests of 40 of the 238 cells (0.16 GB of the 0.9 GB archive) | slow discharges at the first, a middle and the last reference test | `isu_ilcc_cells` | 125 |
+| Retired cells in a second life (Shandong University) | Zenodo 14859405; the second-life phase (1.8 GB of 4.5) | 86 NMC cells cycled again after their first life, every 10 s | `second_life_cells` | 159 |
+| Large-format LFP storage cells (Offenburg University of Applied Sciences) | Zenodo 22939281, version 1.1 (2.5 GB); the check-ups are read | capacity and resistance tests every few hundred cycles | `offenburg_lfp` | 59 |
+| Panasonic NCR18650B cells under car load profiles (VIRTUAL VEHICLE) | Zenodo 7896429; six of 116 cell files (1.2 GB of 27) | 37 ageing profiles to end of life, reference tests between blocks | `panasonic_ev_cells` | 110 |
+
+Notes:
+
+- **Licences.** All CC BY 4.0 except the CFRP tubes (CC0). The readmes of
+  the Offenburg, gripper and Lamb wave sets state CC BY 4.0 themselves.
+- **Not NASA's.** NASA's lap-joint set (Lamb waves through a growing crack
+  in aluminium) is the nearest kind to the guided-wave sets here; these are
+  other laboratories' tests on a wind turbine blade, a composite plate and
+  a steel tank. The SiC converter is not NASA's MOSFET or IGBT ageing.
+- **Partial reads.** KAIST: run 5 of each bearing state was read out of the
+  5.5 GB archive by range requests and kept as parquet files. ISU-ILCC:
+  the reference-test files of every sixth cell, out of the archive by range
+  requests; the 10 GB of cycling files were not fetched. Offenburg: the
+  complete cycling files are 2.4 GB per cell unpacked and were not read.
+- **Blade.** The same record as `blade_fatigue` (strains); here its
+  guided waves. The record's 50 kHz files hold raw waveforms only, so the
+  averaged ones at 60 and 100 kHz are read.
+- **Grippers.** The piezoelectric sensor of arm 2 was replaced after
+  session 14; its values are multiplied by the publisher's calibration
+  factor (metadata of the record), so that all sessions share one scale.
+- **Rejected on licence: the IMDEA current-ripple battery set** (Zenodo
+  18019320). The record states CC BY 4.0, but the readme inside the data
+  states "Creative Commons Attribution-NonCommercial-NoDerivatives". With
+  the two in conflict the set is not used. It was replaced by the Panasonic
+  NCR18650B cells.
+- **Rejected in the last search:** a power-converter fault set (Zenodo
+  20484338, simulated on a hardware-in-the-loop rig), the Granada guided-
+  wave fatigue set (CC BY-NC-ND), the Aalborg power-cycling set on IEEE
+  DataPort (login, no licence shown). Nothing openly licensed was found
+  for electrolytic capacitor or transistor ageing outside NASA's own data.
+
+### Validation sources of BasinNext, added on 2026-12-16 (not for training)
+
+Found while looking for public recordings that resemble two NASA datasets
+on which BasinNext trailed Timestral: `battery_hirf` (a drone's battery in
+flight) and `mosfet_aging` (power transistors switching). They are used
+only to choose between BasinNext checkpoints and inference settings, in the
+validation sets `data/05_benchmarks/val_add_v3` and `val_add_v4`, and must
+stay out of every training collection: a validation source that is also
+trained on no longer says anything about unseen data.
+
+Licences were read from each record's DataCite metadata (the DOI), and
+every readme or licence file that came with the data was searched for
+licence text; none contradicts its record. The drone downloads are kept in
+`D:\Basin\claude_scratch\val_new\<source>\raw` and read with
+`experiments/neon/read_drones.py`. The power-electronics archives were
+downloaded by the user into `data/00_public` and are read with
+`experiments/neon/read_power.py` (both run with `python -I`). Cases are
+drawn as NASA draws the cases of the dataset each source stands in for:
+only the history lengths and covariate counts of the NASA cases are used,
+never their values (`experiments/neon/build_val_add_v3.py`).
+
+| Dataset | Where from (what was fetched) | What it is | Source name | Cases |
+|---|---|---|---|---|
+| Drone onboard multi-modal sensor dataset (KIOS, University of Cyprus) | Zenodo 13682870, version 1 | 20 DJI M300 flights at 10 Hz: battery voltage and current, motion, wind | `kios_m300` | 232 |
+| The same with feature-based visual odometry (KIOS) | Zenodo 15089283, version 1 only (version 2 mixes in synthetic flights) | 18 flights as above, plus the speed and voltage of the four motors | `kios_m300_vo` | 131 |
+| Package delivery VTOL drone (Carnegie Mellon University) | KiltHub 21997787, `flights.zip` and `parameters.csv` | 75 flights at about 5 Hz, put on a 0.2 s grid: battery, wind, position | `cmu_vtol` | 184 |
+| Package delivery quadcopter, DJI M100 (Carnegie Mellon University) | KiltHub 12683453, the flight files | 197 flights at 5 Hz (9 ground tests left out) | `cmu_m100` | 265 |
+| Surge-current tests of modern power transistors (Imperial College London, University of Patras) | Zenodo 14024651, `ENRICH_EXD_001_v1.0.7z` in `data/00_public` | 876 DC, AC and switching captures of nine transistors, 3 or 4 channels | `surge_transistors` | 300 |
+| GaN double-pulse calibration captures (Tsinghua University) | Zenodo 23397156, `GaN_Calibration_Waveforms.zip` and `GaN_Data_and_Code.zip` in `data/00_public` | Vgs, Vds, Is and IL at 0.08 ns; every 50th point kept | `gan_dpt_s50` | 300 |
+
+Notes:
+
+- **Licences.** All six are CC BY 4.0 on their records.
+- **The GaN record has three licences.** Its `LICENSES.md` puts the
+  authors' data (among it the `Calibration_Waveforms/` CSVs, the only files
+  read) under CC BY 4.0, the authors' code under MIT, and excludes
+  third-party material (an Infineon/GaN Systems device model, MATLAB and
+  others; see its `THIRD_PARTY.md`). No code and nothing third-party is
+  used. The record asks that the credit name the three authors and the
+  paper title, link the record and the licence, and say what was changed;
+  the credit line in ATTRIBUTIONS.md does that.
+- **Not NASA's.** `battery_hirf` is NASA's own drone battery set and
+  `mosfet_aging` NASA's thermal overstress set; these are other
+  laboratories' drones and transistor tests.
+- **Copies.** The validation sets hold pieces of these recordings, so
+  publishing `val_add_v3` or `val_add_v4` needs the credit lines in
+  ATTRIBUTIONS.md.
+- **Checked and left out:** the Oak Ridge SNS converter pulses ("Real
+  Electronic Signal Data from Particle Accelerator Power Systems for
+  Machine Learning Anomaly Detection", Mendeley kbbrw99vh8, version 5,
+  CC BY 4.0, downloaded by the user into `data/00_public`): about 7 from
+  both NASA datasets on the 56 descriptors, against 1.6 within
+  `battery_hirf`, so too unlike them. Its labels are stored as pickle files
+  and were not read. A coarser cut of the GaN captures (every 125th point,
+  `gan_dpt_s125`) was farther from both and is not used either.
 
 ### IND-Eval (stage 12)
 

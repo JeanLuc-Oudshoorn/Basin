@@ -195,6 +195,36 @@ the fitted test (`annealing_filter/`) and the ranges
 (`annealing_settings.json`) are stored beside the generator, because the
 generator reads them when it draws.
 
+## Annealing tables against the NASA benchmark
+
+`nasa_likeness.py` describes every table of a real collection (the outcome,
+latest 512 rows) and every NASA benchmark case (the target, the 512 rows
+before the forecast) by the same 56 descriptors. It then measures how near
+each table, and each source, lies to NASA. Results and the options for
+leaving tables out are in
+[docs/dataset_similarity/ANNEALING_VS_NASA.md](../../docs/dataset_similarity/ANNEALING_VS_NASA.md).
+
+```bash
+python src/13_dataset_similarity/nasa_likeness.py describe   # descriptors, about 7 minutes
+python src/13_dataset_similarity/nasa_likeness.py analyse    # distances, tables, t-SNE, figures
+```
+
+`development_set.py` picks the development set from those descriptors. Every
+NASA case gets a real table of its own: the tables are assigned so that the
+sum of the distances from the cases to their tables is as small as it can be
+while no table serves two cases. Every other table that lies at most 5%
+(`--tolerance`) farther from a case than the case's own table is kept as
+well. A kept table belongs to one NASA case, and through it to one NASA
+dataset; its weight makes the 14 datasets count equally. The set
+(`development_set_<collection>.parquet`) and its checks are written to
+`results/model/dataset_similarity/nasa_likeness/`. Stage 14 turns the
+set into forecast cases and scores the models on them
+(`src/14_nasa_benchmark/development_benchmark.py`).
+
+```bash
+python src/13_dataset_similarity/development_set.py              # about 30 seconds
+```
+
 ## Settings
 
 All settings have defaults (`DEFAULTS` in `similarity_data.py`); a

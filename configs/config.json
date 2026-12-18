@@ -16,8 +16,7 @@
   "data": {
     "validation_policy": "sampled_training_origins",
     "generated_dates": [
-      "2026-11-15",
-      "2026-11-16"
+      "2026-12-03"
     ],
     "context_length": 2048,
     "horizon": 112,

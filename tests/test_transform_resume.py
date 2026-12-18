@@ -164,6 +164,34 @@ class TransformResumeTests(unittest.TestCase):
             self.assertEqual(reader.call_count, 2)
         self.assertEqual(len(self.states()), 3)
 
+    def test_table_beyond_float32_range_is_left_out_not_fatal(self):
+        # A finite value too large for float32 (a runaway simulation) leaves
+        # that table out; a real infinity in the file still stops the stage.
+        paths = self.sources(3)
+        huge = self.frame.assign(outcome=self.frame["outcome"].astype(float))
+        huge.loc[40, "outcome"] = 9.5e42
+        frames = iter([self.frame, huge, self.frame])
+        self.config["data"]["validation_policy"] = "sampled_training_origins"
+        with (
+            patch("transform.discover_source_tables", return_value=paths),
+            patch("transform.pd.read_parquet", side_effect=lambda _: next(frames)),
+        ):
+            result = transform_next_patch(self.config)
+        sources = {Path(r["source"]).parent.name for r in result["records"]}
+        self.assertEqual(sources, {"0000", "0002"})
+        manifest = json.loads((self.base / "processed/manifest.json").read_text())
+        left_out = manifest["excluded_tables"]
+        self.assertEqual([Path(e["source"]).parent.name for e in left_out], ["0001"])
+        self.assertIn("float32", left_out[0]["reason"])
+        infinite = huge.assign(outcome=huge["outcome"].replace(9.5e42, float("inf")))
+        self.config["paths"]["processed"] = str(self.base / "processed_infinite")
+        with (
+            patch("transform.discover_source_tables", return_value=paths),
+            patch("transform.pd.read_parquet", return_value=infinite),
+            self.assertRaisesRegex(ValueError, "Infinity in"),
+        ):
+            transform_next_patch(self.config)
+
     def test_corrupt_checkpoint_is_rejected(self):
         paths = self.sources(1)
         with (

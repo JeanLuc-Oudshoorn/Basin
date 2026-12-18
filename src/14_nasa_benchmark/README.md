@@ -3,7 +3,8 @@
 Plain forecasting on real measurements from the
 [NASA Prognostics Data Repository](https://www.nasa.gov/intelligent-systems-division/discovery-and-systems-health/pcoe/pcoe-data-set-repository/):
 batteries, bearings, a milling machine, turbofan engines, power transistors,
-capacitors and composite coupons, most of them run until they fail.
+capacitors, composite coupons and riveted aluminium joints, most of them run
+until they fail.
 
 None of this data was used to design the synthetic training or annealing data.
 That is the point of the stage: the operational reference data of stages 11
@@ -29,6 +30,35 @@ subset as a trial, written under `trials/`), `--resume RUN` (finish a run or
 add models to it), `--rescore RUN` (score saved forecasts again, no model
 run). A run of only `naive holtwinters autotheta autoarima` needs no GPU and stays on
 Windows.
+
+To score new Basin weights against the other models without running those
+again:
+
+```
+python src/14_nasa_benchmark/nasa_benchmark.py --models basin --reuse
+```
+
+This runs only the models after `--models`, in a new run folder. The
+forecasts of the other configured models are copied from the latest scored
+full run on the same cases. To take them from a particular run, add its
+folder name: `--reuse 20261207T205641Z_epoch3_step1461756`. The scores are
+then made over all models together, as in a full run.
+
+- **Which weights.** Basin's weights are found through `paths.training` in
+  the configuration. For weights made elsewhere, such as by an annealing
+  experiment, give that experiment's configuration:
+  `--config results/model/annealing/<experiment>/config.json`. A run warns
+  when Basin's weights are the same as in the run it copies from.
+- **Times are reused too.** The copied forecasts keep the times measured in
+  that earlier run. A message warns when it ran on another machine.
+- **Where it shows.** `run.json` and the leaderboard say which models were
+  copied and from which run.
+- **The earlier run is not changed.**
+- **The cases must be the same.** A run on other cases (after
+  `nasa_cases.py` or `--add`) is refused. Use `--extend` for that.
+- **Why this is sound.** Between round 1 and round 2 the other models gave
+  the same forecasts on the same cases. They were identical except for
+  Chronos-2, where GPU rounding changed a case's MASE by at most 0.03.
 
 Extra packages: `h5py` (the capacitor files are HDF5) and `statsforecast`
 (`uv pip install -e .[nasa]`; statsforecast 2.1 asks for pandas < 3, which
@@ -71,6 +101,7 @@ Choices made in the conversion:
   strain files in an undocumented binary format (composites), the on-board
   health monitor's own predictions (HIRF), remaining-life labels (turbofan),
   the simulation's virtual sensors and health parameters (N-CMAPSS),
+  the programmed load profiles and the crack-length readings (lap joints),
   and the truncated copies of the FEMTO test bearings.
 - Columns that repeat another column value for value are dropped, and rows
   with missing values cut a table into its complete stretches.
@@ -88,10 +119,31 @@ Choices made in the conversion:
 | Capacitor stress (12) | 1,259 trend, 276 waveform | 2.2 M | mean, minimum and maximum of each charging capture (every 2 min); whole captures |
 | MOSFET aging (13) | 103 continuous, 414 waveform | 2.3 M | supply, drain-source voltage, drain current, two temperatures every 0.4 s; switching transients |
 | HIRF battery (15) | 53 continuous | 1.3 M | 53 flights of an electric model aircraft: motor speed, pack voltages, currents, temperatures at 10 Hz |
+| Small satellite power (16) | 16 continuous | 0.1 M | two battery packs (two cells in series) under a small satellite's load profile: voltage and current at 1 Hz, 26.5 h and 2.2 h, cut into tables of 2 hours; the temperature channel had no sensor |
 | Turbofan in flight, N-CMAPSS (17) | 396 continuous | 3.9 M | whole flights at 1 Hz, 4 per engine from its first to its last (99 engines, simulated on real flight profiles): 4 flight conditions and 14 measured sensors; file DS08d cannot be read (32 bytes short in NASA's download, damaged index) |
+| Lap joint fatigue cracks (18) | 47 waveform | 0.2 M | Lamb waves through riveted aluminium lap joints while a fatigue crack grows (8 specimens, the PHM Society's 2019 data challenge): actuator excitation and received signal, 4,000 points at 20 MHz per measurement; of the two repetitions of each measurement (correlation 0.97) the first is used |
 
 `catalog.json` holds the same per dataset, with every column name and the
 reader's notes.
+
+**Where to get the datasets the repository page does not offer.** For some
+datasets (14, 16, 18, 21) the repository page gives no download but asks
+for an e-mail, which did not get the data. NASA's open data portal has three of
+them for direct download (checked 2026-12-07):
+
+| Number | Dataset page | File, saved as |
+|---|---|---|
+| 14 | [data.nasa.gov/dataset/capacitor-electrical-stress-2](https://data.nasa.gov/dataset/capacitor-electrical-stress-2) | [EOS_DataSet.zip](https://data.nasa.gov/docs/legacy/EOS_DataSet.zip) in `14. Capacitor Electrical Stress-2/` |
+| 16 | [data.nasa.gov/dataset/small-satellite-power-simulation](https://data.nasa.gov/dataset/small-satellite-power-simulation) | [16.Small_Satellite_Power_Simulation.zip](https://data.nasa.gov/docs/legacy/ames/16.Small_Satellite_Power_Simulation.zip) in `16. Small Satellite Power Simulation/` |
+| 18 | [data.nasa.gov/dataset/fatigue-crack-growth-in-aluminum-lap-joint](https://data.nasa.gov/dataset/fatigue-crack-growth-in-aluminum-lap-joint) | [PHMDC2019_Data.zip](https://data.nasa.gov/docs/legacy/PHMDC2019_Data.zip) (the PHM Society's 2019 data challenge) in `18. Fatigue Crack Growth in Aluminum Lap Joint/` |
+
+The PHM Society's copy of number 18 (`phm-datasets.s3.amazonaws.com`) refuses
+downloads. Number 21 (Accelerated Battery Life Testing) could not be found
+online.
+
+Not in the benchmark: Capacitor Electrical Stress-2 (number 14). Its
+download holds only 11 readings of ESR and capacitance change per
+capacitor, far too short for a case.
 
 ## The cases
 
@@ -117,16 +169,20 @@ up to five other sensors of the same table over those same points, and the
   and the kinds of table, so that one battery with many log gaps or the many
   waveforms do not crowd out the rest.
 
-That gives 4,623 cases (400 per dataset, 223 for IGBT). All draws are seeded;
+That gives 4,985 cases (400 per dataset; 223 for IGBT, 126 for the small
+satellite, 236 for the lap joints). All draws are seeded;
 `prepared.json` records the counts and the checksum of `cases.parquet`, and
 every run records which cases it used.
 
 A dataset added later gets its cases with `nasa_cases.py --add`: the cases
 already prepared stay as they are, row for row, and the new dataset's cases
 follow them. Turbofan in flight (N-CMAPSS) was added this way on 2026-11-30
-to the 4,223 cases of the eleven datasets before it. Drawing everything again
-gives the same file: every draw is seeded per table, and thinning works per
-dataset.
+to the 4,223 cases of the eleven datasets before it, and the small
+satellite and the lap joints on 2026-12-07 to those 4,623. Drawing everything again
+gives the same cases, since every draw is seeded per table and thinning works
+per dataset; only their order and numbers follow the configuration's list of
+datasets instead of the order of adding (the satellite, number 16, then comes
+before N-CMAPSS). A run accepts the cases in either order.
 
 ## The models
 
@@ -178,7 +234,7 @@ measured yet.
   one with small numbers; a forecast without spread scores its MASE.
 - **nMASE, nCRPS** per dataset: the mean over the dataset's cases, divided by
   the naive forecast's mean on the same cases. Below 1 beats naive.
-- **Overall**: the geometric mean over the twelve datasets, so each dataset
+- **Overall**: the geometric mean over the fourteen datasets, so each dataset
   counts the same (GIFT-Eval's aggregation, with naive in place of seasonal
   naive since the tables name no season).
 
@@ -217,3 +273,7 @@ figures:
 - Trend rows of the capacitors summarise captures whose length varies; the
   capacitor trends are also fragmented, because the load voltage is missing
   in parts of the experiment.
+- Two datasets are small: the small satellite has two battery packs (126
+  cases, from one long log and one short one) and the lap joints eight
+  specimens (236 cases). Their means are less certain than those of the
+  datasets with 400 cases, yet count the same in the overall score.

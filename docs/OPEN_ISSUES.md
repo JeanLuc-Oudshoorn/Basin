@@ -66,3 +66,4 @@
 - GIFT-eval pre-train added to the clustering analysis
 - Timestral approach: if history has never been negative, we clip any prediction at 0
 - Confidence intervals for NASA benchmark?
+- More expansive description of operational data: bearing failures, milling, batteries, sensor data of industrial systems (e.g. boilers), engines
