@@ -30,12 +30,14 @@ deviation); they differ in what you need to install and how fast they run.
 
 | Version | Requirements | Set-up effort | Platform | Median latency per forecast* |
 |---|---|---|---|---|
-| **Full custom** (this repository) | CUDA toolkit, C compiler, custom RWKV-7 kernels | High | NVIDIA GPU, Linux / WSL2 | **7.9 ms** (CUDA graph replay) |
-| **FLA** (`basin-rwkv7-fla`) | `torch`, `safetensors`, `flash-linear-attention` (Triton) | Moderate | NVIDIA GPU, Linux / WSL2 | 43.6 ms |
-| **Pure PyTorch** (`basin-rwkv7-pytorch`) | `torch`, `safetensors` | Minimal | CPU or GPU, any OS including Windows | 61.9 ms on GPU, 213 ms on CPU |
+| **Full custom** (this repository) | CUDA toolkit, C compiler, custom RWKV-7 kernels | High | NVIDIA GPU, Linux / WSL2 | |
+| **FLA** (`basin-rwkv7-fla`) | `torch`, `safetensors`, `flash-linear-attention` (Triton) | Moderate | NVIDIA GPU, Linux / WSL2 | |
+| **Pure PyTorch** (`basin-rwkv7-pytorch`) | `torch`, `safetensors` | Minimal | CPU or GPU, any OS including Windows | 21.3 ms on GPU, 70.9 ms on CPU |
 
-<sub>*Measured on an RTX 5070. See the
-[portable models report](docs/audits/2026-11-13/portable_models/REPORT.md).</sub>
+<sub>*Basin-Tiny (29.6M parameters). Pure PyTorch: one forecast of the next 112 steps from a history of 64 to 2,048 steps
+with 0 to 5 covariates, history in and quantiles out (transfers included), median of 120 real requests, on an RTX 5070
+(WSL2, bf16) and on a Ryzen 5 7600X3D (Windows, fp32, 6 threads). See the
+[Basin-Tiny PyTorch latency report](docs/benchmark_results/BASIN_TINY_PYTORCH_LATENCY.md).</sub>
 
 If you just want to try Basin, use the **pure PyTorch** version. Switch to
 FLA or the full custom build when forecast latency matters.

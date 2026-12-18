@@ -54,6 +54,13 @@ Contexts longer than 128 steps need one model call; shorter ones need three, so 
 * Every committed change keeps the forecasts bit-identical to the original on GPU (bf16 autocast, WSL) and on CPU
   (float32, 6 threads: CPU results depend on the thread count, so parity is defined at 6 threads).
 * Eager PyTorch only: no `torch.compile`, no CUDA graphs, no Triton or CUDA extensions (those are later stages).
+* **Elementwise operations can be merged, fused and shared freely. Sums, scans (`cumsum`), softmax and matrix products must keep the
+  research code's tensor shapes, batch sizes and memory layout**: PyTorch picks the order of the additions from them (rows
+  longer than 128 values are summed with vectorised loads whose alignment depends on the row's position; scans and batched
+  products switch algorithm with size), so a "merged" version can differ in the last bit while every end-to-end check still
+  passes. Three such cases were found and undone (entries 14 and 16 of `OPTIMIZATION_LOG.md`); `deep_parity.py` and
+  `head_fuzz.py` exist to see them.
+* The final end-to-end check is not enough on its own: use `deep_parity.py` (internal tensors) and `head_fuzz.py`.
 
 ## Workflow
 

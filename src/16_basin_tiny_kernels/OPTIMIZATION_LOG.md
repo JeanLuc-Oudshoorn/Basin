@@ -4,6 +4,17 @@ Started 2026-12-17 21:30 (WEST), branch `perf/basin-tiny-kernel-optimization`. M
 GPU, Windows 11 with 6 CPU threads for the CPU. Protocol: `bench_latency.py`, 120 real requests x 5 passes, median
 over all samples; paired A/B against the previous commit where a change is judged.
 
+## Final result (2026-12-18, commit of entry 18)
+
+| Device | Median before -> after | Mean | p95 | Paired ratio |
+|---|---|---|---|---|
+| GPU (bf16) | 33.4 -> 21.3 ms | 53.2 -> 34.4 | 98.1 -> 63.3 | 0.622 |
+| CPU (fp32, 6 threads) | 79.9 -> 70.9 ms | 83.4 -> 74.3 | 153.3 -> 143.1 | 0.882 |
+
+2,746 -> 1,578 CUDA kernels per forecast (256-step history, 3 covariates). Forecasts bit-identical to the research code: 8,423 of 8,423
+benchmark requests identical in all 1,609,911 internal tensors on GPU and on CPU, plus fuzz and head fuzz. The full report is
+`docs/benchmark_results/BASIN_TINY_PYTORCH_LATENCY.md`.
+
 ## Baseline (verbatim copy of the research inference path)
 
 | Device | Median | Mean | p95 | Per length (median ms) |

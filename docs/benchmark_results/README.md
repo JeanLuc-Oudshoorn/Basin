@@ -44,6 +44,7 @@ parameters).
 | [NASA_PROGNOSTICS.md](NASA_PROGNOSTICS.md) | Twelve datasets of the NASA Prognostics Data Repository, weights after epoch 3 (training round 1): real measurements with no part in training or in the synthetic data. Median forecast and quantiles per dataset and overall, against Holt-Winters, AutoTheta, AutoARIMA and the naive forecast, and the time of one forecast. |
 | [NASA_PROGNOSTICS_ROUND2.md](NASA_PROGNOSTICS_ROUND2.md) | The same benchmark for the weights after training round 2, on fourteen datasets (2026-12-07), with a case-by-case comparison against round 1. Adds Chronos-3 small. |
 | [BASIN_TINY_BENCHMARK.md](BASIN_TINY_BENCHMARK.md) | Basin-Tiny (29.6 million parameters, 2026-12-17) against Timestral-28M and Chronos-3 tiny: the fourteen NASA datasets and the fourteen-source validation set, nMASE and nCRPS per dataset and overall. |
+| [BASIN_TINY_PYTORCH_LATENCY.md](BASIN_TINY_PYTORCH_LATENCY.md) | Latency of Basin-Tiny's pure-PyTorch implementation (2026-12-18): 21.3 ms on the GPU and 70.9 ms on the CPU per forecast, 36% and 11% below the code it started from, with the forecasts bit-identical to the research code. What was changed, what failed, how the equality was verified, and the numerical contract for the Triton and CUDA-graph stages. |
 
 ## Former benchmarks: real-world reference data
 
