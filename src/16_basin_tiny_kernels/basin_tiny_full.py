@@ -409,6 +409,9 @@ class BasinTinyFull(tri.BasinTinyTriton):
 
     use_graphs = True
     zero_copy = False  # set by `prepare`: kernels read the history from, and write the result to, page-locked host memory
+    overlap_calls = (
+        True  # the first model call of a short history runs beside the other two
+    )
     concurrent_head = True  # in a graph, the part of the head that needs the history only runs beside the layers
     graph_cache = (
         64  # request shapes kept as graphs (least recently used ones are dropped)
@@ -664,6 +667,7 @@ class BasinTinyFull(tri.BasinTinyTriton):
         shapes = self._call_shapes(ent)
         ent.overlap = (
             self.concurrent_head
+            and self.overlap_calls
             and ent.kind == "multi"
             and len(set(shapes)) == len(shapes)
         )  # calls that share a plan share its buffers: they must not run at the same time
