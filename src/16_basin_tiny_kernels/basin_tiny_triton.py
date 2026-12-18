@@ -38,8 +38,6 @@ import basin_tiny_pytorch as pt  # noqa: E402
 BasinTinyConfig = pt.BasinTinyConfig
 guard = pt.guard
 guard_np = pt.guard_np
-predict_batch = pt.predict_batch
-forecast_one = pt.forecast_one
 _mul_to, _div_to, _square_to = pt._mul_to, pt._div_to, pt._square_to
 
 # ---------------------------------------------------------------------------------------------------------
@@ -4996,6 +4994,106 @@ def load_model(ckpt_path, device: torch.device) -> BasinTinyTriton:
     model.eval()
     model.prepare(device)
     return model
+
+
+# ---------------------------------------------------------------------------------------------------------
+# The request pipeline of a context longer than the upsampling limit (one model call): the combination of the mirror pair and
+# the running maximum over the levels are one kernel that writes the (B, 9, 112) layout the caller gets
+# ---------------------------------------------------------------------------------------------------------
+@triton.jit(do_not_specialize=["B", "V", "N"])
+def _k_finish(q2_ptr, out_ptr, B, V, N, BR: tl.constexpr):
+    """out[b, k, step] = running maximum over the levels j <= k of 0.5 * (q2[b, 0, step, j] - q2[B + b, 0, step, 8 - j]) for
+    q2 (2 B, V, 112, 9) float32: the odd-symmetric combination of the mirror pair and `cummax` (NaN stays NaN)."""
+    i = tl.program_id(0) * BR + tl.arange(0, BR)
+    mi = i < N
+    b = i // 112
+    st = i % 112
+    run = tl.zeros((BR,), dtype=tl.float32)
+    for k in tl.static_range(9):
+        a = tl.load(q2_ptr + ((b * V) * 112 + st) * 9 + k, mask=mi, other=0.0)
+        m = tl.load(
+            q2_ptr + (((B + b) * V) * 112 + st) * 9 + (8 - k), mask=mi, other=0.0
+        )
+        q = 0.5 * (a - m)
+        if k == 0:
+            run = q
+        else:
+            run = tl.where((run >= q) | (run != run), run, q)
+        tl.store(out_ptr + (b * 9 + k) * 112 + st, run, mask=mi)
+
+
+_AMP = [None]
+
+
+@torch.inference_mode()
+def predict_batch(
+    model,
+    ctx_np: np.ndarray,  # (B, 1, L) float32
+    cov_np: np.ndarray | None,  # (B, K, L) float32 or None
+    device: torch.device,
+    *,
+    var_mask_np: np.ndarray | None = None,
+    upsample_max_len: int = pt.UPSAMPLE_MAX_LEN,
+    upsample_w: float = pt.UPSAMPLE_W,
+    use_bf16: bool = True,
+) -> np.ndarray:
+    """Quantiles (B, 9, 112) float32, before the guard: `basin_tiny_pytorch.predict_batch`, with the end of the single-call case
+    (contexts longer than `upsample_max_len`) in one kernel."""
+    b, _, l_len = ctx_np.shape
+    one_call = not (
+        upsample_max_len > 0 and upsample_w > 0.0 and l_len <= upsample_max_len
+    )
+    if not (one_call and use_bf16 and getattr(model, "tri", False)):
+        return pt.predict_batch(
+            model,
+            ctx_np,
+            cov_np,
+            device,
+            var_mask_np=var_mask_np,
+            upsample_max_len=upsample_max_len,
+            upsample_w=upsample_w,
+            use_bf16=use_bf16,
+        )
+    inp_np = ctx_np if cov_np is None else np.concatenate([ctx_np, cov_np], axis=1)
+    inp_np = np.ascontiguousarray(inp_np, dtype=np.float32)
+    vm2 = (
+        None
+        if var_mask_np is None
+        else np.tile(np.asarray(var_mask_np, dtype=bool), (2, 1))
+    )
+    amp = _AMP[0]
+    if amp is None:
+        amp = _AMP[0] = torch.amp.autocast("cuda", dtype=torch.bfloat16)
+    pack = pt._mirror_pack(inp_np, device)
+    with amp:
+        q2 = model(pack, vm2)  # (2B, V, 112, 9)
+    _STREAM[0] = torch.cuda.current_stream().cuda_stream
+    q = torch.empty((b, 9, 112), dtype=torch.float32, device=device)
+    n = b * 112
+    _kernel(_k_finish, 2, 2, BR=128)((_cdiv(n, 128),), q2, q, b, q2.shape[1], n)
+    host = pt._staging("down", (b, 9, 112))
+    host.copy_(q, non_blocking=True)
+    torch.cuda.current_stream(device).synchronize()
+    return host.numpy().copy()
+
+
+def forecast_one(
+    model, device: torch.device, ctx: np.ndarray, cov: np.ndarray | None
+) -> np.ndarray:
+    """One request: ctx (L,) float32 (NaN = missing), cov (K, L) float32 or None -> guarded quantiles (9, 112)
+    (`basin_tiny_pytorch.forecast_one` through this module's `predict_batch`)."""
+    y = ctx[None, None, :]
+    if cov is None or cov.shape[0] == 0:
+        q = predict_batch(
+            model,
+            y,
+            np.full_like(y, np.nan),
+            device,
+            var_mask_np=np.array([[True, False]]),
+        )
+    else:
+        q = predict_batch(model, y, cov[None], device)
+    return guard_np(q[0], ctx)
 
 
 @triton.jit

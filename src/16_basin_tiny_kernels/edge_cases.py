@@ -3,7 +3,7 @@
 Float64 and non-contiguous arrays, contexts of 1 and 2 steps, a context longer than the model's maximum, all-NaN contexts,
 infinities, a NaN at the last step, a covariate with an infinity.
 
-    python edge_cases.py --device cuda
+    python edge_cases.py --device cuda [--module basin_tiny_triton.py]
 """
 
 import argparse
@@ -27,6 +27,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--threads", type=int, default=0)
+    ap.add_argument("--module", default=str(HERE / "basin_tiny_pytorch.py"))
     args = ap.parse_args()
     device = torch.device(args.device)
     if args.threads:
@@ -36,7 +37,7 @@ def main():
     from eval_v4 import load_basin_next_checkpoint
 
     orig, _ = load_basin_next_checkpoint(str(CKPT), device)
-    mod = load_module(HERE / "basin_tiny_pytorch.py")
+    mod = load_module(Path(args.module))
     model = mod.load_model(CKPT, device)
     rng = np.random.default_rng(5)
 
