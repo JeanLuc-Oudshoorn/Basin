@@ -1014,6 +1014,99 @@ class FfnWeights:
         self.w3_w = ffn.w3_w.contiguous()  # (384, 992) bf16
 
 
+# Tile shapes of the layer kernels measured by `tune_tiles.py` (RTX 5070): row count m -> (BM, BN, BK, warps, stages).
+# Every configuration gives the same bits (the tool checks each one); only the time differs.
+_TILES = {
+    "gate": {
+        16: (16, 32, 64, 4, 4),
+        24: (16, 32, 64, 4, 3),
+        32: (16, 32, 64, 4, 3),
+        48: (16, 32, 64, 4, 3),
+        64: (16, 32, 64, 4, 3),
+        96: (16, 64, 64, 4, 3),
+        128: (16, 64, 64, 4, 3),
+        160: (16, 128, 64, 4, 3),
+        224: (16, 128, 64, 4, 3),
+        288: (16, 64, 32, 2, 3),
+        384: (16, 64, 64, 2, 3),
+        544: (16, 128, 32, 2, 3),
+        800: (16, 128, 32, 2, 3),
+        1024: (16, 128, 32, 2, 3),
+    },
+    "down": {
+        16: (16, 32, 32, 2, 4),
+        24: (16, 32, 32, 2, 4),
+        32: (16, 32, 32, 2, 4),
+        48: (16, 32, 32, 2, 4),
+        64: (16, 32, 32, 2, 4),
+        96: (32, 32, 32, 4, 4),
+        128: (32, 32, 32, 4, 4),
+        160: (32, 32, 32, 4, 4),
+        224: (32, 32, 32, 4, 4),
+        288: (32, 32, 32, 4, 3),
+        384: (32, 32, 32, 4, 4),
+        544: (32, 32, 32, 4, 4),
+        800: (64, 64, 32, 4, 2),
+        1024: (64, 64, 32, 4, 2),
+    },
+    "up": {
+        16: (16, 32, 32, 4, 4),
+        24: (16, 32, 32, 4, 4),
+        32: (16, 32, 32, 4, 4),
+        48: (16, 32, 32, 4, 4),
+        64: (16, 32, 32, 4, 4),
+        96: (16, 32, 32, 4, 3),
+        128: (64, 16, 32, 4, 3),
+        160: (32, 16, 32, 2, 3),
+        224: (32, 16, 32, 2, 3),
+        288: (32, 32, 32, 2, 3),
+        384: (64, 32, 32, 4, 3),
+        544: (32, 32, 32, 2, 3),
+        800: (64, 16, 32, 4, 3),
+        1024: (64, 32, 32, 4, 3),
+    },
+    "qkvg_time": {
+        16: (16, 64, 32, 4, 4),
+        24: (16, 64, 64, 4, 4),
+        32: (16, 64, 32, 4, 4),
+        48: (16, 64, 32, 4, 4),
+        64: (16, 64, 32, 4, 4),
+        96: (32, 64, 32, 4, 4),
+        128: (32, 64, 32, 4, 4),
+        160: (32, 64, 64, 4, 4),
+        224: (64, 64, 32, 4, 4),
+        288: (64, 64, 64, 4, 3),
+        384: (64, 64, 32, 4, 4),
+        544: (64, 64, 32, 4, 3),
+        800: (64, 64, 32, 4, 4),
+        1024: (64, 64, 32, 4, 3),
+    },
+    "qkvg_group": {
+        16: (16, 64, 32, 4, 4),
+        24: (16, 64, 32, 4, 4),
+        32: (16, 64, 32, 4, 4),
+        48: (16, 64, 32, 4, 4),
+        64: (16, 64, 32, 4, 4),
+        96: (32, 64, 32, 4, 4),
+        128: (32, 64, 32, 4, 4),
+        160: (32, 64, 64, 4, 4),
+        224: (64, 64, 32, 4, 3),
+        288: (32, 64, 64, 4, 3),
+        384: (32, 64, 32, 4, 4),
+        544: (64, 64, 32, 4, 3),
+        800: (64, 64, 32, 4, 3),
+        1024: (64, 64, 32, 4, 3),
+    },
+}
+
+
+def _tile_cfg(kind: str, m: int) -> tuple[int, int, int, int, int]:
+    """(BM, BN, BK, warps, stages) of a layer kernel for m rows: the entry of `_TILES` nearest to m."""
+    t = _TILES[kind]
+    key = min(t, key=lambda k: abs(math.log(k / m)))
+    return t[key]
+
+
 def _tiles(m: int) -> tuple[int, int]:
     """(BM, warps) of the projection kernels for m rows."""
     return (16, 4) if m <= 128 else ((32, 4) if m <= 400 else (64, 4))
@@ -1169,17 +1262,22 @@ def make_plan(b: int, v: int, n_enc: int, hp: int, device) -> SimpleNamespace:
         BM=8,
     )
     p.grid_norm = (nm,)
-    gm = _cdiv(m, bm)
-    p.qkvg0 = _kernel(_k_qkvg_time, wp, 3, LAYER0=True, BM=bm, BK=64)
-    p.qkvg = _kernel(_k_qkvg_time, wp, 3, LAYER0=False, BM=bm, BK=64)
-    p.qkvg_group = _kernel(_k_qkvg_group, wp, 3, BM=bm, BK=64)
-    p.grid_qkvg = (gm, 1536 // 64)
-    p.gate_gemm = _kernel(_k_gate_gemm, wp, 3, BM=bm, BN=64, BK=64)
-    p.grid_out = (gm, 384 // 64)
-    p.up = _kernel(_k_up_swiglu, wp, 3, BM=bm, BN=32, BK=64)
-    p.grid_up = (gm, 992 // 32)
-    p.down = _kernel(_k_down, wp, 3, SPLITK=_splitk_rows(m), BM=bm, BN=64, BK=32)
-    p.grid_down = (gm, 384 // 64)
+    qb, _, qk_, qw, qs = _tile_cfg("qkvg_time", m)
+    p.qkvg0 = _kernel(_k_qkvg_time, qw, qs, LAYER0=True, BM=qb, BK=qk_)
+    p.qkvg = _kernel(_k_qkvg_time, qw, qs, LAYER0=False, BM=qb, BK=qk_)
+    p.grid_qkvg = (_cdiv(m, qb), 1536 // 64)
+    gb, _, gk, gw_, gs = _tile_cfg("qkvg_group", m)
+    p.qkvg_group = _kernel(_k_qkvg_group, gw_, gs, BM=gb, BK=gk)
+    p.grid_qkvg_group = (_cdiv(m, gb), 1536 // 64)
+    ab, an, ak, aw, ast = _tile_cfg("gate", m)
+    p.gate_gemm = _kernel(_k_gate_gemm, aw, ast, BM=ab, BN=an, BK=ak)
+    p.grid_out = (_cdiv(m, ab), 384 // an)
+    ub, un, uk, uw, us_ = _tile_cfg("up", m)
+    p.up = _kernel(_k_up_swiglu, uw, us_, BM=ub, BN=un, BK=uk)
+    p.grid_up = (_cdiv(m, ub), 992 // un)
+    db, dn, dk, dw, ds = _tile_cfg("down", m)
+    p.down = _kernel(_k_down, dw, ds, SPLITK=_splitk_rows(m), BM=db, BN=dn, BK=dk)
+    p.grid_down = (_cdiv(m, db), 384 // dn)
     p.phase_in = _kernel(_k_phase_in, 4, 3, LANES64=r_in < 16, BM=16)
     p.grid_phase_in = (_cdiv(r_in, 16),)
     p.phase = _kernel(_k_phase, 2, 2)
@@ -1299,7 +1397,16 @@ def block_forward(p, tw: TimeAttnWeights, gw, fw: FfnWeights, c, x, y_prev):
         torch.bmm(p.yin3, gw.sig_t3, out=p.u3)
         p.phase(p.grid_phase, p.u3, c.csm, c.cnt, p.ph, p.b, v, p.n_enc, s)
         p.qkvg_group(
-            p.grid_qkvg, p.hg, gw.qkvg_w, p.ph, gw.qk_w, p.qk, p.qgg, m, v, gw.eps
+            p.grid_qkvg_group,
+            p.hg,
+            gw.qkvg_w,
+            p.ph,
+            gw.qk_w,
+            p.qk,
+            p.qgg,
+            m,
+            v,
+            gw.eps,
         )
         attg = torch.ops.aten._efficient_attention_forward(
             p.q4g, p.k4g, p.v4g, c.vbias, None, None, None, None, 0.0, 0, False
