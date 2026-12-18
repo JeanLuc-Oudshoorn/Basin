@@ -400,7 +400,9 @@ def deep_compare(a, b, path="out", bad=None):
         for k in a:
             deep_compare(a[k], b[k], f"{path}[{k!r}]", bad)
     elif isinstance(a, SimpleNamespace):
-        for k in vars(a):
+        for k in vars(
+            b
+        ):  # the fields of the reference (the Triton namespace may carry more)
             deep_compare(getattr(a, k), getattr(b, k), f"{path}.{k}", bad)
     elif a != b and not (a != a and b != b):
         bad.append(f"{path}: {a} vs {b}")

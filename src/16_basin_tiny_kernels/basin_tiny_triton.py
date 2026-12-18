@@ -439,6 +439,9 @@ class GroupAttnWeights:
         self.out_w = ga.out_w.contiguous()
         self.qk_w = ga.qk_w.reshape(2, 64).contiguous()
         self.signal32 = ga.signal32.contiguous()  # (6, 384) float32
+        self.sig_t3 = self.signal32.t().unsqueeze(
+            0
+        )  # (1, 384, 6): operand of the phase product
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -834,7 +837,8 @@ def make_plan(b: int, v: int, n_enc: int, hp: int, device) -> SimpleNamespace:
     p.q4g = p.qk[0].view(b * s, v, 6, 64)
     p.k4g = p.qk[1].view(b * s, v, 6, 64)
     p.v4g = p.qgg[:, 768:1152].view(b * s, v, 6, 64)
-    p.yin4 = p.yin.view(b, v, n_enc, 384)
+    p.yin3 = p.yin.view(1, r_in, 384)
+    p.u3 = buf(1, r_in, 6, dtype=f32)
     return p
 
 
@@ -900,11 +904,9 @@ def block_forward(p, tw: TimeAttnWeights, gw, fw: FfnWeights, c, x, y_prev):
             p.grid_norm, x1, p.ya, gw.norm_w, x1g, p.hg, m, v, s, gw.eps
         )
         p.phase_in(p.grid_phase_in, x1g, p.yin, p.r_in, p.n_enc, s, gw.eps)
-        with torch.autocast(
-            "cuda", enabled=False
-        ):  # a float32 product, as in the PyTorch version
-            u = torch.einsum("bvnd,hd->bvnh", p.yin4, gw.signal32)
-        p.phase(p.grid_phase, u, c.csm, c.cnt, p.ph, p.b, v, p.n_enc, s)
+        # the float32 product of the PyTorch version (an einsum, which runs as this bmm); the out= form is no autocast operation
+        torch.bmm(p.yin3, gw.sig_t3, out=p.u3)
+        p.phase(p.grid_phase, p.u3, c.csm, c.cnt, p.ph, p.b, v, p.n_enc, s)
         p.gemm_qkvg(p.grid_qkvg, p.hg, gw.qkvg_w, p.qgg, m)
         p.group_prep(p.grid_gprep, p.qgg, p.ph, gw.qk_w, p.qk, m, v, gw.eps)
         attg = torch.ops.aten._efficient_attention_forward(
@@ -1534,14 +1536,10 @@ def _k_ro_moved(
     )
     moved = a - lvl[:, None]
     m2 = ms[:, None] & mj[None, :]
-    tl.store(
-        mo_ptr + (r * S + s[:, None]) * 112 + j[None, :], moved.to(tl.bfloat16), mask=m2
-    )
-    tl.store(
-        mo2_ptr + (r * S + s[:, None]) * 112 + j[None, :],
-        (moved * moved).to(tl.bfloat16),
-        mask=m2,
-    )
+    # stored as (row, lead, position, step): the contractions are then plain batched products
+    o = ((r * 7 + j[None, :] // 16) * S + s[:, None]) * 16 + j[None, :] % 16
+    tl.store(mo_ptr + o, moved.to(tl.bfloat16), mask=m2)
+    tl.store(mo2_ptr + o, (moved * moved).to(tl.bfloat16), mask=m2)
     tl.store(lvl_lo_ptr + r * S + s, lvl.to(tl.bfloat16), mask=ms)
     if r == 0:
         bk = tl.load(back_ptr + s, mask=ms, other=0.0)
@@ -3493,8 +3491,8 @@ class FusedHead(pt.SurgicalCopyTrend):
             not_ok.view(torch.int8),
             s,
         )
-        moved_lo = torch.empty((rows, s, leads, p), dtype=torch.bfloat16, device=dev)
-        moved2_lo = torch.empty((rows, s, leads, p), dtype=torch.bfloat16, device=dev)
+        moved_t = torch.empty((rows, leads, s, p), dtype=torch.bfloat16, device=dev)
+        moved2_t = torch.empty((rows, leads, s, p), dtype=torch.bfloat16, device=dev)
         level_lo = torch.empty((rows, s), dtype=torch.bfloat16, device=dev)
         back_lo = torch.empty((s,), dtype=torch.bfloat16, device=dev)
         _kernel(_k_ro_moved, 4, 2, BS=16)(
@@ -3504,8 +3502,8 @@ class FusedHead(pt.SurgicalCopyTrend):
             level,
             level.stride(0),
             back,
-            moved_lo,
-            moved2_lo,
+            moved_t,
+            moved2_t,
             level_lo,
             back_lo,
             s,
@@ -3513,8 +3511,12 @@ class FusedHead(pt.SurgicalCopyTrend):
         return SimpleNamespace(
             valid=valid,
             not_ok=not_ok,
-            moved_lo=moved_lo,
-            moved2_lo=moved2_lo,
+            moved_lo=moved_t.permute(
+                0, 2, 1, 3
+            ),  # (row, position, lead, step), the layout of the PyTorch version, as a view
+            moved2_lo=moved2_t.permute(0, 2, 1, 3),
+            moved_t=moved_t,
+            moved2_t=moved2_t,
             level_lo=level_lo,
             back_lo=back_lo,
         )
@@ -3561,10 +3563,26 @@ class FusedHead(pt.SurgicalCopyTrend):
             pm,
             s,
         )
-        first = torch.einsum("rlks,rslp->rlkp", wt_lo, shared.moved_lo).contiguous()
-        second = torch.einsum("rlks,rslp->rlkp", wt_lo, shared.moved2_lo).contiguous()
-        base_lvl = torch.einsum("rlks,rs->rlk", wt_lo, shared.level_lo).contiguous()
-        mean_back = torch.einsum("rlks,s->rlk", wt_lo, shared.back_lo).contiguous()
+        # the four contractions of the PyTorch version are einsums, which run as these batched products (bit-identical, tested)
+        moved_t = getattr(shared, "moved_t", None)
+        if moved_t is None:
+            moved_t = shared.moved_lo.permute(0, 2, 1, 3).contiguous()
+            moved2_t = shared.moved2_lo.permute(0, 2, 1, 3).contiguous()
+        else:
+            moved2_t = shared.moved2_t
+        wt3 = wt_lo.view(rows * leads, k_cnt, s)
+        first = torch.bmm(wt3, moved_t.view(rows * leads, s, p)).view(
+            rows, leads, k_cnt, p
+        )
+        second = torch.bmm(wt3, moved2_t.view(rows * leads, s, p)).view(
+            rows, leads, k_cnt, p
+        )
+        base_lvl = torch.bmm(
+            wt_lo.view(rows, leads * k_cnt, s), shared.level_lo.view(rows, s, 1)
+        ).view(rows, leads, k_cnt)
+        mean_back = torch.bmm(
+            wt_lo.view(1, rows * leads * k_cnt, s), shared.back_lo.view(1, s, 1)
+        ).view(rows, leads, k_cnt)
         nsum = pn.sum(dim=-1)
         mean_score = pm.sum(dim=-1)
         level_at = level[:, -1:]
