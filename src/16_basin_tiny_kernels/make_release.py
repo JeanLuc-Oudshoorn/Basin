@@ -46,8 +46,10 @@ print(model.backend)                             # the implementation it runs: "
 or None.
 
 Requirements: `torch`, `numpy`, `safetensors`. On Linux (and WSL2) with an NVIDIA GPU, torch brings Triton and the model runs its
-Triton kernels replayed from CUDA graphs (median 1.5 ms per forecast on an RTX 5070); elsewhere it runs plain PyTorch (about 22 ms
-on the same GPU). All implementations give the same forecasts, bit for bit, on the same device; a check at load time makes sure.
+Triton kernels replayed from CUDA graphs (median 1.3 ms per forecast on an RTX 5070); elsewhere it runs plain PyTorch (about 22 ms
+on the same GPU). On the RTX 5070 the kernels were written on, all implementations give the same forecasts, bit for bit; another
+GPU type rounds differently (plain PyTorch included), and there the kernels are used when their forecasts agree with plain
+PyTorch to 3 significant digits for the typical value (`model.exact` says which). A check at load time makes sure.
 The first start on a machine compiles the GPU kernels, and the first request of every history length records its graph.
 See the docstring of `basin_tiny.py`.
 """

@@ -26,13 +26,14 @@ generator, benchmarks and audits) lives in [`docs/`](docs/). Start with the
 
 Basin-Tiny (29.6M parameters) ships as one model. When you load it, it runs
 the fastest implementation your machine supports, and a check at load time
-makes sure that implementation gives the same forecasts, bit for bit, as plain
-PyTorch on the same device. There is nothing to choose and nothing extra to
-install:
+makes sure that implementation gives the same forecasts as plain PyTorch on
+the same device: bit for bit on the GPU the kernels were written on (an
+RTX 5070), to 3 significant digits on other GPU types (see "Other GPU types"
+below). There is nothing to choose and nothing extra to install:
 
 | Your machine | What runs | Median time of one forecast* |
 |---|---|---:|
-| NVIDIA GPU, Linux or WSL2 | custom Triton kernels, replayed as CUDA graphs | 1.3 ms (RTX 5070; see "Other GPU types" below) |
+| NVIDIA GPU, Linux or WSL2 | custom Triton kernels, replayed as CUDA graphs | 1.3 ms (RTX 5070), 1.2 ms (RTX 4090) |
 | NVIDIA GPU, Windows | plain PyTorch on the GPU | 22.5 ms |
 | CPU only, any operating system | plain PyTorch | 70.9 ms |
 
@@ -100,16 +101,17 @@ Good to know:
   the lengths you expect ahead of time. Graphs live in GPU memory (about 16 MB
   each) and cannot be saved to disk: they hold memory addresses of the
   process that recorded them.
-- **Other GPU types.** On a rented RTX 4090 the forecasts are effectively
-  unchanged: on 250 random NASA cases the score is the same as on the
-  RTX 5070 (nMASE 0.6065 on both), and the error of a typical case moves by
-  0.03%. They are not identical bit for bit, because different GPU types
-  round differently (the original research code too); on any one GPU the
-  fast path and the research code agree bit for bit. One caveat: the 1.3 ms
-  is measured on the RTX 5070. On the RTX 4090 the custom kernels' built-in
-  check, which demands the exact rounding of plain PyTorch, fails for most
-  history lengths, so the model falls back to plain PyTorch there (about
-  25 ms). Without that check the kernels take 1.1 ms on the RTX 4090.
+- **Other GPU types.** Different GPU types round differently, plain PyTorch
+  included, so forecasts are bit for bit the same only on the GPU type the
+  kernels were written on (the RTX 5070). On another GPU type the model
+  checks every new history length against plain PyTorch on that GPU and uses
+  the fast kernels when the typical forecast value agrees to 3 significant
+  digits; that is how much plain PyTorch itself moves between GPU types.
+  `model.exact` tells you which case you are in, and
+  `load_model(path, tolerance=None)` asks for the same bits only. On a
+  rented RTX 4090 (250 random NASA cases) the model ran the fast path at
+  1.2 ms per forecast, and the forecasts are effectively unchanged:
+  nMASE 0.6065 on both GPUs, and the error of a typical case moves by 0.02%.
 - **Choosing an implementation yourself.** `load_model(path, backend="pytorch")`
   (or `"triton"`, `"full"`); `device="cpu"` forces the CPU.
 

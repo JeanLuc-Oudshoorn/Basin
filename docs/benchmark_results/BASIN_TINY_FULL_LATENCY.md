@@ -69,8 +69,9 @@ of `mma.sync`). Details, platform measurements and the experiments that did not 
 
 Users get one entry point, `basin_tiny.py` (`load_model(path)`, `model.forecast(context, covariates)`), which runs this
 graph version on an NVIDIA GPU under Linux / WSL2 and otherwise the Triton or the plain-PyTorch version. At load time it
-forecasts six synthetic requests with the chosen version and with the plain-PyTorch pipeline and requires the same bits
-(else it moves on to the next version). Measured on 2026-12-19 (RTX 5070, WSL2):
+forecasts six synthetic requests with the chosen version and with the plain-PyTorch pipeline and requires the same bits,
+or on another GPU type differences within the tolerance described [below](#on-another-gpu-type-a-rented-rtx-4090) (else it
+moves on to the next version). Measured on 2026-12-19 (RTX 5070, WSL2):
 
 | | torch 2.12.0 (Triton 3.7) | torch 2.14.1 (Triton 3.8) |
 |---|---|---|
@@ -98,8 +99,9 @@ them.
 
 ### On another GPU type: a rented RTX 4090
 
-`cross_gpu_check.py` (2026-12-19): 250 random NASA cases forecast on the RTX 5070 and on a rented RTX 4090 (RunPod secure
-cloud, EUR-NO-1, driver 595.112.07, compute capability 8.9; same torch 2.12.0+cu130 and Triton 3.7.0 as the RTX 5070):
+`cross_gpu_check.py` (2026-12-19, first rental, both checks still demanding the same bits): 250 random NASA cases forecast
+on the RTX 5070 and on a rented RTX 4090 (RunPod secure cloud, EUR-NO-1, driver 595.112.07, compute capability 8.9; same
+torch 2.12.0+cu130 and Triton 3.7.0 as the RTX 5070):
 
 | | Result |
 |---|---|
@@ -110,15 +112,50 @@ cloud, EUR-NO-1, driver 595.112.07, compute capability 8.9; same torch 2.12.0+cu
 | The kernels with the per-shape check switched off | median 1.10 ms; every graph recorded; forecasts differ from the research code on the same RTX 4090 by a median 0.47% of the history's standard deviation (largest 32%), nMASE 0.60648, nCRPS 0.55304 |
 
 So the forecasts are effectively unchanged on another GPU type, but they are bit-identical to the research code only on
-the GPU they ran on; and on the RTX 4090 the exact-rounding check keeps the fast kernels off. The kernels copy the order
-of PyTorch's own GPU sums as found on the RTX 5070 (sm120); on sm89 PyTorch's library sums in another order. Raw results:
-`results/basin_tiny_release/rtx4090/`.
+the GPU they ran on; and on the RTX 4090 the exact-rounding check kept the fast kernels off. The kernels copy the order
+of PyTorch's own GPU sums as found on the RTX 5070 (sm120); on sm89 PyTorch's library sums in another order.
+
+#### The tolerance: fast kernels on other GPU types
+
+Since exact agreement cannot be had across GPU types (plain PyTorch included), both checks (the load-time check of the
+whole forecast and the per-shape check of the Triton forward) now accept the kernels where the bits differ but the typical
+value agrees to 3 significant digits:
+
+    median |kernels - plain PyTorch| / std(history) <= 5e-3   and   99th percentile <= 5e-2
+
+(`TOLERANCE` in `basin_tiny.py` and `basin_tiny_triton.py`; `load_model(..., tolerance=None)` asks for the same bits only,
+`model.exact` reports which happened; the replay of a graph must still repeat its eager run bit for bit). The level comes
+from plain PyTorch itself: moved from the RTX 5070 to the RTX 4090 it differs by a median 5e-4 over the 250 cases, per case
+up to 7e-3 for short histories (whose three model calls feed a forecast back in), and meets the rule in 244 of the 250
+cases. A first try at 1e-3 was too strict: on the RTX 4090 two short-history check requests had medians of 1.7e-3 and
+1.3e-3 and two shapes failed, so the model fell back to plain PyTorch (`rtx4090/diag_tolerance_1e-3.log`).
+
+`tolerance_test.py` adds perturbations to the forecasts on the RTX 5070 to imitate another GPU type: 1e-5 and 2e-3 of the
+history's standard deviation are accepted, 2e-2 and 0.1 rejected, a perturbation that changes from call to call is
+rejected, and tolerance 0 rejects any. On the RTX 5070 itself nothing changes: every check is exact (41 of 41 shapes),
+250 / 250 forecasts identical to before, 1.28 ms.
+
+Second rental (2026-12-19, RTX 4090, RunPod secure cloud EU-CZ-1, driver 595.112.13, torch 2.12.0+cu130, Triton 3.7.0),
+`cross_gpu_check.py check` with the default tolerance:
+
+| | Result |
+|---|---|
+| Version chosen, load-time check | `full`; passed within the tolerance (5 of 6 requests differ; largest median 1.7e-3, largest 99th percentile 1.1e-2) |
+| Per-shape check | 39 of 41 shapes within the tolerance (largest median 1.3e-3, 99th percentile 1.5e-2), 2 exact, none failed |
+| Graphs | 33 recorded, 329 replays, no fallback, no failure |
+| Median time of one forecast (100 cases) | **1.16 ms** (was 25.0 ms with the exact-rounding check) |
+| Against the research code on the same RTX 4090 | 16 / 250 identical; value difference median 4.0e-4, 99th percentile 1.0e-2 of the history's standard deviation (research code RTX 4090 against RTX 5070: 5.1e-4 and 1.2e-2) |
+| Scores of the 250 cases | nMASE 0.60648, nCRPS 0.55304 (RTX 5070: 0.60653, 0.55305); a case's MASE changes by a median 0.02% (largest 2.5%) against the RTX 5070 |
+
+The forecasts are bit for bit those of the earlier run with the per-shape check switched off. Raw results:
+`results/basin_tiny_release/rtx4090/` (`check_tol_4090.log`, `tol_4090.npz`).
 
 ## Reproduce
 
 ```bash
 python src/16_basin_tiny_kernels/make_release.py
 python src/16_basin_tiny_kernels/cross_gpu_check.py make     # reference machine; `check` on the other one
+python src/16_basin_tiny_kernels/tolerance_test.py
 python src/16_basin_tiny_kernels/cold_start.py
 python src/16_basin_tiny_kernels/full_eval.py --device cuda --module src/16_basin_tiny_kernels/basin_tiny.py
 python src/16_basin_tiny_kernels/bench_latency.py --device cuda --module src/16_basin_tiny_kernels/basin_tiny_full.py --ref HEAD --ref-file src/16_basin_tiny_kernels/basin_tiny_triton.py --passes 15

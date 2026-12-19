@@ -61,11 +61,11 @@ def research_model(release: Path, device):
     return model.eval()
 
 
-def forecasts(release: Path, ctxs, covs, device):
+def forecasts(release: Path, ctxs, covs, device, tolerance=None):
     import basin_tiny
     from make_oracle import oracle_forecast_one
 
-    released = basin_tiny.load_model(release, device)
+    released = basin_tiny.load_model(release, device, tolerance=tolerance)
     research = research_model(release, device)
     fast = np.stack([released.forecast(c, v) for c, v in zip(ctxs, covs)])
     ref = np.stack(
@@ -78,10 +78,17 @@ def forecasts(release: Path, ctxs, covs, device):
         released.forecast(c, v)
         torch.cuda.synchronize()
         times.append(1000 * (time.perf_counter() - t))
+    inner = released.model
     info = {
         "backend": released.backend,
+        "tolerance": tolerance,
         "check": released.check,
         "tried": released.tried,
+        "exact": released.exact,
+        "shape_checks": getattr(inner, "verify_counts", None),
+        "shape_checks_worst_close": getattr(inner, "verify_worst", None),
+        "graphs": getattr(inner, "graph_stats", None),
+        "graph_failures": len(getattr(inner, "graph_failures", {}) or {}),
         "median_ms_100_repeats": round(float(np.median(times)), 3),
     }
     return fast, ref, info
@@ -117,19 +124,21 @@ def same(a, b):
 
 
 def compare(name, got, want, ctxs):
+    """Identical forecasts, and the differences of the values in units of the history's standard deviation: per case the
+    largest, and over all values the median, the 99th percentile and the share within 1e-3 (3 digits) and 1e-4 (4 digits)."""
     ident = sum(same(g, w) for g, w in zip(got, want))
-    rel = [
-        float(
-            np.nanmax(np.abs(g.astype(np.float64) - w))
-            / max(float(np.nanstd(c)), 1e-12)
-        )
-        for g, w, c in zip(got, want, ctxs)
-    ]
+    std = np.array([max(float(np.nanstd(c)), 1e-12) for c in ctxs])[:, None, None]
+    d = np.abs(np.asarray(got, np.float64) - np.asarray(want, np.float64)) / std
+    per_case = np.nanmax(d.reshape(len(d), -1), axis=1)
     return {
         "comparison": name,
         "identical": f"{ident}/{len(got)}",
-        "largest_difference_in_history_std": float(np.max(rel)),
-        "median_difference_in_history_std": float(np.median(rel)),
+        "largest_difference_in_history_std": float(np.max(per_case)),
+        "median_case_largest_difference": float(np.median(per_case)),
+        "median_value_difference": float(np.nanmedian(d)),
+        "p99_value_difference": float(np.nanpercentile(d, 99)),
+        "values_within_1e-3": round(float(np.mean(d <= 1e-3)), 4),
+        "values_within_1e-4": round(float(np.mean(d <= 1e-4)), 4),
     }
 
 
@@ -138,7 +147,19 @@ def main():
     ap.add_argument("mode", choices=["make", "check"])
     ap.add_argument("--release", default=str(RELEASE))
     ap.add_argument("--cases", default=str(CASES))
+    ap.add_argument(
+        "--tolerance",
+        type=float,
+        default=None,
+        help="tolerance of load_model (default basin_tiny.TOLERANCE; 0 = same bits only)",
+    )
+    ap.add_argument(
+        "--save", default=None, help="check: write this machine's forecasts here (.npz)"
+    )
     args = ap.parse_args()
+    import basin_tiny
+
+    tolerance = basin_tiny.TOLERANCE if args.tolerance is None else args.tolerance
     device = torch.device("cuda")
     torch.cuda.set_per_process_memory_fraction(0.4)
     release = Path(args.release)
@@ -159,7 +180,7 @@ def main():
                 if k
                 else None
             )
-        fast, ref, info = forecasts(release, ctxs, covs, device)
+        fast, ref, info = forecasts(release, ctxs, covs, device, tolerance)
         lengths, counts, flat_ctx, flat_cov = pack(ctxs, covs)
         np.savez_compressed(
             args.cases,
@@ -186,7 +207,9 @@ def main():
         return
     d = np.load(args.cases)
     ctxs, covs = unpack(d)
-    fast, ref, info = forecasts(release, ctxs, covs, device)
+    fast, ref, info = forecasts(release, ctxs, covs, device, tolerance)
+    if args.save:
+        np.savez_compressed(args.save, fast=fast, research=ref, case=d["case"])
     report = {
         "this_machine": machine(),
         "reference_machine": json.loads(str(d["meta"])),

@@ -8,7 +8,8 @@
 
 `context` is a 1-D float array (NaN = missing), `covariates` a (K, L) float array on the same time axis, or None.
 
-The three implementations hold the same weights and give the same forecasts, bit for bit, on the same device:
+The three implementations hold the same weights and give the same forecasts, bit for bit, on the GPU the kernels were written
+on (RTX 5070) and on the CPU; on other GPU types to 3 significant digits (see "Other GPU types" below):
 
 * ``full``: Triton kernels replayed from CUDA graphs, one graph per request shape (`basin_tiny_full.py`). NVIDIA GPU, Linux / WSL2.
 * ``triton``: the same Triton kernels launched one by one (`basin_tiny_triton.py`). NVIDIA GPU, Linux / WSL2.
@@ -16,11 +17,19 @@ The three implementations hold the same weights and give the same forecasts, bit
 
 ``backend="auto"`` (the default) takes the first of these that loads and passes the start-up check. The check forecasts a fixed set of
 synthetic requests (short histories that take three model calls, long ones, histories longer than the model reads, 0 to 5 covariates,
-gaps) with the chosen implementation and with the plain-PyTorch pipeline on the same device, and requires the same bits. A failed
-import, an error or a single differing bit moves on to the next implementation (with a warning when a GPU was available). On top of
-that, the Triton implementation checks the first forward of every new shape against the plain-PyTorch forward, and the graph
-implementation checks the first replay of every graph against the eager run of the same request; a shape that fails runs the
+gaps) with the chosen implementation and with the plain-PyTorch pipeline on the same device, and requires the same bits or, where
+they differ, differences within the tolerance. A failed import, an error or a check that fails moves on to the next
+implementation (with a warning when a GPU was available). On top of that, the Triton implementation checks the first forward of
+every new shape against the plain-PyTorch forward (same bits, or within the tolerance), and the graph implementation checks the
+first replay of every graph against the eager run of the same request (always the same bits); a shape that fails runs the
 slower implementation.
+
+Other GPU types. The kernels add up in the order cuBLAS uses on the RTX 5070 and there give the bits of plain PyTorch. Another
+GPU type (an RTX 4090, say) adds up in another order, and plain PyTorch itself gives other bits there: plain PyTorch on the two
+GPU types agrees to about 4 significant digits for the typical value (less for short histories). So where the bits differ, the
+kernels are accepted when the typical value agrees with plain PyTorch on that GPU to 3 significant digits (`TOLERANCE`: median
+difference <= 5e-3 of the history's standard deviation, 99th percentile <= 5e-2). `load_model(..., tolerance=None)` asks for the
+same bits only; `model.exact` tells which happened.
 
 The GPU runs in bf16 (the precision the model was trained and evaluated in), the CPU in float32, so a forecast made on the CPU
 differs slightly from the same forecast made on the GPU.
@@ -55,6 +64,13 @@ HORIZON = 112
 CONFIG_FILE = "config.json"
 WEIGHTS_FILE = "model.safetensors"
 MODEL_VERSION = "v9"  # the architecture of the released checkpoint
+
+# Where the GPU type rounds differently from the RTX 5070 the kernels were written on, the kernels are accepted when the typical
+# forecast value agrees with plain PyTorch on that GPU to 3 significant digits: median |difference| / std(history) <= TOLERANCE
+# and 99th percentile <= TAIL * TOLERANCE (the same rule as basin_tiny_triton.close_enough). Plain PyTorch itself, moved from an
+# RTX 5070 to an RTX 4090, meets this in 244 of 250 NASA cases (median difference 5e-4, short histories up to 7e-3).
+TOLERANCE = 5e-3
+TAIL = 10
 
 # The start-up check: (history length, number of covariates, gaps). 64-128 points take the three-call path of short histories,
 # 2,100 is longer than the 2,048 points the model reads.
@@ -136,7 +152,13 @@ def _module(backend: str):
     return module
 
 
-def _build(backend: str, cfg: pt.BasinTinyConfig, state: dict, device: torch.device):
+def _build(
+    backend: str,
+    cfg: pt.BasinTinyConfig,
+    state: dict,
+    device: torch.device,
+    tolerance=TOLERANCE,
+):
     """(model, forecast function) of one implementation, loaded with the weights and prepared for `device`."""
     module = _module(backend)
     cls = {
@@ -145,6 +167,8 @@ def _build(backend: str, cfg: pt.BasinTinyConfig, state: dict, device: torch.dev
         "pytorch": pt.BasinTiny,
     }[backend]
     model = cls(cfg).to(device)
+    if backend != "pytorch":
+        model.tolerance = tolerance  # the rule of the check of every new shape
     model.load_state_dict(state, strict=True)
     model.eval()
     model.prepare(device)
@@ -195,26 +219,60 @@ def _same_bits(a: np.ndarray, b: np.ndarray) -> bool:
     )
 
 
-def self_check(forecast, model, reference, ref_model, device) -> dict:
+def relative_difference(got: np.ndarray, want: np.ndarray, ctx: np.ndarray):
+    """(median, 99th percentile) of |got - want| / std of the history over the values of one forecast; None if the NaN patterns
+    differ."""
+    got, want = np.asarray(got, np.float64), np.asarray(want, np.float64)
+    if got.shape != want.shape or not np.array_equal(np.isnan(got), np.isnan(want)):
+        return None
+    scale = float(np.nanstd(np.asarray(ctx, np.float64)))
+    d = np.abs(got - want) / (scale if np.isfinite(scale) and scale > 0 else 1.0)
+    d = d[np.isfinite(d)]
+    if d.size == 0:
+        return 0.0, 0.0
+    return float(np.median(d)), float(np.percentile(d, 99))
+
+
+def close_enough(median: float, p99: float, tolerance) -> bool:
+    """The tolerance rule of the Triton kernels (`basin_tiny_triton.close_enough`): median <= tolerance, p99 <= TAIL x tolerance."""
+    return bool(tolerance) and median <= tolerance and p99 <= TAIL * tolerance
+
+
+def self_check(forecast, model, reference, ref_model, device, tolerance=None) -> dict:
     """Forecast the check requests with an implementation (twice: the second call of a shape replays its graph) and with the
-    plain-PyTorch pipeline; a report {"passed": bool, "requests": n, "differing": [(length, covariates), ...]}."""
-    differing = []
+    plain-PyTorch pipeline on the same device. Passed: the same bits, or (with a `tolerance`) every request within the tolerance
+    and the two calls of a request the same bits. A report {"passed", "exact", "requests", "differing": [(length, covariates),
+    ...], "median", "p99"} (median and p99: the largest over the requests of |forecast - plain PyTorch| / std of the history)."""
+    differing, failed, worst = [], [], (0.0, 0.0)
     for i, (length, k, gaps) in enumerate(CHECK_REQUESTS):
         ctx, cov = _check_request(length, k, gaps, seed=20261219 + i)
         want = reference(
             ref_model, device, ctx.copy(), None if cov is None else cov.copy()
         )
-        for _ in range(2):
-            got = forecast(
-                model, device, ctx.copy(), None if cov is None else cov.copy()
-            )
-            if not _same_bits(got, want):
-                differing.append((length, k))
-                break
+        got, again = (
+            forecast(model, device, ctx.copy(), None if cov is None else cov.copy())
+            for _ in range(2)
+        )
+        if not _same_bits(
+            again, got
+        ):  # the replay of a graph has to repeat the eager run exactly, on any GPU
+            differing.append((length, k))
+            failed.append((length, k))
+        elif not _same_bits(got, want):
+            differing.append((length, k))
+            diff = relative_difference(got, want, ctx)
+            if diff is None or not close_enough(*diff, tolerance):
+                failed.append((length, k))
+            else:
+                worst = (max(worst[0], diff[0]), max(worst[1], diff[1]))
     return {
-        "passed": not differing,
+        "passed": not failed,
+        "exact": not differing,
         "requests": len(CHECK_REQUESTS),
         "differing": differing,
+        "failed": failed,
+        "median": worst[0],
+        "p99": worst[1],
     }
 
 
@@ -237,6 +295,15 @@ class BasinTinyForecaster:
 
     def __repr__(self):
         return f"BasinTinyForecaster(backend={self.backend!r}, device={str(self.device)!r})"
+
+    @property
+    def exact(self) -> bool:
+        """Whether every check so far found the bits of plain PyTorch on this device (False once the start-up check or a shape
+        was accepted within the tolerance; then the forecasts are those of plain PyTorch to 3 significant digits)."""
+        counts = getattr(self.model, "verify_counts", {})
+        return (self.check is None or self.check.get("exact", True)) and not counts.get(
+            "close"
+        )
 
     def forecast(self, context, covariates=None) -> np.ndarray:
         """Quantiles 0.1 ... 0.9 of the next 112 steps, (9, 112) float32, bounded by the range of the history.
@@ -277,13 +344,20 @@ def _as_float32(a) -> np.ndarray:
 
 
 def load_model(
-    path, device=None, backend: str = "auto", check: bool = True
+    path,
+    device=None,
+    backend: str = "auto",
+    check: bool = True,
+    tolerance: float | None = TOLERANCE,
 ) -> BasinTinyForecaster:
     """Load Basin-Tiny from a release folder or a training checkpoint.
 
     device: "cuda", "cpu" or a torch.device; default the GPU when there is one.
     backend: "auto" (the fastest implementation that loads and passes the start-up check), or "full", "triton", "pytorch".
-    check: run the start-up check (recommended; it takes about a second, and compiles the Triton kernels on a first start)."""
+    check: run the start-up check (recommended; it takes about a second, and compiles the Triton kernels on a first start).
+    tolerance: where the GPU rounds differently from the one the kernels were written on, accept the kernels when the typical
+        forecast value agrees with plain PyTorch to this fraction of the history's standard deviation (see TOLERANCE); None or
+        0 = only the same bits (on such a GPU that means plain-PyTorch speed)."""
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
     device = torch.device(device)
@@ -302,7 +376,7 @@ def load_model(
     ref = None
     for name in order:
         try:
-            model, forecast_fn = _build(name, cfg, state, device)
+            model, forecast_fn = _build(name, cfg, state, device, tolerance)
         except Exception as exc:  # noqa: BLE001 - a missing package, no GPU, an old driver: try the next one
             tried.append((name, f"{type(exc).__name__}: {exc}"))
             continue
@@ -311,7 +385,9 @@ def load_model(
             if ref is None:
                 ref = _build("pytorch", cfg, state, device)[0]
             try:
-                report = self_check(forecast_fn, model, pt.forecast_one, ref, device)
+                report = self_check(
+                    forecast_fn, model, pt.forecast_one, ref, device, tolerance
+                )
             except Exception as exc:  # noqa: BLE001
                 report = {"passed": False, "error": f"{type(exc).__name__}: {exc}"}
             if not report["passed"]:
