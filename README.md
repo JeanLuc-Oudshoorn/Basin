@@ -24,9 +24,11 @@ generator, benchmarks and audits) lives in [`docs/`](docs/). Start with the
 
 ## Quickstart
 
-Basin comes in three versions. They hold the same trained weights and
-produce the same forecasts (within about 0.4% of a series' standard
-deviation); they differ in what you need to install and how fast they run.
+Basin comes in three versions. They hold the same trained weights and, on the
+same device, produce identical forecasts, bit for bit; they differ in what you
+need to install and how fast they run. (The GPU runs in bf16 and the CPU in
+float32, so a forecast made on the CPU differs slightly from the same forecast
+made on the GPU.)
 
 | Version | Requirements | Set-up effort | Platform | Median latency per forecast* |
 |---|---|---|---|---|
@@ -94,6 +96,55 @@ the [technical overview](docs/TECHNICAL_OVERVIEW.md).
 > (longer horizons are rolled out). The current model is a 220M-parameter
 > RWKV-7/attention hybrid that forecasts 112 steps per pass; its portable
 > exports will follow once it is fully trained.
+
+## Benchmarking
+
+Our primary benchmark is the
+[data set repository of NASA's Prognostics Center of Excellence (PCoE)](https://www.nasa.gov/ames/intelligent-systems/pcoe-2/pcoe-data-set-repository/):
+fourteen datasets of real measurements from batteries, bearings, a milling
+machine, turbofan engines, power transistors, capacitors, composites,
+riveted joints and a satellite power system, 4,985 forecasting cases in
+all. We chose it because NASA is a world leader in engineering
+cyber-physical systems, because the datasets were collected for
+prognostics (predicting future outcomes, which is what a forecast does),
+and because a diverse collection that we did not assemble ourselves cannot
+be cherry-picked. None of it was used for training.
+
+The score is **nMASE**: the error of the median forecast divided by the
+error of the naive forecast (the last value carried forward), averaged so
+that every dataset counts the same. **Lower is better; below 1 beats the
+naive forecast.** Basin-Tiny (29.6 million parameters) against the
+published models of the same size and two classical models:
+
+| Model | nMASE (lower is better) | Median time of one forecast |
+|---|---:|---:|
+| **Basin-Tiny** | **0.745** | 22.5 ms (GPU) |
+| Timestral-28M | 0.760 | 35.6 ms (GPU) |
+| Chronos-3 tiny | 0.764 | 36.4 ms (GPU) |
+| TSFM-1-28M | 0.775 | 59.3 ms (GPU) |
+| Simons-25M | 0.779 | 15.2 ms (GPU) |
+| Holt-Winters | 1.029 | 20.1 ms (CPU) |
+| AutoTheta | 1.052 | 16.4 ms (CPU) |
+
+Basin-Tiny has the lowest error of all seven. Against the next-best
+time-series foundation model, Timestral-28M, its nMASE is clearly better
+(0.745 against 0.760, 2.0% lower), and its median forecast is much faster
+(22.5 ms against 35.6 ms, 37% less time).
+
+The NASA datasets are on average hard to forecast. Both classical
+models, Holt-Winters and AutoTheta, score worse than the naive forecast
+and fall far behind the time-series foundation models. This shows that
+on operational data, pretrained knowledge can make a significant
+difference.
+
+Every model was timed the same way: one forecast per call, on an RTX 5070,
+each model as its package ships it, with no custom kernels. Basin-Tiny's
+optimised version (Triton kernels replayed as CUDA graphs) gives the same
+forecasts, bit for bit, in a median of 1.5 ms (see the Quickstart).
+
+The results per dataset, the quantile score (nCRPS), a second set of
+held-out sensor data, and how the latency was measured are in the
+[Basin-Tiny benchmark report](docs/benchmark_results/BASIN_TINY_BENCHMARK.md).
 
 ---
 
@@ -318,33 +369,6 @@ domain for operational data, meaning measurements of cyber-physical systems.
 Some of their domains overlap a little, such as Energy or CloudOps, but
 because real-world operational data is so scarce, it is not properly
 represented in these benchmarks.
-
-## Benchmarking
-
-Our primary benchmark is the
-[data set repository of NASA's Prognostics Center of Excellence (PCoE)](https://www.nasa.gov/ames/intelligent-systems/pcoe-2/pcoe-data-set-repository/):
-fourteen datasets of real measurements from batteries, bearings, a milling
-machine, turbofan engines, power transistors, capacitors, composites,
-riveted joints and a satellite power system, 4,985 forecasting cases in
-all. We chose it because NASA is a world leader in engineering
-cyber-physical systems, because the datasets were collected for
-prognostics (predicting future outcomes, which is what a forecast does),
-and because a diverse collection that we did not assemble ourselves cannot
-be cherry-picked. None of it was used for training.
-
-Results of Basin-Tiny (29.6 million parameters) against the published
-models of the same size (lower is better; below 1 beats the naive
-forecast):
-
-| Model | nMASE (median forecast) | nCRPS (quantiles) |
-|---|---|---|
-| **Basin-Tiny** | **0.745** | **0.667** |
-| Timestral-28M | 0.760 | 0.673 |
-| Chronos-3 tiny | 0.764 | 0.672 |
-
-Basin-Tiny has the lowest error on both scores. The results per dataset,
-a second set of held-out sensor data, and why we chose this benchmark are
-in the [Basin-Tiny benchmark report](docs/benchmark_results/BASIN_TINY_BENCHMARK.md).
 
 ## Why is the project named Basin?
 

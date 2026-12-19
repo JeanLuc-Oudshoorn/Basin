@@ -4,7 +4,10 @@
 **Model:** Basin-Tiny (`bn_v13_v11a_safeq_head`, checkpoint `champion_v13_v11a_safeq.pt`, 29,617,142 parameters).
 The architecture is described in [BASIN_TINY_ARCHITECTURE.md](../BASIN_TINY_ARCHITECTURE.md).
 **Compared with:** Timestral-28M (`mistralai/Timestral-28M`) and Chronos-3 tiny (`amazon/chronos-3-tiny`), the
-two published models of the same size class.
+two published models of the same size class; also with two further published models of that class,
+TSFM-1-28M (CelMind, `CelMind/predict-ai-tsfm-1`, revision `tsfm-1-28m-v1`) and Simons-25M (Abel AI Lab,
+`abel-lab/Simons-25M`), and with two classical models, Holt-Winters and AutoTheta (added 2026-12-18 on NASA,
+2026-12-19 on the validation set).
 
 Basin-Tiny is built for one job: forecasting **sensor measurements of cyber-physical systems** — bearings, milling
 and other machine tools, batteries and power electronics, thermal and fluid processes, structures under fatigue.
@@ -55,7 +58,8 @@ The full list is on the repository page linked above.
   recording come along as covariates, history only (no model sees future covariate values).
 - Basin-Tiny runs as one model with one setting for every case: covariates on, no ensemble, no per-dataset
   tuning.
-- **Bold** marks the best of the three models on a row. The "Best" column names the best model on nMASE.
+- **Bold** marks the best model on a row of a table, among the models of that table. The "Best" column names the
+  best model on nMASE.
 
 ## Both benchmarks are strictly held out
 
@@ -82,62 +86,133 @@ satellite power system, most run until they fail. How the benchmark is built: [s
 
 **nMASE** (median forecast):
 
-| Model | Parameters | nMASE | Datasets won (nMASE) | Median time of one forecast |
-|---|---:|---:|---:|---:|
-| **Basin-Tiny** | 29.6M | **0.7449** | **6 of 14** | **22.5 ms** |
-| Timestral-28M | 28M | 0.7600 | 2 of 14 | 35.6 ms |
-| Chronos-3 tiny | 25M | 0.7638 | **6 of 14** | 36.4 ms |
+| Model | Parameters | nMASE | Datasets won (nMASE) |
+|---|---:|---:|---:|
+| **Basin-Tiny** | 29.6M | **0.7449** | **6 of 14** |
+| Timestral-28M | 28M | 0.7600 | 1 of 14 |
+| Chronos-3 tiny | 25M | 0.7638 | 5 of 14 |
+| TSFM-1-28M | 26.9M | 0.7747 | 1 of 14 |
+| Simons-25M | 25.1M | 0.7786 | 0 of 14 |
+| Holt-Winters | – | 1.0294 | 1 of 14 |
+| AutoTheta | – | 1.0515 | 0 of 14 |
 
 **nCRPS** (10%–90% quantiles):
 
-| Model | Parameters | nCRPS | Median time of one forecast |
-|---|---:|---:|---:|
-| **Basin-Tiny** | 29.6M | **0.6672** | **22.5 ms** |
-| Timestral-28M | 28M | 0.6731 | 35.6 ms |
-| Chronos-3 tiny | 25M | 0.6720 | 36.4 ms |
+| Model | Parameters | nCRPS |
+|---|---:|---:|
+| **Basin-Tiny** | 29.6M | **0.6672** |
+| Chronos-3 tiny | 25M | 0.6720 |
+| Timestral-28M | 28M | 0.6731 |
+| Simons-25M | 25.1M | 0.6884 |
+| TSFM-1-28M | 26.9M | 0.6953 |
+| AutoTheta | – | 1.0152 |
+| Holt-Winters | – | 1.0489 |
 
-Time of one forecast: see [Median time of one forecast](#median-time-of-one-forecast) below.
+The median time of one forecast of every model is in its own table below the results:
+[Median time of one forecast](#median-time-of-one-forecast).
 
 Basin-Tiny's overall nMASE is 2.0% lower than Timestral-28M's and 2.5% lower than Chronos-3 tiny's; its nCRPS is
-0.9% and 0.7% lower.
+0.9% and 0.7% lower. Against the two further published models, its nMASE is 3.9% lower than TSFM-1-28M's and 4.3%
+lower than Simons-25M's, its nCRPS 4.0% and 3.1% lower. Both classical models are slightly worse than the naive
+forecast overall.
+
+How the four models added on 2026-12-18 were run:
+
+- **TSFM-1-28M and Simons-25M** through their own packages with their default settings (`predictai-tsfm` at GitHub
+  commit `b5f1a7a`, `simons-forecasting` 0.1.4, both in float32), as Timestral-28M and Chronos-3 tiny are.
+  TSFM-1-28M takes the covariates as its past covariates. Simons-25M ignores covariates that are known for the
+  history only, so the covariates were given as further variates of one multivariate series, forecast together,
+  and the target's forecast was scored (decided before the first NASA score).
+- **Holt-Winters and AutoTheta** are the classical models of stage 14 (`src/14_nasa_benchmark/classical_models.py`):
+  the target alone, fitted anew to every history, on the CPU. Their nMASE agrees with stage 14's NASA report (1.033
+  and 1.062 there). Their nCRPS differs from that report (0.851 and 0.822 there) because this document divides by
+  the naive forecast as a single value at every quantile, stage 14 by a naive forecast with random-walk bands; each
+  document uses one convention for every model.
+- TSFM-1's code and weights are under CC BY-NC 4.0 (non-commercial); Simons-25M's weights under OpenMDW-1.1.
 
 ### Per dataset
 
-| Dataset | Cases | nMASE Basin-Tiny | nMASE Timestral-28M | nMASE Chronos-3 tiny | Best (nMASE) | nCRPS Basin-Tiny | nCRPS Timestral-28M | nCRPS Chronos-3 tiny |
-|---|---:|---:|---:|---:|---|---:|---:|---:|
-| battery_aging | 400 | **0.8785** | 0.9010 | 0.9040 | Basin-Tiny | **0.8429** | 0.8721 | 0.8810 |
-| battery_hirf | 400 | 0.8909 | 0.8810 | **0.8585** | Chronos-3 tiny | 0.7696 | 0.7627 | **0.7091** |
-| battery_random_walk | 400 | **0.9625** | 0.9634 | 0.9639 | Basin-Tiny | 0.9517 | **0.9512** | 0.9556 |
-| bearings_ims | 400 | 0.6966 | 0.6903 | **0.6888** | Chronos-3 tiny | 0.5446 | **0.5389** | 0.5401 |
-| capacitor_stress | 400 | **0.8503** | 0.9585 | 0.9187 | Basin-Tiny | **0.7484** | 0.8979 | 0.8147 |
-| composites | 400 | **0.5217** | 0.5420 | 0.5805 | Basin-Tiny | **0.4582** | 0.4727 | 0.5018 |
-| femto_bearing | 400 | 0.7661 | 0.7663 | **0.7531** | Chronos-3 tiny | 0.6525 | 0.6545 | **0.6419** |
-| igbt_aging | 223 | **0.7097** | 0.7437 | 0.8552 | Basin-Tiny | 0.7109 | **0.6770** | 0.7869 |
-| lap_joint_cracks | 236 | **0.4898** | 0.5204 | 0.5165 | Basin-Tiny | **0.3957** | 0.4263 | 0.4054 |
-| milling | 400 | 0.4527 | 0.4747 | **0.4385** | Chronos-3 tiny | 0.3832 | 0.3976 | **0.3764** |
-| mosfet_aging | 400 | 0.9580 | 0.9334 | **0.9313** | Chronos-3 tiny | 0.9902 | **0.8977** | 0.9133 |
-| satellite_power | 126 | 1.0152 | **0.9948** | 1.0287 | Timestral-28M | 1.0248 | **0.9904** | 1.0212 |
-| turbofan | 400 | 0.8075 | 0.8195 | **0.8074** | Chronos-3 tiny | 0.6477 | 0.6404 | **0.6286** |
-| turbofan_flights | 400 | 0.7346 | **0.7298** | 0.7416 | Timestral-28M | 0.6502 | **0.6333** | 0.6433 |
-| **Overall (geometric mean)** | **4,985** | **0.7449** | 0.7600 | 0.7638 | **Basin-Tiny** | **0.6672** | 0.6731 | 0.6720 |
+**nMASE:**
+
+| Dataset | Cases | Basin-Tiny | Timestral-28M | Chronos-3 tiny | TSFM-1-28M | Simons-25M | Holt-Winters | AutoTheta | Best |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| battery_aging | 400 | **0.8785** | 0.9010 | 0.9040 | 0.9148 | 0.9199 | 0.9988 | 1.0154 | Basin-Tiny |
+| battery_hirf | 400 | 0.8909 | 0.8810 | 0.8585 | 0.8848 | 0.8894 | **0.8537** | 1.0719 | Holt-Winters |
+| battery_random_walk | 400 | **0.9625** | 0.9634 | 0.9639 | 0.9682 | 0.9663 | 0.9814 | 0.9962 | Basin-Tiny |
+| bearings_ims | 400 | 0.6966 | 0.6903 | **0.6888** | 0.6921 | 0.6890 | 0.8299 | 0.8303 | Chronos-3 tiny |
+| capacitor_stress | 400 | **0.8503** | 0.9585 | 0.9187 | 0.9676 | 0.9551 | 0.9995 | 1.2872 | Basin-Tiny |
+| composites | 400 | **0.5217** | 0.5420 | 0.5805 | 0.6116 | 0.5689 | 1.9824 | 1.0467 | Basin-Tiny |
+| femto_bearing | 400 | 0.7661 | 0.7663 | **0.7531** | 0.7597 | 0.7608 | 0.8808 | 0.8554 | Chronos-3 tiny |
+| igbt_aging | 223 | **0.7097** | 0.7437 | 0.8552 | 0.7588 | 0.7801 | 1.0998 | 1.5280 | Basin-Tiny |
+| lap_joint_cracks | 236 | **0.4898** | 0.5204 | 0.5165 | 0.5862 | 0.6273 | 2.1575 | 1.0052 | Basin-Tiny |
+| milling | 400 | 0.4527 | 0.4747 | **0.4385** | 0.4509 | 0.4591 | 0.8248 | 0.8410 | Chronos-3 tiny |
+| mosfet_aging | 400 | 0.9580 | 0.9334 | **0.9313** | 0.9721 | 0.9523 | 0.9757 | 1.7719 | Chronos-3 tiny |
+| satellite_power | 126 | 1.0152 | 0.9948 | 1.0287 | **0.9712** | 0.9858 | 0.9990 | 1.0467 | TSFM-1-28M |
+| turbofan | 400 | 0.8075 | 0.8195 | **0.8074** | 0.8149 | 0.8259 | 0.8556 | 0.8820 | Chronos-3 tiny |
+| turbofan_flights | 400 | 0.7346 | **0.7298** | 0.7416 | 0.7460 | 0.7669 | 0.7587 | 0.9218 | Timestral-28M |
+| **Overall (geometric mean)** | **4,985** | **0.7449** | 0.7600 | 0.7638 | 0.7747 | 0.7786 | 1.0294 | 1.0515 | **Basin-Tiny** |
+
+**nCRPS:**
+
+| Dataset | Cases | Basin-Tiny | Timestral-28M | Chronos-3 tiny | TSFM-1-28M | Simons-25M | Holt-Winters | AutoTheta | Best |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| battery_aging | 400 | **0.8429** | 0.8721 | 0.8810 | 0.8952 | 0.8902 | 1.0673 | 1.0191 | Basin-Tiny |
+| battery_hirf | 400 | 0.7696 | 0.7627 | **0.7091** | 0.7690 | 0.7592 | 0.8908 | 0.9933 | Chronos-3 tiny |
+| battery_random_walk | 400 | 0.9517 | **0.9512** | 0.9556 | 0.9587 | 0.9542 | 0.9830 | 0.9893 | Timestral-28M |
+| bearings_ims | 400 | 0.5446 | 0.5389 | 0.5401 | 0.5400 | **0.5377** | 0.8150 | 0.7545 | Simons-25M |
+| capacitor_stress | 400 | **0.7484** | 0.8979 | 0.8147 | 0.9261 | 0.8677 | 0.9359 | 1.1818 | Basin-Tiny |
+| composites | 400 | **0.4582** | 0.4727 | 0.5018 | 0.5310 | 0.4995 | 1.9171 | 1.1224 | Basin-Tiny |
+| femto_bearing | 400 | 0.6525 | 0.6545 | **0.6419** | 0.6483 | 0.6482 | 0.8873 | 0.8800 | Chronos-3 tiny |
+| igbt_aging | 223 | 0.7109 | **0.6770** | 0.7869 | 0.7180 | 0.7267 | 1.3436 | 1.5344 | Timestral-28M |
+| lap_joint_cracks | 236 | **0.3957** | 0.4263 | 0.4054 | 0.5450 | 0.5286 | 1.9192 | 1.0144 | Basin-Tiny |
+| milling | 400 | 0.3832 | 0.3976 | **0.3764** | 0.3827 | 0.3809 | 0.7624 | 0.8503 | Chronos-3 tiny |
+| mosfet_aging | 400 | 0.9902 | 0.8977 | 0.9133 | 0.8986 | **0.8894** | 1.4968 | 1.6974 | Simons-25M |
+| satellite_power | 126 | 1.0248 | 0.9904 | 1.0212 | **0.9602** | 0.9867 | 1.1612 | 1.0442 | TSFM-1-28M |
+| turbofan | 400 | 0.6477 | 0.6404 | **0.6286** | 0.6383 | 0.6484 | 0.6754 | 0.7132 | Chronos-3 tiny |
+| turbofan_flights | 400 | 0.6502 | **0.6333** | 0.6433 | 0.6578 | 0.6613 | 0.6972 | 0.8374 | Timestral-28M |
+| **Overall (geometric mean)** | **4,985** | **0.6672** | 0.6731 | 0.6720 | 0.6953 | 0.6884 | 1.0489 | 1.0152 | **Basin-Tiny** |
 
 Where Basin-Tiny leads, it leads by a wide margin: capacitor_stress (11% below Timestral-28M), igbt_aging (5%),
 lap_joint_cracks (6%), composites (4%) and battery_aging (2.5%). Where it trails, the gaps are mostly small:
 turbofan is a tie to the third decimal, and bearings_ims, femto_bearing and turbofan_flights are within 2%. The
 clearest weaknesses are battery_hirf (a drone battery in flight) and mosfet_aging (power transistors switching), where the target jumps at the same instants as its covariates, and
 milling and satellite_power. On the probabilistic score (nCRPS) the quantile bands of mosfet_aging are Basin-Tiny's
-weakest result (0.990 against 0.898 for Timestral-28M).
+weakest result (0.990 against 0.889 for Simons-25M and 0.898 for Timestral-28M).
+
+Of the further models, TSFM-1-28M is best on satellite_power (nMASE and nCRPS), Holt-Winters on battery_hirf
+(nMASE, ahead of every pretrained model), and Simons-25M on bearings_ims and mosfet_aging (nCRPS). Holt-Winters'
+worst results are on composites and lap_joint_cracks (nMASE 1.98 and 2.16, about twice the naive error).
 
 ### Median time of one forecast
 
+| Model | Runs on | Precision | Median time of one forecast |
+|---|---|---|---:|
+| Basin-Tiny (plain PyTorch) | GPU | bf16 | 22.5 ms |
+| Timestral-28M | GPU | float32 | 35.6 ms |
+| Chronos-3 tiny | GPU | float32 | 36.4 ms |
+| TSFM-1-28M | GPU | float32 | 59.3 ms |
+| **Simons-25M** | GPU | float32 | **15.2 ms** |
+| Holt-Winters | CPU, one process | float64 | 20.1 ms |
+| AutoTheta | CPU, one process | float64 | 16.4 ms |
+
 Measured on 2026-12-18 over the same 4,985 cases: one case per call, batch size 1, GPU synchronised before and after
-each call, covariates given, an NVIDIA RTX 5070, torch 2.12. No custom kernels in any row: Basin-Tiny is the
-plain-PyTorch version (`basin_tiny_pytorch.py`), 37% faster than the two published models. Basin-Tiny's run time
-depends on the history: histories of 128 points or fewer need three model calls and take about 63 ms, longer ones
-about 21.5 ms; the published models take about the same time at every length (34–37 ms). Basin-Tiny runs in bf16,
-the other two in float32. Chronos-3's Triton kernels need torch 2.14 or newer and are off here. A version of
-Basin-Tiny with custom Triton kernels and CUDA graphs takes a median of 1.5 ms: see
-[BASIN_TINY_FULL_LATENCY.md](BASIN_TINY_FULL_LATENCY.md).
+each call, covariates given to the models that use them, an NVIDIA RTX 5070, torch 2.12. Every model runs as its
+package ships it; no custom kernels in any row. Basin-Tiny is the plain-PyTorch version (`basin_tiny_pytorch.py`),
+37% faster than Timestral-28M and Chronos-3 tiny; Simons-25M is the fastest of the seven (32% faster than Basin-Tiny),
+TSFM-1-28M the slowest.
+
+How the time depends on the history:
+
+- Basin-Tiny: histories of 128 points or fewer need three model calls and take about 63 ms, longer ones about
+  21.5 ms.
+- The published models take about the same time at every length: Timestral-28M and Chronos-3 tiny 34–37 ms,
+  TSFM-1-28M 59–60 ms, Simons-25M 15.0–15.3 ms.
+- The classical models grow with the history: Holt-Winters from 6 ms (64 points) to 39 ms (2,048 points), AutoTheta
+  from 8 ms to 247 ms. Their medians are low because 53% of the cases have 256 points of history or fewer; at 1,024
+  points and more AutoTheta takes the longest of all seven (95th percentile 314 ms, Holt-Winters 140 ms).
+
+Chronos-3's Triton kernels need torch 2.14 or newer and are off here. A version of Basin-Tiny with custom Triton
+kernels and CUDA graphs takes a median of 1.5 ms: see [BASIN_TINY_FULL_LATENCY.md](BASIN_TINY_FULL_LATENCY.md).
 
 ---
 
@@ -180,59 +255,97 @@ under a drone's changing load).
 
 The sensor data we care most about — bearings, milling, machine tools, batteries and cells under slow
 degradation, structures in fatigue — overwhelmingly looks like Group A. So do the real-world sources Basin was
-trained on. On Group A, Basin-Tiny beats both published models clearly; that is the result that matters most for
+trained on. On Group A, Basin-Tiny beats all four published models clearly; that is the result that matters most for
 Basin's purpose. Group B is the deliberately hard part, where Basin-Tiny is now level with the published models.
 
 ### Overall
 
 | Model | nMASE, all 14 | nCRPS, all 14 | nMASE, Group A (8) | nCRPS, Group A (8) | nMASE, Group B (6) | nCRPS, Group B (6) | Sources won (nMASE) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **Basin-Tiny** | **0.5372** | **0.4871** | **0.3688** | **0.3310** | 0.8871 | 0.8151 | **8 of 14** (6 of 8 in A, 2 of 6 in B) |
-| Timestral-28M | 0.5778 | 0.4993 | 0.4221 | 0.3506 | **0.8783** | **0.8001** | 4 of 14 |
-| Chronos-3 tiny | 0.6140 | 0.5527 | 0.4641 | 0.4170 | 0.8918 | 0.8049 | 2 of 14 |
+| **Basin-Tiny** | **0.5372** | **0.4871** | **0.3688** | **0.3310** | 0.8871 | 0.8151 | **5 of 14 (4 of 8 in A, 1 of 6 in B)** |
+| Simons-25M | 0.5703 | 0.4955 | 0.4053 | 0.3400 | 0.8991 | 0.8186 | 3 of 14 (2 of 8 in A, 1 of 6 in B) |
+| Timestral-28M | 0.5778 | 0.4993 | 0.4221 | 0.3506 | **0.8783** | **0.8001** | 4 of 14 (2 of 8 in A, 2 of 6 in B) |
+| TSFM-1-28M | 0.5897 | 0.5215 | 0.4339 | 0.3719 | 0.8878 | 0.8186 | 0 of 14 (0 of 8 in A, 0 of 6 in B) |
+| Chronos-3 tiny | 0.6140 | 0.5527 | 0.4641 | 0.4170 | 0.8918 | 0.8049 | 2 of 14 (0 of 8 in A, 2 of 6 in B) |
+| Holt-Winters | 0.7757 | 0.7090 | 0.6201 | 0.5296 | 1.0457 | 1.0462 | 0 of 14 (0 of 8 in A, 0 of 6 in B) |
+| AutoTheta | 0.8988 | 0.8342 | 0.7800 | 0.7111 | 1.0857 | 1.0320 | 0 of 14 (0 of 8 in A, 0 of 6 in B) |
 
-- **All 14 sources:** Basin-Tiny's nMASE is 7.0% lower than Timestral-28M's and 12.5% lower than Chronos-3 tiny's;
-  nCRPS 2.4% and 11.9% lower.
-- **Group A:** nMASE 12.6% lower than Timestral-28M and 20.5% lower than Chronos-3 tiny; nCRPS 5.6% and 20.6%
-  lower. Basin-Tiny is the best model on 6 of the 8 sources.
-- **Group B:** Basin-Tiny is between the two published models on nMASE (1.0% behind Timestral-28M, 0.5% ahead of
-  Chronos-3 tiny) and behind both on nCRPS.
+- **All 14 sources:** Basin-Tiny's nMASE is 5.8% lower than Simons-25M's, 7.0% lower than Timestral-28M's, 8.9%
+  lower than TSFM-1-28M's and 12.5% lower than Chronos-3 tiny's; its nCRPS 1.7%, 2.4%, 6.6% and 11.9% lower.
+- **Group A:** nMASE 9.0% lower than Simons-25M, 12.6% lower than Timestral-28M, 15.0% lower than TSFM-1-28M and
+  20.5% lower than Chronos-3 tiny; nCRPS 2.6%, 5.6%, 11.0% and 20.6% lower. Basin-Tiny is the best model on 4 of
+  the 8 sources, Simons-25M and Timestral-28M on 2 each.
+- **Group B:** the five pretrained models lie within 2.4% of each other on nMASE (0.878 to 0.899). Basin-Tiny is
+  1.0% behind Timestral-28M and ahead of the other three; on nCRPS it is behind Timestral-28M and Chronos-3 tiny and
+  ahead of TSFM-1-28M and Simons-25M.
+- **Classical models:** Holt-Winters and AutoTheta beat the naive forecast on Group A, where many signals are smooth
+  and slowly changing, but not on Group B. They are far behind every pretrained model on both groups and are best
+  on no source.
+- The four models added on 2026-12-19 were run exactly as on NASA (same packages, versions and covariate handling,
+  section 1), through `nasa_latency.py --cases data/05_benchmarks/val_add_v4`. Their median times are not
+  reported again.
 - During development, checkpoints were selected on a weighted version of this score in which each Group B source
   counted double (Basin-Tiny 0.6244, Timestral-28M 0.6551, Chronos-3 tiny 0.6868). The tables here weigh every
   source equally, as on NASA.
 
 ### Per source
 
-| Group | Source | Cases | nMASE Basin-Tiny | nMASE Timestral-28M | nMASE Chronos-3 tiny | Best (nMASE) | nCRPS Basin-Tiny | nCRPS Timestral-28M | nCRPS Chronos-3 tiny |
-|---|---|---:|---:|---:|---:|---|---:|---:|---:|
-| A | icnc_milling | 300 | **0.4632** | 0.5397 | 0.5548 | Basin-Tiny | **0.3711** | 0.4179 | 0.4587 |
-| A | machine_tool_heating | 105 | **0.6040** | 0.6456 | 0.6419 | Basin-Tiny | **0.5014** | 0.5251 | 0.5644 |
-| A | orc_turbogenerator | 49 | 0.7853 | **0.7470** | 0.7698 | Timestral-28M | 0.7054 | **0.6470** | 0.6899 |
-| A | redox_flow | 300 | **0.5039** | 0.9666 | 0.7644 | Basin-Tiny | **0.3894** | 0.7394 | 0.6298 |
-| A | screw_driving | 300 | 0.2961 | **0.2827** | 0.3308 | Timestral-28M | 0.2748 | **0.2611** | 0.2914 |
-| A | steel_fatigue_dfos | 33 | **0.4543** | 0.5199 | 0.5683 | Basin-Tiny | **0.4026** | 0.4294 | 0.4461 |
-| A | supercap_discharge | 284 | **0.0310** | 0.0363 | 0.0732 | Basin-Tiny | 0.0413 | **0.0313** | 0.1011 |
-| A | xjtu_sy_bearing | 275 | **0.7417** | 0.7508 | 0.7468 | Basin-Tiny | **0.6167** | 0.6202 | 0.6181 |
-| B | cmu_m100 | 265 | 1.0049 | **0.9606** | 0.9826 | Timestral-28M | 0.8704 | **0.8466** | 0.8769 |
-| B | cmu_vtol | 184 | 0.8023 | 0.7878 | **0.7686** | Chronos-3 tiny | 0.6654 | 0.6501 | **0.6357** |
-| B | gan_dpt_s50 | 300 | 0.8667 | **0.8575** | 0.9279 | Timestral-28M | 0.8692 | **0.8455** | 0.8937 |
-| B | kios_m300 | 232 | 0.9829 | 0.9783 | **0.9772** | Chronos-3 tiny | 0.9656 | 0.9631 | **0.9627** |
-| B | kios_m300_vo | 131 | **0.8698** | 0.8815 | 0.8724 | Basin-Tiny | 0.7542 | 0.7383 | **0.7126** |
-| B | surge_transistors | 300 | **0.8156** | 0.8200 | 0.8419 | Basin-Tiny | 0.7999 | **0.7926** | 0.7958 |
-| | **Overall, all 14 (geometric mean)** | **3,058** | **0.5372** | 0.5778 | 0.6140 | **Basin-Tiny** | **0.4871** | 0.4993 | 0.5527 |
+**nMASE:**
 
-On Group A, the margins are large where Basin-Tiny leads: redox_flow (48% below Timestral-28M), icnc_milling (14%),
-steel_fatigue_dfos (13%), supercap_discharge (15%) and machine_tool_heating (6%). It trails on orc_turbogenerator
-(49 cases, the smallest source but one) and screw_driving.
+| Group | Source | Cases | Basin-Tiny | Timestral-28M | Chronos-3 tiny | TSFM-1-28M | Simons-25M | Holt-Winters | AutoTheta | Best |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| A | icnc_milling | 300 | **0.4632** | 0.5397 | 0.5548 | 0.6017 | 0.5436 | 0.8468 | 0.9393 | Basin-Tiny |
+| A | machine_tool_heating | 105 | **0.6040** | 0.6456 | 0.6419 | 0.6603 | 0.6480 | 0.7300 | 0.8015 | Basin-Tiny |
+| A | orc_turbogenerator | 49 | 0.7853 | **0.7470** | 0.7698 | 0.7681 | 0.7664 | 0.8011 | 0.9409 | Timestral-28M |
+| A | redox_flow | 300 | **0.5039** | 0.9666 | 0.7644 | 0.9079 | 0.7389 | 0.8938 | 0.8482 | Basin-Tiny |
+| A | screw_driving | 300 | 0.2961 | **0.2827** | 0.3308 | 0.3137 | 0.2901 | 0.3733 | 0.5263 | Timestral-28M |
+| A | steel_fatigue_dfos | 33 | 0.4543 | 0.5199 | 0.5683 | 0.4759 | **0.4467** | 0.6451 | 0.7713 | Simons-25M |
+| A | supercap_discharge | 284 | **0.0310** | 0.0363 | 0.0732 | 0.0404 | 0.0380 | 0.1914 | 0.6100 | Basin-Tiny |
+| A | xjtu_sy_bearing | 275 | 0.7417 | 0.7508 | 0.7468 | 0.7512 | **0.7408** | 1.0718 | 0.9212 | Simons-25M |
+| B | cmu_m100 | 265 | 1.0049 | **0.9606** | 0.9826 | 0.9932 | 0.9869 | 1.0806 | 1.2006 | Timestral-28M |
+| B | cmu_vtol | 184 | 0.8023 | 0.7878 | **0.7686** | 0.7848 | 0.7852 | 0.9088 | 1.0673 | Chronos-3 tiny |
+| B | gan_dpt_s50 | 300 | 0.8667 | **0.8575** | 0.9279 | 0.8724 | 0.9391 | 1.4104 | 1.0359 | Timestral-28M |
+| B | kios_m300 | 232 | 0.9829 | 0.9783 | **0.9772** | 0.9847 | 0.9834 | 1.0162 | 1.0091 | Chronos-3 tiny |
+| B | kios_m300_vo | 131 | 0.8698 | 0.8815 | 0.8724 | 0.8849 | **0.8407** | 0.9322 | 1.1473 | Simons-25M |
+| B | surge_transistors | 300 | **0.8156** | 0.8200 | 0.8419 | 0.8262 | 0.8781 | 0.9963 | 1.0656 | Basin-Tiny |
+| | **Overall, all 14 (geometric mean)** | **3,058** | **0.5372** | 0.5778 | 0.6140 | 0.5897 | 0.5703 | 0.7757 | 0.8988 | **Basin-Tiny** |
+
+**nCRPS:**
+
+| Group | Source | Cases | Basin-Tiny | Timestral-28M | Chronos-3 tiny | TSFM-1-28M | Simons-25M | Holt-Winters | AutoTheta | Best |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| A | icnc_milling | 300 | **0.3711** | 0.4179 | 0.4587 | 0.4958 | 0.4297 | 0.6702 | 0.8458 | Basin-Tiny |
+| A | machine_tool_heating | 105 | **0.5014** | 0.5251 | 0.5644 | 0.5483 | 0.5256 | 0.6190 | 0.7002 | Basin-Tiny |
+| A | orc_turbogenerator | 49 | 0.7054 | **0.6470** | 0.6899 | 0.6807 | 0.6523 | 0.6721 | 0.8576 | Timestral-28M |
+| A | redox_flow | 300 | **0.3894** | 0.7394 | 0.6298 | 0.7672 | 0.5805 | 0.7211 | 0.7224 | Basin-Tiny |
+| A | screw_driving | 300 | 0.2748 | **0.2611** | 0.2914 | 0.2779 | 0.2681 | 0.3210 | 0.4849 | Timestral-28M |
+| A | steel_fatigue_dfos | 33 | 0.4026 | 0.4294 | 0.4461 | 0.4044 | **0.3808** | 0.5498 | 0.6414 | Simons-25M |
+| A | supercap_discharge | 284 | 0.0413 | **0.0313** | 0.1011 | 0.0366 | 0.0331 | 0.1637 | 0.6121 | Timestral-28M |
+| A | xjtu_sy_bearing | 275 | **0.6167** | 0.6202 | 0.6181 | 0.6268 | 0.6181 | 1.0646 | 0.9359 | Basin-Tiny |
+| B | cmu_m100 | 265 | 0.8704 | **0.8466** | 0.8769 | 0.8819 | 0.8747 | 1.0810 | 1.1115 | Timestral-28M |
+| B | cmu_vtol | 184 | 0.6654 | 0.6501 | **0.6357** | 0.6529 | 0.6495 | 0.8534 | 0.9605 | Chronos-3 tiny |
+| B | gan_dpt_s50 | 300 | 0.8692 | **0.8455** | 0.8937 | 0.8528 | 0.9036 | 1.5160 | 1.0123 | Timestral-28M |
+| B | kios_m300 | 232 | 0.9656 | 0.9631 | **0.9627** | 0.9723 | 0.9663 | 1.0102 | 1.0078 | Chronos-3 tiny |
+| B | kios_m300_vo | 131 | 0.7542 | 0.7383 | **0.7126** | 0.7867 | 0.7233 | 0.9169 | 1.0506 | Chronos-3 tiny |
+| B | surge_transistors | 300 | 0.7999 | **0.7926** | 0.7958 | 0.8012 | 0.8388 | 1.0123 | 1.0559 | Timestral-28M |
+| | **Overall, all 14 (geometric mean)** | **3,058** | **0.4871** | 0.4993 | 0.5527 | 0.5215 | 0.4955 | 0.7090 | 0.8342 | **Basin-Tiny** |
+
+Where Basin-Tiny leads on Group A, it leads the next-best model by a wide margin: redox_flow (32% below
+Simons-25M), supercap_discharge (15% below Timestral-28M), icnc_milling (14% below Timestral-28M) and
+machine_tool_heating (6% below Chronos-3 tiny). Simons-25M is best on steel_fatigue_dfos (Basin-Tiny 1.7% behind)
+and xjtu_sy_bearing (0.1%); Timestral-28M on orc_turbogenerator and screw_driving. On the probabilistic score,
+supercap_discharge is the one Group A source where Basin-Tiny's quantile bands are clearly worse (nCRPS 0.041
+against 0.031 for Timestral-28M), although its median forecast is the best.
 
 ---
 
 ## 3. What this means
 
-- On data of the kind Basin is built for (validation Group A), Basin-Tiny is clearly the best of the three
-  `<= 30M` models: 12–21% lower median-forecast error and best on 6 of 8 sources.
-- On the strictly held-out NASA benchmark, Basin-Tiny has the best overall nMASE and nCRPS of the three and shares
-  the most datasets won on nMASE with Chronos-3 tiny (6 of 14 each).
+- On data of the kind Basin is built for (validation Group A), Basin-Tiny is clearly the best of the seven
+  models: 9–21% lower median-forecast error than the four published `<= 30M` models and best on 4 of 8 sources.
+- On the strictly held-out NASA benchmark, Basin-Tiny has the best overall nMASE and nCRPS of all seven models
+  (the four published `<= 30M` models, Holt-Winters and AutoTheta) and wins the most datasets on nMASE (6 of 14;
+  Chronos-3 tiny 5).
 - The remaining weakness is the Group B pattern — rough targets that jump together with a covariate at the same
   instant. On validation Group B, Basin-Tiny is level with the published models. On NASA the pattern shows up as
   battery_hirf and mosfet_aging, where Basin-Tiny trails the best model by 3–4%.
@@ -246,6 +359,8 @@ steel_fatigue_dfos (13%), supercap_discharge (15%) and machine_tool_heating (6%)
 | Basin-Tiny scores (NASA and validation) | `results/basin_next/bn_v13_v11a_safeq_head/v13_final_audit.json` |
 | Timestral-28M / Chronos-3 tiny forecasts | `results/basin_next/nasa_cache/`, `results/basin_next/val_add_v4_cache/` |
 | Latency of the NASA run | `python src/15_basin_tiny/nasa_latency.py --models basin_pytorch chronos3_tiny timestral_28m`; per-case times in `results/basin_next/nasa_latency/full_*.npz` |
+| TSFM-1-28M, Simons-25M, Holt-Winters, AutoTheta (forecasts, scores, latency) | `python src/15_basin_tiny/nasa_latency.py --tag new4 --models tsfm1_28m simons_25m holtwinters autotheta`; forecasts and per-case times in `results/basin_next/nasa_latency/new4_*.npz`, scores in `new4_summary.json` |
+| TSFM-1-28M, Simons-25M, Holt-Winters, AutoTheta on the validation set | `python src/15_basin_tiny/nasa_latency.py --tag val4 --cases data/05_benchmarks/val_add_v4 --models tsfm1_28m simons_25m holtwinters autotheta`; forecasts in `results/basin_next/nasa_latency/val4_*.npz`, scores in `val4_summary.json` |
 | Validation cases | `data/05_benchmarks/val_add_v4/cases.parquet` (sources and case counts in `sources.json`) |
 | NASA cases | `data/05_benchmarks/NASA_processed` |
 | Scoring | `summarize_nasa()` in `src/15_basin_tiny/eval_nasa.py`; `score()` in `experiments/neon/eval_candidate.py`; audit run `experiments/neon/eval_v10_audit.py` |
