@@ -11,6 +11,25 @@ same model, in three levels:
 * `basin_tiny_full.py`: the Triton kernels recorded as CUDA graphs, one per request shape, with the independent parts of the model running at the same time and the
   history and the result moving through page-locked memory without copy-engine transfers (log: `FULL_LOG.md`). The same interface; `import basin_tiny_full as bt`.
 
+**What ships is one model, `basin_tiny.py`**: `load_model(path)` loads a release folder (`config.json` + `model.safetensors`,
+built by `make_release.py`) or the training checkpoint, takes the fastest of the three implementations that loads on this machine
+(`full`, then `triton`, then `pytorch`), and checks it at load time: six synthetic requests (three-call and one-call histories,
+a history longer than the model reads, 0 to 5 covariates, gaps) must give the same bits as the plain-PyTorch pipeline on the same
+device, or it moves on to the next implementation. `model.forecast(context, covariates)` returns the (9, 112) quantiles;
+`model.backend` says what runs; `model.warmup(lengths, covariates)` records graphs ahead of time. A release folder may carry the
+compiled Triton kernels in `kernel_cache/<triton version>_<GPU architecture>_<CUDA version>/` (`make_kernel_cache.py`), which
+`load_model` installs into Triton's cache: first start 12 s instead of 30–50 s on an RTX 5070. CUDA graphs themselves cannot be
+shipped (they hold addresses of the process that recorded them); they are recorded on the first request of a shape (about 70 ms).
+
+```python
+from basin_tiny import load_model
+
+model = load_model("results/basin_tiny_release/basin-tiny")  # or the .pt checkpoint
+quantiles = model.forecast(context, covariates)  # (9, 112)
+```
+
+The three implementation files can also be used directly:
+
 ```python
 import torch
 from basin_tiny_pytorch import load_model, forecast_one
@@ -30,6 +49,10 @@ quantiles = forecast_one(
 
 | File | What it is |
 |---|---|
+| `basin_tiny.py` | The entry point that ships: `load_model` (release folder or checkpoint; `backend="auto"` picks the fastest implementation that passes the load-time check), `forecast`, `warmup`, the kernel-cache install, `write_release`. Also has `forecast_one` / `predict_batch` with the interface of the implementation files, so every test tool below runs on it (`--module basin_tiny.py`). |
+| `make_release.py` | Builds the release folder `results/basin_tiny_release/basin-tiny/`: config.json, model.safetensors (checked tensor by tensor against the checkpoint), the four code files, a README. |
+| `make_kernel_cache.py` | Compiles every kernel a single forecast can need (lengths 2–128 one by one, 5–64 patches, a history over the maximum, 0–5 covariates: 1,140 shapes) in a fresh Triton cache and stores it in the release folder and as `basin-tiny-kernel-cache-<key>.zip` (47 MiB for Triton 3.7 / sm120 / CUDA 13.0). Triton's group files are made relative; `load_model` points them at the install place. |
+| `cold_start.py` | First start of the release in fresh processes (empty Triton cache, then warm): time to a loaded model, first and later request of every benchmark length, GPU memory, cache size. |
 | `basin_tiny_pytorch.py` | The model and the forecast pipeline in one file. Eager PyTorch only (`torch`, `numpy`), CPU or GPU. |
 | `basin_tiny_triton.py` | The same model with the layers, the copy/trend head, the prelude and the decode as Triton kernels (about 60), GPU only; imports `basin_tiny_pytorch.py` for the pipeline and for the configurations it was not verified for. |
 | `basin_tiny_full.py` | The full custom version: the forward of the Triton module recorded as a CUDA graph per request shape (upload, kernels, download in one graph), the part of the copy/trend head that needs the history only beside the layers, the first of the three calls of a short history beside the other two, zero-copy host I/O. Needs `basin_tiny_triton.py`; falls back to it for everything it cannot replay. |

@@ -24,78 +24,82 @@ generator, benchmarks and audits) lives in [`docs/`](docs/). Start with the
 
 ## Quickstart
 
-Basin comes in three versions. They hold the same trained weights and, on the
-same device, produce identical forecasts, bit for bit; they differ in what you
-need to install and how fast they run. (The GPU runs in bf16 and the CPU in
-float32, so a forecast made on the CPU differs slightly from the same forecast
-made on the GPU.)
+Basin-Tiny (29.6M parameters) ships as one model. When you load it, it runs
+the fastest implementation your machine supports, and a check at load time
+makes sure that implementation gives the same forecasts, bit for bit, as plain
+PyTorch on the same device. There is nothing to choose and nothing extra to
+install:
 
-| Version | Requirements | Set-up effort | Platform | Median latency per forecast* |
-|---|---|---|---|---|
-| **Full custom** (`basin_tiny_full.py`) | `torch`, `triton` (the Triton kernels recorded as CUDA graphs; independent parts of the model run at the same time) | Moderate | NVIDIA GPU, Linux / WSL2 | 1.5 ms on GPU |
-| **Triton** (`basin-tiny-triton`) | `torch`, `safetensors`, `triton` (custom Triton kernels; no `flash-linear-attention` needed) | Moderate | NVIDIA GPU, Linux / WSL2 | 3.3 ms on GPU |
-| **Pure PyTorch** (`basin-rwkv7-pytorch`) | `torch`, `safetensors` | Minimal | CPU or GPU, any OS including Windows | 21.3 ms on GPU, 70.9 ms on CPU |
+| Your machine | What runs | Median time of one forecast* |
+|---|---|---:|
+| NVIDIA GPU, Linux or WSL2 | custom Triton kernels, replayed as CUDA graphs | 1.3 ms |
+| NVIDIA GPU, Windows | plain PyTorch on the GPU | 22.5 ms |
+| CPU only, any operating system | plain PyTorch | 70.9 ms |
 
-<sub>*Basin-Tiny (29.6M parameters). One forecast of the next 112 steps from a history of 64 to 2,048 steps
-with 0 to 5 covariates, history in and quantiles out (transfers included), median of 120 real requests, on an RTX 5070
-(WSL2, bf16) and, for the pure PyTorch version, on a Ryzen 5 7600X3D (Windows, fp32, 6 threads). The Triton version gives the
-same forecasts as the pure PyTorch version, bit for bit. See the
-[Basin-Tiny PyTorch latency report](docs/benchmark_results/BASIN_TINY_PYTORCH_LATENCY.md) and the
-[Basin-Tiny Triton latency report](docs/benchmark_results/BASIN_TINY_TRITON_LATENCY.md); the full custom version gives the same forecasts too, bit for bit
-([report](docs/benchmark_results/BASIN_TINY_FULL_LATENCY.md)).</sub>
-
-If you just want to try Basin, use the **pure PyTorch** version. Switch to
-the Triton or the full custom build when forecast latency matters.
+<sub>*One forecast of the next 112 steps from 64 to 2,048 steps of history with 0 to 5 covariates, history in and
+quantiles out (transfers included), batch size 1. GPU rows: median over the 4,985 cases of the NASA benchmark on an
+RTX 5070 (bf16, measured under WSL2; the plain-PyTorch row was not timed on native Windows); CPU row: median of 120 real requests on a Ryzen 5 7600X3D (float32, 6 threads). The GPU runs in bf16
+(the precision the model was trained and evaluated in) and the CPU in float32, so a forecast made on the CPU differs
+slightly from the same forecast made on the GPU. How the kernels were built and verified:
+[Basin-Tiny latency report](docs/benchmark_results/BASIN_TINY_FULL_LATENCY.md).</sub>
 
 ### 1. Get the model
 
-> **Coming soon:** the portable model folders will be published on Hugging
-> Face. Each folder is self-contained: the weights (`model.safetensors`),
-> `config.json` and a single Python file with the model code.
+> **Coming soon:** the model will be published on Hugging Face as one folder,
+> `basin-tiny/`: the weights (`model.safetensors`), `config.json`, the entry
+> point `basin_tiny.py` and the three implementation files it chooses from.
+
+A separate, optional download holds the compiled GPU kernels for a given GPU
+architecture and Triton version (`basin-tiny-kernel-cache-<version>.zip`,
+about 50 MB). Unzip it into the `basin-tiny/` folder and the first start on a
+new machine takes about 12 s instead of 30 to 50 s; without it, the kernels
+are compiled on the first start and cached on disk for every later one.
 
 ### 2. Install the dependencies
 
 ```bash
-pip install torch safetensors                 # pure PyTorch version
-pip install torch safetensors triton          # Triton version (Linux + NVIDIA GPU; the Linux builds of torch already bring triton)
+pip install torch numpy safetensors
 ```
+
+On Linux the GPU builds of torch already bring Triton, which the fast path
+needs. On Windows or without a GPU the same install runs plain PyTorch.
 
 ### 3. Forecast
 
 ```python
 import sys
-import torch
+import numpy as np
 
-sys.path.insert(0, "path/to/basin-rwkv7-pytorch")
-from modeling_basin_pytorch import BasinPyTorch
+sys.path.insert(0, "path/to/basin-tiny")
+from basin_tiny import load_model
 
-model = BasinPyTorch.from_pretrained("path/to/basin-rwkv7-pytorch", device="cpu")
+model = load_model("path/to/basin-tiny")  # the GPU if there is one, else the CPU
+print(model.backend)  # "full" (Triton kernels + CUDA graphs), "triton" or "pytorch"
 
-# [target series, time]; NaN marks missing values
-context = torch.randn(1, 512).cumsum(-1)
-# optional [covariate, time], on the same time axis
-covariates = torch.randn(3, 512)
+# the history of the target series; NaN marks missing values (the last 2,048 steps are used)
+context = np.random.randn(512).cumsum().astype(np.float32)
+# optional: other series on the same time axis (history only); the benchmarks use up to five
+covariates = np.random.randn(3, 512).astype(np.float32)
 
-forecast = model.forecast(context, horizon=64, past_covariates=covariates)
-forecast.point  # [target, horizon]: median forecast
-forecast.quantiles  # [target, horizon, 9]: quantiles 0.1 to 0.9
+quantiles = model.forecast(context, covariates)  # (9, 112): quantiles 0.1 to 0.9
+median = quantiles[4]
 ```
 
-For the Triton version, import `BasinTriton` from `modeling_basin_triton` and
-load it on `device="cuda"`; the interface is the same. Both portable versions run in
-the precision the model was trained and evaluated in (bfloat16, with float32
-inside the recurrence). Pass `dtype=torch.float32` for full precision.
+Good to know:
 
-The full custom version is what the training and evaluation pipeline in this
-repository uses. Its set-up (WSL2, CUDA, patched RWKV-7 kernels) is described
-in the [RWKV-7 setup guide](docs/RWKV-7_setup/README_RWKV7_FAST_SETUP.md) and
-the [technical overview](docs/TECHNICAL_OVERVIEW.md).
+- **Start-up.** Loading takes about 5 s on a machine that has run Basin-Tiny
+  before; the very first start also compiles the GPU kernels (see above).
+- **First request of a history length.** The fast path records a CUDA graph
+  for each new history length (about 70 ms, at most about 0.2 s, once). Call
+  `model.warmup([256, 512, 1024], covariates=[0, 3])` at start-up to record
+  the lengths you expect ahead of time. Graphs live in GPU memory (about 16 MB
+  each) and cannot be saved to disk: they hold memory addresses of the
+  process that recorded them.
+- **Choosing an implementation yourself.** `load_model(path, backend="pytorch")`
+  (or `"triton"`, `"full"`); `device="cpu"` forces the CPU.
 
-> **Note on model versions.** The portable versions currently contain the
-> previous 500M-parameter Basin model, which forecasts 64 steps per pass
-> (longer horizons are rolled out). The current model is a 220M-parameter
-> RWKV-7/attention hybrid that forecasts 112 steps per pass; its portable
-> exports will follow once it is fully trained.
+The training and evaluation pipeline of the larger RWKV-7 Basin models is
+described in the [technical overview](docs/TECHNICAL_OVERVIEW.md).
 
 ## Benchmarking
 
@@ -138,9 +142,11 @@ on operational data, pretrained knowledge can make a significant
 difference.
 
 Every model was timed the same way: one forecast per call, on an RTX 5070,
-each model as its package ships it, with no custom kernels. Basin-Tiny's
-optimised version (Triton kernels replayed as CUDA graphs) gives the same
-forecasts, bit for bit, in a median of 1.5 ms (see the Quickstart).
+with no custom kernels, so that the models are compared like for like.
+With custom kernels, Basin-Tiny as you download it (Triton kernels replayed
+as CUDA graphs) gives the same forecasts, bit for bit, in a median of 1.4 ms;
+Chronos-3 tiny, whose own Triton kernel switches on from torch 2.14, takes
+25.2 ms under the same torch, about 18 times as long.
 
 The results per dataset, the quantile score (nCRPS), a second set of
 held-out sensor data, and how the latency was measured are in the

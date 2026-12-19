@@ -211,8 +211,28 @@ How the time depends on the history:
   from 8 ms to 247 ms. Their medians are low because 53% of the cases have 256 points of history or fewer; at 1,024
   points and more AutoTheta takes the longest of all seven (95th percentile 314 ms, Holt-Winters 140 ms).
 
-Chronos-3's Triton kernels need torch 2.14 or newer and are off here. A version of Basin-Tiny with custom Triton
-kernels and CUDA graphs takes a median of 1.5 ms: see [BASIN_TINY_FULL_LATENCY.md](BASIN_TINY_FULL_LATENCY.md).
+#### With custom kernels: Basin-Tiny against Chronos-3 tiny
+
+Two of the models ship custom GPU kernels. Basin-Tiny as released (`basin_tiny.load_model`) runs Triton kernels
+replayed from CUDA graphs whenever the machine allows it; Chronos-3 tiny has a Triton kernel that switches itself on
+from torch 2.14. Both were timed on the same 4,985 cases, in the same way, under torch 2.14.1 (Triton 3.8):
+
+| Model | Custom kernels | Median time of one forecast | 5th–95th percentile | nMASE |
+|---|---|---:|---:|---:|
+| **Basin-Tiny** | Triton kernels in CUDA graphs | **1.39 ms** | 0.93–2.19 ms | **0.7448** |
+| Chronos-3 tiny | Triton kernel (on from torch 2.14) | 25.2 ms | 24.0–27.0 ms | 0.7638 |
+
+- Chronos-3's kernel makes it 31% faster (36.4 → 25.2 ms); Basin-Tiny's kernels make it about 16 times faster
+  (22.5 → 1.39 ms). With custom kernels on both sides, Basin-Tiny is about 18 times faster than Chronos-3 tiny.
+- Basin-Tiny gives the same forecasts with and without its kernels, bit for bit (checked on all 4,985 NASA and
+  3,058 validation cases under torch 2.12 and 2.14). Chronos-3's scores barely move with its kernel (nMASE 0.7638
+  either way).
+- Under torch 2.12, the version Basin-Tiny's kernels were developed on, its median is 1.30 ms. Basin-Tiny takes about
+  2 ms on histories of 128 points or fewer (three model calls) and 0.9–1.3 ms on longer ones up to 1,024 points; Chronos-3
+  takes 25.0–25.3 ms at every length.
+- Not tried: Chronos-3's optional `pipeline.compile()` (`torch.compile`), which is not its default.
+
+How Basin-Tiny's kernels work and were verified: [BASIN_TINY_FULL_LATENCY.md](BASIN_TINY_FULL_LATENCY.md).
 
 ---
 
@@ -360,6 +380,7 @@ against 0.031 for Timestral-28M), although its median forecast is the best.
 | Timestral-28M / Chronos-3 tiny forecasts | `results/basin_next/nasa_cache/`, `results/basin_next/val_add_v4_cache/` |
 | Latency of the NASA run | `python src/15_basin_tiny/nasa_latency.py --models basin_pytorch chronos3_tiny timestral_28m`; per-case times in `results/basin_next/nasa_latency/full_*.npz` |
 | TSFM-1-28M, Simons-25M, Holt-Winters, AutoTheta (forecasts, scores, latency) | `python src/15_basin_tiny/nasa_latency.py --tag new4 --models tsfm1_28m simons_25m holtwinters autotheta`; forecasts and per-case times in `results/basin_next/nasa_latency/new4_*.npz`, scores in `new4_summary.json` |
+| With custom kernels (Basin-Tiny as released, Chronos-3 tiny) | a second WSL environment with torch 2.14.1 and chronos-forecasting 3.0.0: `python src/15_basin_tiny/nasa_latency.py --tag kernels214 --models basin_tiny chronos3_tiny`; under torch 2.12: `--tag kernels212 --models basin_tiny`; results in `results/basin_next/nasa_latency/kernels214_*`, `kernels212_*` |
 | TSFM-1-28M, Simons-25M, Holt-Winters, AutoTheta on the validation set | `python src/15_basin_tiny/nasa_latency.py --tag val4 --cases data/05_benchmarks/val_add_v4 --models tsfm1_28m simons_25m holtwinters autotheta`; forecasts in `results/basin_next/nasa_latency/val4_*.npz`, scores in `val4_summary.json` |
 | Validation cases | `data/05_benchmarks/val_add_v4/cases.parquet` (sources and case counts in `sources.json`) |
 | NASA cases | `data/05_benchmarks/NASA_processed` |

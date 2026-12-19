@@ -65,9 +65,46 @@ of `mma.sync`). Details, platform measurements and the experiments that did not 
 | `full_unit.py` | the guard split in two against `guard_np` (4,000 cases); the features stage against that of the Triton module (33 contexts); replays after the buffers of other shapes were freed and the free GPU memory overwritten with NaN; eager requests between replays; graphs dropped and rebuilt; the path without zero copy | all identical |
 | capture | the first replay of every graph is compared with the eager run of the same request (a graph that differs is dropped) | built in |
 
+## As released: one model that picks its implementation
+
+Users get one entry point, `basin_tiny.py` (`load_model(path)`, `model.forecast(context, covariates)`), which runs this
+graph version on an NVIDIA GPU under Linux / WSL2 and otherwise the Triton or the plain-PyTorch version. At load time it
+forecasts six synthetic requests with the chosen version and with the plain-PyTorch pipeline and requires the same bits
+(else it moves on to the next version). Measured on 2026-12-19 (RTX 5070, WSL2):
+
+| | torch 2.12.0 (Triton 3.7) | torch 2.14.1 (Triton 3.8) |
+|---|---|---|
+| Version chosen, load-time check | `full`, passed | `full`, passed |
+| `full_eval.py --module basin_tiny.py`: research code against the released model, every case | NASA 4,985 / 4,985, validation 3,058 / 3,058 identical | NASA 4,985 / 4,985, validation 3,058 / 3,058 identical |
+| `edge_cases.py`, `fuzz.py` (200 requests), against the research code | all identical | all identical |
+| `parity.py` (260 requests) against outputs stored from the research code under torch 2.12 | 260 / 260 identical | differ: the research code itself rounds differently under torch 2.14 (its NASA nMASE 0.744815 → 0.744847) |
+| Median time of one forecast, NASA (4,985 cases) | 1.30 ms | 1.39 ms |
+
+So the released model reproduces the research code bit for bit under both torch versions; a newer torch changes the research
+code's own last bits, and the released model follows it.
+
+Start-up (`cold_start.py`, fresh processes; "ready" = from `import` to a loaded, checked model):
+
+| | Ready | First request of a new history length | Later requests |
+|---|---:|---:|---:|
+| First start on a machine, no kernel cache (kernels compiled) | 32–51 s | median 140 ms, up to 2.5 s | 1.3 ms |
+| First start with the downloadable kernel cache (47 MiB, 1,105 files) | 11.7 s | median 64 ms, up to 0.17 s | 1.2 ms |
+| Every later start (Triton's own disk cache) | 4.5–4.9 s | median 62–68 ms, up to 0.17 s | 1.3 ms |
+
+The kernel cache is specific to the Triton version, the GPU architecture and the CUDA version (`kernel_cache_key()`;
+built here for `triton-3.7.0_sm120_cuda13.0`); `load_model` uses a matching one from the release folder and ignores any
+other. Of the 11.7 s, most is copying 1,105 small files from the Windows drive mounted in WSL. The CUDA graphs cannot be
+shipped: a graph holds addresses in the memory of the process that recorded it, so it is recorded on the first request of
+each shape (`model.warmup(lengths, covariates)` does that up front). The ranges of the first start without a cache come
+from three runs (51 s while a package install ran beside it).
+
 ## Reproduce
 
 ```bash
+python src/16_basin_tiny_kernels/make_release.py
+python src/16_basin_tiny_kernels/make_kernel_cache.py
+python src/16_basin_tiny_kernels/cold_start.py
+python src/16_basin_tiny_kernels/full_eval.py --device cuda --module src/16_basin_tiny_kernels/basin_tiny.py
 python src/16_basin_tiny_kernels/bench_latency.py --device cuda --module src/16_basin_tiny_kernels/basin_tiny_full.py --ref HEAD --ref-file src/16_basin_tiny_kernels/basin_tiny_triton.py --passes 15
 python src/16_basin_tiny_kernels/parity.py --device cuda --module src/16_basin_tiny_kernels/basin_tiny_full.py --batched
 python src/16_basin_tiny_kernels/full_eval.py --device cuda --module src/16_basin_tiny_kernels/basin_tiny_full.py
@@ -89,5 +126,5 @@ quantiles = full.forecast_one(
 
 * Numbers are for this machine (RTX 5070 in WSL2, torch 2.12.0+cu130, triton 3.7.0); the gain of zero copy and of the concurrency depends on the driver stack and the GPU.
 * The first request of a shape runs eagerly and records the graph (median 71 ms for the 35 shapes of the benchmark set); the graphs of up to 64 shapes are kept (about 556 MiB of GPU memory for the benchmark set); `model.clear_graphs()` drops them.
-* Bit-identity is that of the Triton version (a graph replays its kernels on the same buffers): on another GPU or library version the per-shape self-check of the Triton version and the check of every capture decide whether a shape is replayed.
+* Bit-identity is that of the Triton version (a graph replays its kernels on the same buffers). It is verified on one GPU (RTX 5070, sm120) under torch 2.12 and 2.14; on another GPU the load-time check of `basin_tiny.py`, the per-shape self-check of the Triton version and the check of every capture decide what runs.
 * One model object per thread. `basin_tiny_full.py` needs `basin_tiny_triton.py` and `basin_tiny_pytorch.py`.
