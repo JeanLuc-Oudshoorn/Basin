@@ -28,17 +28,14 @@ differs slightly from the same forecast made on the GPU.
 The graphs cannot be shipped: a CUDA graph holds addresses in the memory of the process that recorded it. They are recorded on
 the first request of every shape (about 70 ms; `warmup` records chosen shapes ahead of time) and kept in GPU memory (about 16 MiB
 per shape; when 64 shapes are held, the next new shape drops all of them together). The compiled Triton kernels are cached on
-disk by Triton (``TRITON_CACHE_DIR``, by default ``~/.triton/cache``), so only the first start on a machine compiles them (about
-50 s on an RTX 5070). A release folder can carry those compiled kernels in ``kernel_cache/<key>`` (see `kernel_cache_key`: Triton
-version, GPU architecture, CUDA version); `load_model` copies them into Triton's cache, and the first start takes about 5 s.
+disk by Triton (``TRITON_CACHE_DIR``, by default ``~/.triton/cache``), so only the first start on a machine compiles them (30 to
+50 s on an RTX 5070); every later start takes about 5 s.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import json
-import os
-import shutil
 import sys
 import warnings
 from pathlib import Path
@@ -57,7 +54,6 @@ QUANTILE_LEVELS = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
 HORIZON = 112
 CONFIG_FILE = "config.json"
 WEIGHTS_FILE = "model.safetensors"
-KERNEL_CACHE = "kernel_cache"  # optional: compiled kernels per kernel_cache_key(), installed into Triton's cache at load time
 MODEL_VERSION = "v9"  # the architecture of the released checkpoint
 
 # The start-up check: (history length, number of covariates, gaps). 64-128 points take the three-call path of short histories,
@@ -94,47 +90,6 @@ def read_weights(path) -> tuple[dict, dict]:
             f"{path}: model version {version!r}, this code runs {MODEL_VERSION!r}"
         )
     return config, state
-
-
-def kernel_cache_key(device: torch.device) -> str | None:
-    """The name of the compiled-kernel cache this machine can use: Triton version, GPU architecture, CUDA version (None without
-    Triton). A cache built for another key is not used."""
-    try:
-        import triton
-    except ImportError:
-        return None
-    major, minor = torch.cuda.get_device_capability(device)
-    return f"triton-{triton.__version__}_sm{major}{minor}_cuda{torch.version.cuda}"
-
-
-def triton_cache_dir() -> Path:
-    """Where Triton keeps its compiled kernels (TRITON_CACHE_DIR, by default ~/.triton/cache)."""
-    return Path(os.environ.get("TRITON_CACHE_DIR") or Path.home() / ".triton" / "cache")
-
-
-def install_kernel_cache(folder: Path, device: torch.device) -> dict:
-    """Copy the compiled kernels of `folder/kernel_cache/<key>` that are not there yet into Triton's cache, so that a first start
-    does not compile them (about 50 s on an RTX 5070). Nothing happens when the folder has no cache for this machine's key."""
-    key = kernel_cache_key(device)
-    source = folder / KERNEL_CACHE / key if key else None
-    if source is None or not source.is_dir():
-        return {"key": key, "installed": 0, "found": False}
-    target = triton_cache_dir()
-    target.mkdir(parents=True, exist_ok=True)
-    installed = 0
-    for entry in source.iterdir():
-        if entry.is_dir() and not (target / entry.name).exists():
-            shutil.copytree(entry, target / entry.name)
-            # Triton's group files list the files of a compiled kernel by absolute path: point them at the new place
-            for group in (target / entry.name).glob("__grp__*.json"):
-                data = json.loads(group.read_text(encoding="utf-8"))
-                data["child_paths"] = {
-                    name: str(target.joinpath(*Path(p).parts[-2:]))
-                    for name, p in data.get("child_paths", {}).items()
-                }
-                group.write_text(json.dumps(data), encoding="utf-8")
-            installed += 1
-    return {"key": key, "installed": installed, "found": True}
 
 
 def make_config(config: dict) -> pt.BasinTinyConfig:
@@ -278,9 +233,6 @@ class BasinTinyForecaster:
         self.device = device
         self.check = check  # the start-up check of the chosen implementation (None if it was not run)
         self.tried = tried  # [(implementation, why it was not chosen), ...]
-        self.kernel_cache = (
-            None  # what load_model installed from the release folder's kernel cache
-        )
         self._forecast = forecast_fn
 
     def __repr__(self):
@@ -340,14 +292,6 @@ def load_model(
     config, state = read_weights(path)
     cfg = make_config(config)
     cfg.check_supported()
-    cache_info = None
-    if device.type == "cuda" and Path(path).is_dir():
-        try:
-            cache_info = install_kernel_cache(Path(path), device)
-        except (
-            OSError
-        ) as exc:  # a read-only home, a full disk: the kernels are compiled instead
-            cache_info = {"error": f"{type(exc).__name__}: {exc}"}
     if backend == "auto":
         order = BACKENDS if device.type == "cuda" else ("pytorch",)
     else:
@@ -382,9 +326,7 @@ def load_model(
         del ref
         if device.type == "cuda":
             torch.cuda.empty_cache()
-        out = BasinTinyForecaster(name, model, forecast_fn, device, report, tried)
-        out.kernel_cache = cache_info
-        return out
+        return BasinTinyForecaster(name, model, forecast_fn, device, report, tried)
     raise RuntimeError(f"no Basin-Tiny implementation could be used: {tried}")
 
 

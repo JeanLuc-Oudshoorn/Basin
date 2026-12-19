@@ -87,22 +87,19 @@ Start-up (`cold_start.py`, fresh processes; "ready" = from `import` to a loaded,
 
 | | Ready | First request of a new history length | Later requests |
 |---|---:|---:|---:|
-| First start on a machine, no kernel cache (kernels compiled) | 32–51 s | median 140 ms, up to 2.5 s | 1.3 ms |
-| First start with the downloadable kernel cache (47 MiB, 1,105 files) | 11.7 s | median 64 ms, up to 0.17 s | 1.2 ms |
-| Every later start (Triton's own disk cache) | 4.5–4.9 s | median 62–68 ms, up to 0.17 s | 1.3 ms |
+| First start on a machine (Triton compiles the kernels) | 32–51 s | median 140 ms, up to 2.5 s | 1.3 ms |
+| Every later start (Triton keeps the compiled kernels on disk, about 47 MiB) | 4.5–4.9 s | median 62–68 ms, up to 0.17 s | 1.3 ms |
 
-The kernel cache is specific to the Triton version, the GPU architecture and the CUDA version (`kernel_cache_key()`;
-built here for `triton-3.7.0_sm120_cuda13.0`); `load_model` uses a matching one from the release folder and ignores any
-other. Of the 11.7 s, most is copying 1,105 small files from the Windows drive mounted in WSL. The CUDA graphs cannot be
-shipped: a graph holds addresses in the memory of the process that recorded it, so it is recorded on the first request of
-each shape (`model.warmup(lengths, covariates)` does that up front). The ranges of the first start without a cache come
-from three runs (51 s while a package install ran beside it).
+The CUDA graphs cannot be shipped: a graph holds addresses in the memory of the process that recorded it, so it is
+recorded on the first request of each shape (`model.warmup(lengths, covariates)` does that up front). The range of the
+first start comes from three runs (51 s while a package install ran beside it). Shipping the compiled kernels was tried
+and works (first start 11.7 s), but they only fit one GPU architecture and Triton version, so the release does not carry
+them.
 
 ## Reproduce
 
 ```bash
 python src/16_basin_tiny_kernels/make_release.py
-python src/16_basin_tiny_kernels/make_kernel_cache.py
 python src/16_basin_tiny_kernels/cold_start.py
 python src/16_basin_tiny_kernels/full_eval.py --device cuda --module src/16_basin_tiny_kernels/basin_tiny.py
 python src/16_basin_tiny_kernels/bench_latency.py --device cuda --module src/16_basin_tiny_kernels/basin_tiny_full.py --ref HEAD --ref-file src/16_basin_tiny_kernels/basin_tiny_triton.py --passes 15

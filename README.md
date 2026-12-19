@@ -49,12 +49,6 @@ slightly from the same forecast made on the GPU. How the kernels were built and 
 > `basin-tiny/`: the weights (`model.safetensors`), `config.json`, the entry
 > point `basin_tiny.py` and the three implementation files it chooses from.
 
-A separate, optional download holds the compiled GPU kernels for a given GPU
-architecture and Triton version (`basin-tiny-kernel-cache-<version>.zip`,
-about 50 MB). Unzip it into the `basin-tiny/` folder and the first start on a
-new machine takes about 12 s instead of 30 to 50 s; without it, the kernels
-are compiled on the first start and cached on disk for every later one.
-
 ### 2. Install the dependencies
 
 ```bash
@@ -87,8 +81,10 @@ median = quantiles[4]
 
 Good to know:
 
-- **Start-up.** Loading takes about 5 s on a machine that has run Basin-Tiny
-  before; the very first start also compiles the GPU kernels (see above).
+- **Start-up.** Loading takes about 5 s. The very first start on a machine
+  with an NVIDIA GPU under Linux or WSL2 takes 30 to 50 s instead: Triton
+  compiles the custom GPU kernels for your GPU, once, and keeps them on disk
+  for every later start.
 - **First request of a history length.** The fast path records a CUDA graph
   for each new history length (about 70 ms, at most about 0.2 s, once). Call
   `model.warmup([256, 512, 1024], covariates=[0, 3])` at start-up to record
