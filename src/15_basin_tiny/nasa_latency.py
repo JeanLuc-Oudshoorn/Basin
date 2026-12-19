@@ -27,6 +27,9 @@ Versions of the report: predictai-tsfm from GitHub at b5f1a7aa4befb1b8e7ad71a78f
         timestral_28m tsfm1_28m simons_25m holtwinters autotheta
 
 Models of an earlier call with the same tag stay in `<tag>_summary.json`, so models can be run one call at a time.
+`--cases data/05_benchmarks/val_add_v4` runs the validation set (14 held-out sources, same case format) instead:
+
+    python src/15_basin_tiny/nasa_latency.py --tag val4 --cases data/05_benchmarks/val_add_v4         --models tsfm1_28m simons_25m holtwinters autotheta
 """
 
 import argparse
@@ -331,6 +334,11 @@ def main():
         "--limit", type=int, default=None, help="even subset of this many cases"
     )
     ap.add_argument("--tag", default="run")
+    ap.add_argument(
+        "--cases",
+        default=None,
+        help="folder with cases.parquet (default: the NASA benchmark)",
+    )
     args = ap.parse_args()
     torch.cuda.set_per_process_memory_fraction(
         0.4
@@ -340,7 +348,12 @@ def main():
     from nasa_cases import load_cases
     from nasa_scoring import score_model
 
-    cases, _ = load_cases(ROOT / "data/05_benchmarks/NASA_processed")
+    if args.cases:
+        import pandas as pd
+
+        cases = pd.read_parquet(ROOT / args.cases / "cases.parquet")
+    else:
+        cases, _ = load_cases(ROOT / "data/05_benchmarks/NASA_processed")
     lengths = cases["context_length"].to_numpy()
     values = cases["values"].to_numpy()
     last = np.array(
@@ -360,6 +373,7 @@ def main():
         if summary_file.exists()
         else {"models": {}}
     )
+    summary["cases_folder"] = args.cases or "data/05_benchmarks/NASA_processed"
     summary["machine"] = {
         "gpu": gpu,
         "cpu": platform.processor() or platform.machine(),
