@@ -36,6 +36,15 @@ install:
 | NVIDIA GPU, Windows | plain PyTorch on the GPU | 22.5 ms |
 | CPU only, any operating system | plain PyTorch | 70.9 ms |
 
+**With its custom Triton kernels and CUDA graph replay, Basin-Tiny is
+extremely fast.** A forecast takes a median of 1.3 ms: about 15 times faster
+than Holt-Winters (triple exponential smoothing, 20.1 ms) and about 12 times
+faster than AutoTheta (16.4 ms), two classical forecasting methods that fit
+a small statistical model to every series, and about 18 times faster than
+Chronos-3 tiny with its own custom kernel (25.2 ms). It is also more accurate
+than all three on the NASA benchmark (see [Benchmarking](#benchmarking)). The
+classical methods were timed on the CPU, where they run.
+
 <sub>*One forecast of the next 112 steps from 64 to 2,048 steps of history with 0 to 5 covariates, history in and
 quantiles out (transfers included), batch size 1. GPU rows: median over the 4,985 cases of the NASA benchmark on an
 RTX 5070 (bf16, measured under WSL2; the plain-PyTorch row was not timed on native Windows); CPU row: median of 120 real requests on a Ryzen 5 7600X3D (float32, 6 threads). The GPU runs in bf16
