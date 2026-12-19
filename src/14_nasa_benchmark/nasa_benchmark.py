@@ -7,6 +7,7 @@ power electronics, capacitors, composite coupons and riveted aluminium joints.
 Every case is one call to the model, which is timed. Scores: nMASE for the
 point forecast, nCRPS for the quantiles, per dataset and overall. Plain
 forecasting only; nothing here touches training data or the holdout.
+
 """
 # ruff: noqa: E402
 
@@ -121,14 +122,14 @@ def forecast_cases(forecaster, cases, path, log):
     partial = path.with_name(path.stem + ".partial.npz")
     done = 0
     if partial.is_file():
-        saved = np.load(partial)
-        if np.array_equal(saved["case"], cases["case"].to_numpy()):
-            done = int(saved["done"])
-            quantiles[:done], seconds[:done] = (
-                saved["quantiles"][:done],
-                saved["seconds"][:done],
-            )
-            log(f"continuing after {done} cases")
+        with np.load(partial) as saved:
+            if np.array_equal(saved["case"], cases["case"].to_numpy()):
+                done = int(saved["done"])
+                quantiles[:done], seconds[:done] = (
+                    saved["quantiles"][:done],
+                    saved["seconds"][:done],
+                )
+                log(f"continuing after {done} cases")
     takes = forecaster.uses_covariates
     warmed = set()
     started = perf_counter()
@@ -183,10 +184,10 @@ def score_run(output, cases, record, benchmark=NASA):
         path = output / "forecasts" / f"{model}.npz"
         if not path.is_file():
             continue
-        saved = np.load(path)
-        if not np.array_equal(saved["case"], cases["case"].to_numpy()):
-            raise ValueError(f"{path} holds forecasts of other cases")
-        scored[model] = score_model(cases, saved["quantiles"], saved["seconds"])
+        with np.load(path) as saved:
+            if not np.array_equal(saved["case"], cases["case"].to_numpy()):
+                raise ValueError(f"{path} holds forecasts of other cases")
+            scored[model] = score_model(cases, saved["quantiles"], saved["seconds"])
     results = summarise(cases, scored)
     details = cases.drop(columns=["values", "covariate_values"])
     for model, frame in scored.items():
@@ -353,7 +354,9 @@ def extended_forecasts(forecaster, cases, path, earlier, log):
     `earlier` holds forecasts of the first cases; only the cases after them
     are forecast, and both are saved together to `path`.
     """
-    saved = np.load(earlier)
+    # Read and closed at once: an open .npz cannot be deleted on Windows.
+    with np.load(earlier) as file:
+        saved = {key: file[key] for key in ("case", "quantiles", "seconds")}
     count = len(saved["case"])
     if not np.array_equal(saved["case"], cases["case"].to_numpy()[:count]):
         raise ValueError(f"{earlier} holds forecasts of other cases")

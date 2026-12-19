@@ -1,7 +1,8 @@
 # Basin technical overview
 
 Basin is a time-series foundation model for operational data, built on RWKV-7 and
-trained on synthetic tables only. The repository includes a fused CUDA training
+trained mostly on synthetic tables, with a final annealing stage on real data
+(see [how Basin is trained](TRAINING_PROCEDURE.md)). The repository includes a fused CUDA training
 backbone, synthetic data generation, and a patch-based multivariate forecasting
 architecture with an end-to-end training smoke test. Training supports sharded
 corpora and resumable timed checkpoints. See [the forecasting guide](forecasting/FORECASTING.md).
