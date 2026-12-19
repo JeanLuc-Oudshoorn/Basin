@@ -32,7 +32,7 @@ install:
 
 | Your machine | What runs | Median time of one forecast* |
 |---|---|---:|
-| NVIDIA GPU, Linux or WSL2 | custom Triton kernels, replayed as CUDA graphs | 1.3 ms |
+| NVIDIA GPU, Linux or WSL2 | custom Triton kernels, replayed as CUDA graphs | 1.3 ms (RTX 5070; see "Other GPU types" below) |
 | NVIDIA GPU, Windows | plain PyTorch on the GPU | 22.5 ms |
 | CPU only, any operating system | plain PyTorch | 70.9 ms |
 
@@ -100,6 +100,16 @@ Good to know:
   the lengths you expect ahead of time. Graphs live in GPU memory (about 16 MB
   each) and cannot be saved to disk: they hold memory addresses of the
   process that recorded them.
+- **Other GPU types.** On a rented RTX 4090 the forecasts are effectively
+  unchanged: on 250 random NASA cases the score is the same as on the
+  RTX 5070 (nMASE 0.6065 on both), and the error of a typical case moves by
+  0.03%. They are not identical bit for bit, because different GPU types
+  round differently (the original research code too); on any one GPU the
+  fast path and the research code agree bit for bit. One caveat: the 1.3 ms
+  is measured on the RTX 5070. On the RTX 4090 the custom kernels' built-in
+  check, which demands the exact rounding of plain PyTorch, fails for most
+  history lengths, so the model falls back to plain PyTorch there (about
+  25 ms). Without that check the kernels take 1.1 ms on the RTX 4090.
 - **Choosing an implementation yourself.** `load_model(path, backend="pytorch")`
   (or `"triton"`, `"full"`); `device="cpu"` forces the CPU.
 

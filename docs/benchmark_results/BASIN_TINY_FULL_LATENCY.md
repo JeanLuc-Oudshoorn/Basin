@@ -96,10 +96,29 @@ first start comes from three runs (51 s while a package install ran beside it). 
 and works (first start 11.7 s), but they only fit one GPU architecture and Triton version, so the release does not carry
 them.
 
+### On another GPU type: a rented RTX 4090
+
+`cross_gpu_check.py` (2026-12-19): 250 random NASA cases forecast on the RTX 5070 and on a rented RTX 4090 (RunPod secure
+cloud, EUR-NO-1, driver 595.112.07, compute capability 8.9; same torch 2.12.0+cu130 and Triton 3.7.0 as the RTX 5070):
+
+| | Result |
+|---|---|
+| Released model against the research code, both on the RTX 4090 | 250 / 250 identical, bit for bit |
+| RTX 4090 against RTX 5070 (released model, and research code alike) | 0 / 250 identical; difference median 0.53%, largest 34% of the history's standard deviation (one value of one case) |
+| Scores of the 250 cases | nMASE 0.60653 (RTX 5070), 0.60650 (RTX 4090); nCRPS 0.55305 and 0.55308; a case's MASE changes by a median 0.03% (largest 3.1%) |
+| Version used on the RTX 4090 | `full` chosen and its load-time check passed, but the Triton per-shape check failed for 39 of 41 shapes, so those ran the plain-PyTorch forward: median 25.0 ms (`pytorch` alone 23.5 ms) |
+| The kernels with the per-shape check switched off | median 1.10 ms; every graph recorded; forecasts differ from the research code on the same RTX 4090 by a median 0.47% of the history's standard deviation (largest 32%), nMASE 0.60648, nCRPS 0.55304 |
+
+So the forecasts are effectively unchanged on another GPU type, but they are bit-identical to the research code only on
+the GPU they ran on; and on the RTX 4090 the exact-rounding check keeps the fast kernels off. The kernels copy the order
+of PyTorch's own GPU sums as found on the RTX 5070 (sm120); on sm89 PyTorch's library sums in another order. Raw results:
+`results/basin_tiny_release/rtx4090/`.
+
 ## Reproduce
 
 ```bash
 python src/16_basin_tiny_kernels/make_release.py
+python src/16_basin_tiny_kernels/cross_gpu_check.py make     # reference machine; `check` on the other one
 python src/16_basin_tiny_kernels/cold_start.py
 python src/16_basin_tiny_kernels/full_eval.py --device cuda --module src/16_basin_tiny_kernels/basin_tiny.py
 python src/16_basin_tiny_kernels/bench_latency.py --device cuda --module src/16_basin_tiny_kernels/basin_tiny_full.py --ref HEAD --ref-file src/16_basin_tiny_kernels/basin_tiny_triton.py --passes 15
