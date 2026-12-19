@@ -19,7 +19,7 @@ device, or it moves on to the next implementation. On another GPU type than the 
 differ (plain PyTorch's too), and this check and the per-shape check of the Triton forward accept differences within
 `TOLERANCE` instead: the typical forecast value agrees to 3 significant digits (median difference <= 5e-3 and 99th percentile
 <= 5e-2 of the history's standard deviation; `tolerance=None` asks for the same bits only, `model.exact` says which happened;
-results on an RTX 4090 in `docs/benchmark_results/BASIN_TINY_FULL_LATENCY.md`). `model.forecast(context, covariates)` returns the (9, 112) quantiles;
+results on an RTX 4090 and an RTX 5090 in `docs/benchmark_results/BASIN_TINY_FULL_LATENCY.md`). `model.forecast(context, covariates)` returns the (9, 112) quantiles;
 `model.backend` says what runs; `model.warmup(lengths, covariates)` records graphs ahead of time. The first start on a machine
 compiles the Triton kernels (30–50 s on an RTX 5070; Triton keeps them on disk, every later start takes about 5 s). CUDA graphs
 cannot be shipped (they hold addresses of the process that recorded them); they are recorded on the first request of a shape

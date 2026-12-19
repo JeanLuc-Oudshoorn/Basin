@@ -70,7 +70,7 @@ of `mma.sync`). Details, platform measurements and the experiments that did not 
 Users get one entry point, `basin_tiny.py` (`load_model(path)`, `model.forecast(context, covariates)`), which runs this
 graph version on an NVIDIA GPU under Linux / WSL2 and otherwise the Triton or the plain-PyTorch version. At load time it
 forecasts six synthetic requests with the chosen version and with the plain-PyTorch pipeline and requires the same bits,
-or on another GPU type differences within the tolerance described [below](#on-another-gpu-type-a-rented-rtx-4090) (else it
+or on another GPU type differences within the tolerance described [below](#on-other-gpu-types-rented-rtx-4090-and-rtx-5090) (else it
 moves on to the next version). Measured on 2026-12-19 (RTX 5070, WSL2):
 
 | | torch 2.12.0 (Triton 3.7) | torch 2.14.1 (Triton 3.8) |
@@ -97,7 +97,7 @@ first start comes from three runs (51 s while a package install ran beside it). 
 and works (first start 11.7 s), but they only fit one GPU architecture and Triton version, so the release does not carry
 them.
 
-### On another GPU type: a rented RTX 4090
+### On other GPU types: rented RTX 4090 and RTX 5090
 
 `cross_gpu_check.py` (2026-12-19, first rental, both checks still demanding the same bits): 250 random NASA cases forecast
 on the RTX 5070 and on a rented RTX 4090 (RunPod secure cloud, EUR-NO-1, driver 595.112.07, compute capability 8.9; same
@@ -149,6 +149,31 @@ Second rental (2026-12-19, RTX 4090, RunPod secure cloud EU-CZ-1, driver 595.112
 
 The forecasts are bit for bit those of the earlier run with the per-shape check switched off. Raw results:
 `results/basin_tiny_release/rtx4090/` (`check_tol_4090.log`, `tol_4090.npz`).
+
+#### A rented RTX 5090
+
+Same check (2026-12-19, RTX 5090, RunPod secure cloud EUR-NO-1, driver 595.112.13, compute capability 12.0 like the
+RTX 5070, torch 2.12.0+cu130, Triton 3.7.0), with nothing changed in the code:
+
+| | Result |
+|---|---|
+| Version chosen, load-time check | `full`; passed exactly (6 of 6 requests identical to plain PyTorch on the RTX 5090) |
+| Per-shape check | 39 of 41 shapes exact, 2 within the tolerance (median 1.5e-3, 99th percentile 1.5e-2), none failed |
+| Graphs | 33 recorded, 329 replays, no fallback, no failure |
+| Median time of one forecast (100 cases) | **1.02 ms** |
+| Against the research code on the same RTX 5090 | 247 / 250 identical; the 3 others are all 64-step histories (value difference median 1.7e-4 to 4.3e-4 of the history's standard deviation, largest single value 0.12) |
+| Research code, RTX 5090 against RTX 5070 | 0 / 250 identical (same compute capability, but cuBLAS picks other kernels for a larger GPU); median 4.7e-4, meets the tolerance rule in 245 of 250 cases |
+| Scores of the 250 cases | nMASE 0.60648, nCRPS 0.55307 (research code on the RTX 5090: 0.60647, 0.55308; RTX 5070: 0.60653, 0.55305); a case's MASE changes by a median 0.02% (largest 2.7%) against the RTX 5070 |
+
+The three differing cases move by the same amount when only the research code is moved from the RTX 5070 to the RTX 5090
+(and by up to twice as much when it is moved to the RTX 4090), so they show GPU rounding fed back through the three model
+calls of a short history, not a kernel fault. Raw results: `results/basin_tiny_release/rtx5090/` (`check_tol_5090.log`,
+`tol_5090.npz`).
+
+Two RunPod community-cloud RTX 5090 hosts tried first were unusable: on one the CUDA driver did not start (`cuInit`
+returned 999, "unknown error", although `nvidia-smi` saw the card), the other could not reach Docker Hub (DNS failure) and
+never started its container. Together with the two broken community RTX 4090 hosts of the first rental, none of four
+community hosts worked; all three secure-cloud rentals did.
 
 ## Reproduce
 

@@ -33,7 +33,7 @@ below). There is nothing to choose and nothing extra to install:
 
 | Your machine | What runs | Median time of one forecast* |
 |---|---|---:|
-| NVIDIA GPU, Linux or WSL2 | custom Triton kernels, replayed as CUDA graphs | 1.3 ms (RTX 5070), 1.2 ms (RTX 4090) |
+| NVIDIA GPU, Linux or WSL2 | custom Triton kernels, replayed as CUDA graphs | 1.3 ms (RTX 5070), 1.2 ms (RTX 4090), 1.0 ms (RTX 5090) |
 | NVIDIA GPU, Windows | plain PyTorch on the GPU | 22.5 ms |
 | CPU only, any operating system | plain PyTorch | 70.9 ms |
 
@@ -109,9 +109,10 @@ Good to know:
   digits; that is how much plain PyTorch itself moves between GPU types.
   `model.exact` tells you which case you are in, and
   `load_model(path, tolerance=None)` asks for the same bits only. On a
-  rented RTX 4090 (250 random NASA cases) the model ran the fast path at
-  1.2 ms per forecast, and the forecasts are effectively unchanged:
-  nMASE 0.6065 on both GPUs, and the error of a typical case moves by 0.02%.
+  rented RTX 4090 and a rented RTX 5090 (250 random NASA cases each) the
+  model ran the fast path at 1.2 ms and 1.0 ms per forecast, and the
+  forecasts are effectively unchanged: nMASE 0.6065 on all three GPUs, and
+  the error of a typical case moves by 0.02%.
 - **Choosing an implementation yourself.** `load_model(path, backend="pytorch")`
   (or `"triton"`, `"full"`); `device="cpu"` forces the CPU.
 
