@@ -111,6 +111,46 @@ def _same_bits(a, b) -> bool:
     return bool(torch.equal(a.contiguous().view(ints), b.contiguous().view(ints)))
 
 
+# ---------------------------------------------------------------------------------------------------------
+# Tolerance. The kernels add up in the order of the cuBLAS kernels of the GPU they were written on (RTX 5070), and there they give
+# the bits of plain PyTorch. Another GPU type (an RTX 4090, say) adds up in another order: plain PyTorch itself gives other bits
+# there: plain PyTorch on an RTX 4090 and on an RTX 5070 differs by a median of 5e-4 of the history's standard deviation over 250
+# NASA cases, per case up to 7e-3 for short histories (whose three model calls feed a forecast back in). So where the bits differ,
+# the kernels are accepted when the typical value agrees to 3 significant digits and no more than 1% of the values are far off:
+#     median |fast - pure| / std(history) <= tolerance  and  99th percentile <= TAIL * tolerance.
+# Plain PyTorch between the two GPU types meets this in 244 of the 250 cases. A kernel that computes something else gives
+# differences of the order of the series' spread, far outside it.
+# ---------------------------------------------------------------------------------------------------------
+TOLERANCE = 5e-3
+TAIL = 10
+
+
+def close_enough(median: float, p99: float, tolerance) -> bool:
+    return bool(tolerance) and median <= tolerance and p99 <= TAIL * tolerance
+
+
+def relative_difference(fast, ref, context, var_mask_np):
+    """(median, 99th percentile) of |fast - ref| / std of the history of the variate, over the forecasts (B, V, H, Q) of the
+    variates present; None when the NaN patterns differ."""
+    f, r = fast.double(), ref.double()
+    if f.shape != r.shape or not torch.equal(torch.isnan(f), torch.isnan(r)):
+        return None
+    x = context.double()
+    mean = torch.nanmean(x, dim=-1, keepdim=True)
+    scale = torch.nanmean((x - mean) ** 2, dim=-1).sqrt()  # (B, V)
+    present = torch.isfinite(scale) & (scale > 0)
+    if var_mask_np is not None:
+        present &= torch.from_numpy(np.asarray(var_mask_np, dtype=bool)).to(
+            present.device
+        )
+    d = (f - r).abs() / torch.where(present, scale, 1.0)[:, :, None, None]
+    d = d[present]
+    d = d[torch.isfinite(d)]
+    if d.numel() == 0:
+        return 0.0, 0.0
+    return float(d.median()), float(torch.quantile(d.float(), 0.99))
+
+
 def _romerge_pair(b, k, s, p):
     """make_pair for the read-out products: first and second as one product against the two as separate products (float32
     outputs, which show a change of the order of the sums that a bf16 output hides)."""
@@ -4864,6 +4904,9 @@ class BasinTinyTriton(pt.BasinTiny):
     # add up in the order of the cuBLAS kernels of the GPU they were written on (RTX 5070, torch 2.12, CUDA 13): on another GPU
     # or library version this finds out whether that still holds. It costs about 50 ms once per shape; set to False to skip it.
     self_check = True
+    # Where the bits differ (another GPU type rounds differently: plain PyTorch itself gives other bits there), a shape still runs
+    # the kernels when the differences are within this tolerance (`close_enough`); None or 0 = only the same bits.
+    tolerance = TOLERANCE
     marks = None  # a list: forward appends (label, time) at the stage boundaries (for the CPU-time breakdown of profile_triton.py)
 
     def _mark(self, label: str):
@@ -4889,6 +4932,11 @@ class BasinTinyTriton(pt.BasinTiny):
             self.ff_w = [FfnWeights(blk.ffn) for blk in self.blocks]
             self._tplans = pt._Cache(16)
             self._verified = {}
+            self.verify_counts = {}  # "exact" / "close" / "differs" -> number of shapes
+            self.verify_worst = (
+                0.0,
+                0.0,
+            )  # largest (median, p99) of the shapes accepted as "close"
             ref = float(self.cfg.logn_ref_time)
             # tensor / python scalar multiplies by the float32 reciprocal of the scalar
             self._inv_ref = float(np.float32(1.0) / np.float32(ref))
@@ -4914,13 +4962,15 @@ class BasinTinyTriton(pt.BasinTiny):
         finally:
             self.tri, self.surgical_copy.__class__ = saved
 
-    def _verify(self, b: int, v: int, n_enc: int, var_mask_np, device) -> bool:
-        """Whether the Triton forward and the pure forward give the same bits for two synthetic series of this shape (a wave with
-        noise, a random walk with a padded start), the variates of the mask absent."""
+    def _verify(self, b: int, v: int, n_enc: int, var_mask_np, device) -> tuple:
+        """Compare the Triton forward with the pure forward on two synthetic series of this shape (a wave with noise, a random walk
+        with a padded start), the variates of the mask absent. Returns (usable, "exact" | "close" | "differs", median, p99): the
+        same bits, or (when `tolerance` is set) differences within the tolerance (see `close_enough`); median and p99 are those of
+        |Triton - pure| / standard deviation of the history (0 when exact)."""
         g = torch.Generator(device=device)
         g.manual_seed(8675309 + 1009 * b + 31 * v + n_enc)
         p = self.cfg.patch_size
-        ok = True
+        exact, worst = True, (0.0, 0.0)
         for kind, pad in (("wave", 0), ("walk", 11)):
             n = n_enc * p - pad
             t = torch.arange(n, device=device, dtype=torch.float32)
@@ -4938,8 +4988,17 @@ class BasinTinyTriton(pt.BasinTiny):
             ctx = ctx.contiguous()
             fast = self._forward_fast(ctx, var_mask_np)
             ref = self._pure_forward_of(ctx, var_mask_np)
-            ok &= _same_bits(fast, ref)
-        return bool(ok)
+            if _same_bits(fast, ref):
+                continue
+            exact = False
+            diff = relative_difference(fast, ref, ctx, var_mask_np)
+            if diff is None:  # different NaN pattern
+                return False, "differs", float("inf"), float("inf")
+            worst = (max(worst[0], diff[0]), max(worst[1], diff[1]))
+        if exact:
+            return True, "exact", 0.0, 0.0
+        ok = close_enough(*worst, self.tolerance)
+        return ok, "close" if ok else "differs", *worst
 
     def forward(
         self, context: torch.Tensor, var_mask_np: np.ndarray | None = None
@@ -4966,9 +5025,16 @@ class BasinTinyTriton(pt.BasinTiny):
             if ok is None:
                 if len(self._verified) > 4096:
                     self._verified.clear()
-                ok = self._verified[key] = self._verify(
+                ok, kind, med, p99 = self._verify(
                     b, v, n_enc, var_mask_np, context.device
                 )
+                self._verified[key] = ok
+                self.verify_counts[kind] = self.verify_counts.get(kind, 0) + 1
+                if kind == "close":
+                    self.verify_worst = (
+                        max(self.verify_worst[0], med),
+                        max(self.verify_worst[1], p99),
+                    )
             if not ok:
                 return self._pure_forward_of(context, var_mask_np)
         return self._forward_fast(context, var_mask_np)

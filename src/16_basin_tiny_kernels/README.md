@@ -11,6 +11,29 @@ same model, in three levels:
 * `basin_tiny_full.py`: the Triton kernels recorded as CUDA graphs, one per request shape, with the independent parts of the model running at the same time and the
   history and the result moving through page-locked memory without copy-engine transfers (log: `FULL_LOG.md`). The same interface; `import basin_tiny_full as bt`.
 
+**What ships is one model, `basin_tiny.py`**: `load_model(path)` loads a release folder (`config.json` + `model.safetensors`,
+built by `make_release.py`) or the training checkpoint, takes the fastest of the three implementations that loads on this machine
+(`full`, then `triton`, then `pytorch`), and checks it at load time: six synthetic requests (three-call and one-call histories,
+a history longer than the model reads, 0 to 5 covariates, gaps) must give the same bits as the plain-PyTorch pipeline on the same
+device, or it moves on to the next implementation. On another GPU type than the RTX 5070 the kernels were written on, the bits
+differ (plain PyTorch's too), and this check and the per-shape check of the Triton forward accept differences within
+`TOLERANCE` instead: the typical forecast value agrees to 3 significant digits (median difference <= 5e-3 and 99th percentile
+<= 5e-2 of the history's standard deviation; `tolerance=None` asks for the same bits only, `model.exact` says which happened;
+results on an RTX 4090 and an RTX 5090 in `docs/benchmark_results/BASIN_TINY_FULL_LATENCY.md`). `model.forecast(context, covariates)` returns the (9, 112) quantiles;
+`model.backend` says what runs; `model.warmup(lengths, covariates)` records graphs ahead of time. The first start on a machine
+compiles the Triton kernels (30–50 s on an RTX 5070; Triton keeps them on disk, every later start takes about 5 s). CUDA graphs
+cannot be shipped (they hold addresses of the process that recorded them); they are recorded on the first request of a shape
+(about 70 ms).
+
+```python
+from basin_tiny import load_model
+
+model = load_model("results/basin_tiny_release/basin-tiny")  # or the .pt checkpoint
+quantiles = model.forecast(context, covariates)  # (9, 112)
+```
+
+The three implementation files can also be used directly:
+
 ```python
 import torch
 from basin_tiny_pytorch import load_model, forecast_one
@@ -30,6 +53,11 @@ quantiles = forecast_one(
 
 | File | What it is |
 |---|---|
+| `basin_tiny.py` | The entry point that ships: `load_model` (release folder or checkpoint; `backend="auto"` picks the fastest implementation that passes the load-time check), `forecast`, `warmup`, `write_release`. Also has `forecast_one` / `predict_batch` with the interface of the implementation files, so every test tool below runs on it (`--module basin_tiny.py`). |
+| `make_release.py` | Builds the release folder `results/basin_tiny_release/basin-tiny/`: config.json, model.safetensors (checked tensor by tensor against the checkpoint), the four code files, a README. |
+| `cold_start.py` | First start of the release in fresh processes (empty Triton cache, then warm): time to a loaded model, first and later request of every benchmark length, GPU memory, cache size. |
+| `cross_gpu_check.py` | 250 random NASA cases: `make` stores them with this machine's forecasts, `check` forecasts them on another machine and compares the released model with the research code there and with the reference machine (identical forecasts, differences in units of the history's standard deviation, the checks' counts, latency). |
+| `tolerance_test.py` | The tolerance rule: perturbations added to the forecasts imitate another GPU type; small ones must be accepted, large ones, ones that change from call to call, and any with tolerance 0 rejected. |
 | `basin_tiny_pytorch.py` | The model and the forecast pipeline in one file. Eager PyTorch only (`torch`, `numpy`), CPU or GPU. |
 | `basin_tiny_triton.py` | The same model with the layers, the copy/trend head, the prelude and the decode as Triton kernels (about 60), GPU only; imports `basin_tiny_pytorch.py` for the pipeline and for the configurations it was not verified for. |
 | `basin_tiny_full.py` | The full custom version: the forward of the Triton module recorded as a CUDA graph per request shape (upload, kernels, download in one graph), the part of the copy/trend head that needs the history only beside the layers, the first of the three calls of a short history beside the other two, zero-copy host I/O. Needs `basin_tiny_triton.py`; falls back to it for everything it cannot replay. |

@@ -10,6 +10,7 @@ Models (covariates are history only, as for every model of the benchmark):
   basin_research  the research code (infer_v9.predict_v9_batch, up128 three-call recipe) plus the benchmark guard
   basin_pytorch   basin_tiny_pytorch.py: same forecasts bit for bit, plain PyTorch ops, no custom kernels
   basin_full      basin_tiny_full.py: same forecasts bit for bit, Triton kernels replayed from CUDA graphs
+  basin_tiny      the shipped entry point basin_tiny.py (load_model's default: the fastest implementation that passes its check)
   chronos3_tiny   amazon/chronos-3-tiny through the `chronos` package, as the holdout stage loads it
   timestral_28m   mistralai/Timestral-28M through the `timestral` package, as the holdout stage loads it
   tsfm1_28m       CelMind TSFM-1, revision tsfm-1-28m-v1, through `predictai_tsfm` (package defaults: float32, mirror
@@ -101,6 +102,25 @@ def build_basin_full():
 
     return forecast, {
         "code": "basin_tiny_full.py (Triton kernels, CUDA graphs)",
+        "dtype": "bf16",
+    }
+
+
+def build_basin_tiny():
+    """The shipped model: `basin_tiny.load_model` with its default (the fastest implementation that passes the start-up check),
+    from the release folder when it exists."""
+    import basin_tiny
+
+    release = ROOT / "results/basin_tiny_release/basin-tiny"
+    model = basin_tiny.load_model(release if release.is_dir() else CKPT, DEVICE)
+
+    def forecast(ctx, ahead, cov):
+        return model.forecast(ctx, cov)
+
+    return forecast, {
+        "code": f"basin_tiny.py (backend {model.backend})",
+        "backend": model.backend,
+        "check": model.check,
         "dtype": "bf16",
     }
 
@@ -267,6 +287,7 @@ BUILDERS = {
     "basin_research": build_basin_research,
     "basin_pytorch": build_basin_pytorch,
     "basin_full": build_basin_full,
+    "basin_tiny": build_basin_tiny,
     "chronos3_tiny": build_chronos3_tiny,
     "timestral_28m": build_timestral_28m,
     "tsfm1_28m": build_tsfm1_28m,
