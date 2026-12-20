@@ -803,6 +803,56 @@ Notes:
   and were not read. A coarser cut of the GaN captures (every 125th point,
   `gan_dpt_s125`) was farther from both and is not used either.
 
+### Operational sensor benchmark, added on 2026-12-20 (stage 17, not for training)
+
+Sixteen public recordings of machines and energy systems that form the
+second held-out benchmark (`src/17_operational_benchmark`,
+`docs/benchmark_results/OPERATIONAL_BENCHMARK.md`). They were found in a
+search on 2026-12-17 that took every dataset meeting four rules: real
+measurements, a CC BY 4.0 or CC0 licence, no NASA data, and no overlap with
+the training collections or validation sets. They are a test set only and
+must stay out of every training collection and validation set.
+
+Licences were confirmed on 2026-12-20 from each record's DataCite
+`rightsList` and, for Zenodo, from the record API. Every readme or licence
+file that came with the data was searched, and none contradicts its record.
+The downloads are kept untouched in `D:\Basin\ops_raw\<dataset>` (junction
+`data/05_benchmarks/OPS`). No code that came with them was run.
+
+| Dataset | Record | Licence | Name in the benchmark | Cases |
+|---|---|---|---|---:|
+| Spindle vibration and current of a CNC vertical machining centre | Zenodo 21608174 | CC BY 4.0 | `sanji_spindle` | 56 |
+| Industrial CNC machining (turning): spindle speed, drive torque, electrical power | Zenodo 25184961 (machine-signal CSVs only) | CC BY 4.0 | `emco_turning` | 40 |
+| Process and quality data for reamed bores in C45 steel | Zenodo 23216364 | CC BY 4.0 | `reamed_bores` | 400 |
+| Process and condition monitoring of a bearing ring grinder (AB SKF, Luleå University of Technology) | SND, doi:10.5878/331q-3p13 (147 of the TDMS files) | CC BY 4.0 | `skf_grinder` | 400 |
+| Milling dataset QIT-CEMC: end mill in Ti6Al4V | figshare 27323346 (24 of 68 cycles) | CC BY 4.0 | `qit_ti_milling` | 400 |
+| Micro gas turbine (KIT) | RADAR4KIT, doi:10.35097/sljiahifxvfdkmec | CC BY 4.0 | `kit_gas_turbine` | 82 |
+| Centrifugal pump dataset: three 110 kW pumps | Zenodo 18479728 | CC BY 4.0 | `cira_pumps` | 62 |
+| Hydropower turbine friction monitoring: two Kaplan turbines | SND, doi:10.5878/4q73-hp36 | CC BY 4.0 | `kaplan_hydro` | 67 |
+| Motor test bench with induced faults (University of Kassel) | DaKS, doi:10.48662/daks-13 | CC BY 4.0 | `kassel_motor_bench` | 365 |
+| Accelerated degradation of a two-stage planetary gearbox | Zenodo 24981437 (368 of 3,132 records) | CC BY 4.0 | `planetary_gearbox` | 361 |
+| Rotor bar breakage from a fatigue test (University of Cambridge) | Apollo, doi:10.17863/CAM.45157 | CC BY 4.0 | `rotor_bar_fatigue` | 400 |
+| Endurance test of a BLDC aircraft actuator (REPRISE project) | Mendeley, doi:10.17632/m58bdhy2df.2 | CC BY 4.0 | `reprise_actuator` | 400 |
+| Real-road cell-level data of a 13S4P e-bike battery pack | Zenodo 24138446 | CC BY 4.0 | `ebike_pack` | 97 |
+| Reused EV batteries in second-life storage (RISE) | Zenodo 17287096 | CC BY 4.0 | `rise_second_life` | 400 |
+| Multi-year field measurements of home storage systems (RWTH Aachen) | Zenodo 12091223 (systems 05, 12, 13, 18 of 21) | CC BY 4.0 | `rwth_home_storage` | 400 |
+| Three-year operational data of an office building (LBNL Building 59) | Dryad, doi:10.7941/D1N33Q | CC0 1.0 | `lbnl_building59` | 400 |
+
+Notes:
+
+- **Credit.** Fifteen are CC BY 4.0 and need the credit lines in
+  ATTRIBUTIONS.md whenever their cases or results are published; Building 59
+  is CC0 and asks for nothing.
+- **Kassel motor bench.** Its readme also asks that the paper by Botache et
+  al. (ACSOS 2021) be cited; ATTRIBUTIONS.md names it.
+- **Not NASA's.** None of the sixteen is NASA data or a copy of it.
+- **Checked and left out:** MU-TCM face milling (Mondragon,
+  doi:10.48764/3hdp-gf23, CC BY 4.0; the repository was down on
+  2026-12-20), BEV energy dynamics of a Tesla Model Y (KU Leuven,
+  doi:10.48804/8KPDTW, CC BY 4.0; behind a university login), an ammonia
+  screw compressor (Zenodo 24974927; files access-restricted) and the ZTBus
+  trolley buses (licence not confirmed).
+
 ### IND-Eval (stage 12)
 
 IND-Eval as a whole is Apache 2.0 (Cognite). Each source keeps its own
