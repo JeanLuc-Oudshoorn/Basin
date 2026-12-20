@@ -1,6 +1,6 @@
 # Basin-Tiny — Benchmark Results (tiny category, `<= 30M` parameters)
 
-**Date:** 2026-12-17
+**Date:** 2026-12-17; section 2 (operational sensor benchmark) added on 2026-12-20.
 **Model:** Basin-Tiny (`bn_v13_v11a_safeq_head`, checkpoint `champion_v13_v11a_safeq.pt`, 29,617,142 parameters).
 The architecture is described in [BASIN_TINY_ARCHITECTURE.md](../BASIN_TINY_ARCHITECTURE.md).
 **Compared with:** Timestral-28M (`mistralai/Timestral-28M`) and Chronos-3 tiny (`amazon/chronos-3-tiny`), the
@@ -11,7 +11,7 @@ TSFM-1-28M (CelMind, `CelMind/predict-ai-tsfm-1`, revision `tsfm-1-28m-v1`) and 
 
 Basin-Tiny is built for one job: forecasting **sensor measurements of cyber-physical systems** — bearings, milling
 and other machine tools, batteries and power electronics, thermal and fluid processes, structures under fatigue.
-Both benchmarks below consist of exactly that kind of data.
+All the benchmarks below consist of exactly that kind of data.
 
 ## Why NASA's PCoE data is our primary benchmark
 
@@ -41,7 +41,7 @@ it, we used every dataset we could obtain that is long enough to forecast. That 
 - **Too short (1):** Capacitor Electrical Stress-2 (number 14), found on data.nasa.gov, holds only 11 readings per
   capacitor, too few for a forecast.
 - **Not available (5):** PHM08 challenge (7), Trebuchet (9), CNC milling machine (19), anemometer (20) and
-  accelerated battery life testing (21). The repository offers no data download for them.
+  accelerated battery life testing (21). The repository offers no data download for them or the link is dead.
 
 The full list is on the repository page linked above.
 
@@ -61,18 +61,20 @@ The full list is on the repository page linked above.
 - **Bold** marks the best model on a row of a table, among the models of that table. The "Best" column names the
   best model on nMASE.
 
-## Both benchmarks are strictly held out
+## All three test sets are held out from training
 
-Neither the NASA datasets nor the validation sources were trained on. No table from any of them is in Basin-Tiny's
-training data.
+None of the NASA datasets, the operational benchmark's datasets or the validation sources were trained on. No table
+from any of them is in Basin-Tiny's training data.
 
-There is one difference between the two:
+They differ in how they were used:
 
 - **NASA prognostics benchmark — strictly held out.** It was used only to report a result. Before each NASA run,
   the checkpoint and inference setting to be scored were fixed in writing.
+- **Operational sensor benchmark — strictly held out.** It was put together after Basin-Tiny was finished, run
+  once with settings fixed in writing beforehand, and used only to report a result.
 - **Validation set — held out from training, but used for development.** We looked at its scores repeatedly to
   choose between checkpoints, data mixes and inference settings. Its numbers are therefore somewhat optimistic for
-  Basin-Tiny, because they were the ones we steered by. The NASA numbers are the unbiased test.
+  Basin-Tiny, because they were the ones we steered by. The NASA and operational benchmarks are the unbiased tests.
 
 ---
 
@@ -236,7 +238,158 @@ How Basin-Tiny's kernels work and were verified: [BASIN_TINY_FULL_LATENCY.md](BA
 
 ---
 
-## 2. Validation set (14 sources, 3,058 cases)
+## 2. Operational sensor benchmark (16 datasets, 4,330 cases)
+
+A second strictly held-out test, to support the NASA result. NASA remains our primary benchmark. With fourteen
+datasets and 4,985 cases, though, it is a modest sample, so we wanted to check that the result also holds on more
+data, from other laboratories and companies. Ideally that check would use an existing, coherent collection of
+operational datasets, as NASA's is, but we found none. So we assembled one ourselves. That makes this benchmark a
+weaker test than NASA: how the datasets were chosen cannot be checked from the outside, and the reader has to take
+our word for it. How it is built: [src/17_operational_benchmark/README.md](../../src/17_operational_benchmark/README.md);
+a longer report: [OPERATIONAL_BENCHMARK.md](OPERATIONAL_BENCHMARK.md).
+
+**How the datasets were chosen.** We made one final search on 2026-12-17, after Basin-Tiny had finished training
+and had been scored on NASA. It looked for public datasets of sensor measurements of cyber-physical machines. We took
+what we found without first looking at how any model does on it. The only datasets left out were those outside that
+domain, those that could not be downloaded, and those not licensed CC BY 4.0 or CC0. NASA data and anything used in
+Basin's training or validation were excluded. The run settings were written down before the first forecast
+(`results/model/operational_benchmark/PLAN.md`). The benchmark was then run once on all sixteen datasets, and the
+results below are reported as they came out.
+
+The sixteen datasets fall into three groups:
+
+- **Machining (5):** a milling spindle, CNC turning, reaming, a bearing ring grinder, an end mill in titanium.
+- **Motors, pumps, turbines and drives (7):** a micro gas turbine, centrifugal pumps, Kaplan turbines, a motor
+  test bench, a planetary gearbox, an induction motor with a breaking rotor bar, an aircraft actuator.
+- **Batteries and buildings (4):** an e-bike battery pack, second-life battery storage, home storage systems, an
+  office building.
+
+Cases are drawn and scored by the NASA benchmark's own code, unchanged and with the same settings. Every model is
+run exactly as in section 1, with the same covariate handling.
+
+### Overall
+
+**nMASE** (median forecast):
+
+| Model | Parameters | nMASE | Machining (5) | Motors, pumps, turbines, drives (7) | Batteries, buildings (4) | Datasets won (nMASE) |
+|---|---:|---:|---:|---:|---:|---:|
+| **Basin-Tiny** | 29.6M | **0.5573** | **0.6633** | **0.4555** | 0.6378 | 4 of 16 |
+| Timestral-28M | 28M | 0.5757 | 0.6857 | 0.4844 | **0.6257** | **6 of 16** |
+| TSFM-1-28M | 26.9M | 0.5767 | 0.7006 | 0.4629 | 0.6645 | 3 of 16 |
+| Chronos-3 tiny | 25M | 0.5860 | 0.7158 | 0.4830 | 0.6400 | 1 of 16 |
+| Simons-25M | 25.1M | 0.5921 | 0.6896 | 0.4963 | 0.6665 | 2 of 16 |
+| AutoTheta | – | 0.8818 | 0.9002 | 0.8705 | 0.8790 | 0 of 16 |
+| Holt-Winters | – | 0.9187 | 1.0228 | 0.9332 | 0.7817 | 0 of 16 |
+
+**nCRPS** (10%–90% quantiles):
+
+| Model | Parameters | nCRPS |
+|---|---:|---:|
+| **Basin-Tiny** | 29.6M | **0.4803** |
+| Timestral-28M | 28M | 0.4927 |
+| TSFM-1-28M | 26.9M | 0.4954 |
+| Simons-25M | 25.1M | 0.5079 |
+| Chronos-3 tiny | 25M | 0.5084 |
+| Holt-Winters | – | 0.8462 |
+| AutoTheta | – | 0.8953 |
+
+Basin-Tiny has the best overall nMASE and nCRPS of the seven models. Its nMASE is 3.2% lower than Timestral-28M's,
+3.4% lower than TSFM-1-28M's, 4.9% lower than Chronos-3 tiny's and 5.9% lower than Simons-25M's; its nCRPS is 2.5%,
+3.0%, 5.5% and 5.4% lower. It leads on machining and on motors, pumps, turbines and drives. Timestral-28M leads on
+batteries and buildings, where Basin-Tiny is second (nMASE 1.9% behind). Both classical models beat the naive
+forecast here, but are far behind every pretrained model.
+
+**In line with NASA.** The two held-out benchmarks were built from entirely different data and agree:
+
+| Benchmark | Basin-Tiny nMASE | Next best nMASE | Lead | Basin-Tiny nCRPS | Next best nCRPS | Lead |
+|---|---:|---|---:|---:|---|---:|
+| NASA prognostics (14 datasets) | 0.7449 | Timestral-28M 0.7600 | 2.0% | 0.6672 | Chronos-3 tiny 0.6720 | 0.7% |
+| Operational sensors (16 datasets) | 0.5573 | Timestral-28M 0.5757 | 3.2% | 0.4803 | Timestral-28M 0.4927 | 2.5% |
+
+On both benchmarks, Basin-Tiny is first on nMASE and on nCRPS, the four published models follow within a few
+percent, and the classical models are far behind.
+
+**What a 3.2% lower nMASE means.** nMASE compares a model with the naive forecast. It does not say how low the error
+could possibly go. Part of every sensor's movement is noise that no model can forecast, so on these datasets the best
+achievable nMASE lies somewhere above zero, perhaps well above it. The closer the models get to that floor, the more a
+few percent mean. Suppose, for illustration, that the floor were 0.50: Basin-Tiny would then be 0.057 above it and
+Timestral-28M 0.076, so Basin-Tiny would have a quarter less avoidable error. We do not know for these datasets where
+the floor of irreducible error is.
+
+### Per dataset
+
+**nMASE:**
+
+| Group | Dataset | Cases | Basin-Tiny | Timestral-28M | Chronos-3 tiny | TSFM-1-28M | Simons-25M | Holt-Winters | AutoTheta | Best |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Machining | sanji_spindle | 56 | **0.9855** | 1.0070 | 1.0779 | 1.0642 | 1.0242 | 1.0221 | 1.1495 | Basin-Tiny |
+| Machining | emco_turning | 40 | 0.7593 | **0.7532** | 0.7604 | 0.7884 | 0.7648 | 0.8449 | 0.9141 | Timestral-28M |
+| Machining | reamed_bores | 400 | **0.4872** | 0.4946 | 0.5197 | 0.4949 | 0.5150 | 0.9231 | 0.7578 | Basin-Tiny |
+| Machining | skf_grinder | 400 | **0.4998** | 0.5631 | 0.6358 | 0.5649 | 0.5346 | 1.2228 | 0.7913 | Basin-Tiny |
+| Machining | qit_ti_milling | 400 | 0.7049 | 0.7180 | **0.6940** | 0.7195 | 0.7229 | 1.1482 | 0.9379 | Chronos-3 tiny |
+| Motors | kit_gas_turbine | 82 | 0.4314 | 0.4024 | 0.4399 | 0.4476 | **0.4010** | 0.6339 | 0.9265 | Simons-25M |
+| Motors | cira_pumps | 62 | 0.7929 | 0.8283 | 0.7720 | **0.7679** | 0.8307 | 0.8499 | 0.8993 | TSFM-1-28M |
+| Motors | kaplan_hydro | 67 | 0.9715 | 1.0042 | 0.9822 | **0.9646** | 1.0002 | 1.0174 | 1.0700 | TSFM-1-28M |
+| Motors | kassel_motor_bench | 365 | 0.9748 | **0.9745** | 0.9748 | 0.9775 | 0.9820 | 1.0053 | 1.0083 | Timestral-28M |
+| Motors | planetary_gearbox | 361 | 0.6504 | 0.6494 | 0.6618 | 0.6625 | **0.6474** | 0.8946 | 0.8973 | Simons-25M |
+| Motors | rotor_bar_fatigue | 400 | **0.0370** | 0.0595 | 0.0569 | 0.0435 | 0.0690 | 0.9092 | 0.4676 | Basin-Tiny |
+| Motors | reprise_actuator | 400 | 0.5217 | 0.4962 | 0.5014 | **0.4875** | 0.5077 | 1.3754 | 1.0046 | TSFM-1-28M |
+| Batteries, buildings | ebike_pack | 97 | 0.3787 | **0.3724** | 0.3826 | 0.3959 | 0.4188 | 0.5968 | 0.6262 | Timestral-28M |
+| Batteries, buildings | rise_second_life | 400 | 0.8632 | **0.8596** | 0.8936 | 0.9317 | 0.9478 | 1.0460 | 1.0196 | Timestral-28M |
+| Batteries, buildings | rwth_home_storage | 400 | 0.6649 | **0.6470** | 0.6572 | 0.6765 | 0.6692 | 0.7216 | 0.9886 | Timestral-28M |
+| Batteries, buildings | lbnl_building59 | 400 | 0.7615 | **0.7401** | 0.7466 | 0.7816 | 0.7431 | 0.8288 | 0.9458 | Timestral-28M |
+| | **Overall (geometric mean)** | **4,330** | **0.5573** | 0.5757 | 0.5860 | 0.5767 | 0.5921 | 0.9187 | 0.8818 | **Basin-Tiny** |
+
+**nCRPS:**
+
+| Group | Dataset | Cases | Basin-Tiny | Timestral-28M | Chronos-3 tiny | TSFM-1-28M | Simons-25M | Holt-Winters | AutoTheta | Best |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Machining | sanji_spindle | 56 | 0.9495 | **0.9362** | 0.9946 | 0.9910 | 0.9421 | 1.0976 | 1.1083 | Timestral-28M |
+| Machining | emco_turning | 40 | 0.6928 | **0.6672** | 0.6758 | 0.6972 | 0.6828 | 0.9875 | 1.1685 | Timestral-28M |
+| Machining | reamed_bores | 400 | 0.4133 | **0.4052** | 0.4275 | 0.4091 | 0.4224 | 0.8466 | 1.0706 | Timestral-28M |
+| Machining | skf_grinder | 400 | **0.4120** | 0.4446 | 0.5060 | 0.4642 | 0.4366 | 1.0238 | 0.7316 | Basin-Tiny |
+| Machining | qit_ti_milling | 400 | 0.5825 | 0.5809 | **0.5623** | 0.5928 | 0.5709 | 1.0538 | 0.9494 | Chronos-3 tiny |
+| Motors | kit_gas_turbine | 82 | 0.3472 | **0.3209** | 0.3448 | 0.3420 | 0.3238 | 0.5315 | 0.7402 | Timestral-28M |
+| Motors | cira_pumps | 62 | 0.6753 | 0.7000 | 0.6913 | **0.6506** | 0.6857 | 0.7247 | 0.7593 | TSFM-1-28M |
+| Motors | kaplan_hydro | 67 | 0.9089 | 0.9088 | **0.8890** | 0.8910 | 0.9012 | 1.0826 | 1.0723 | Chronos-3 tiny |
+| Motors | kassel_motor_bench | 365 | 0.9518 | **0.9505** | 0.9519 | 0.9549 | 0.9563 | 0.9980 | 0.9800 | Timestral-28M |
+| Motors | planetary_gearbox | 361 | **0.5227** | 0.5251 | 0.5358 | 0.5349 | 0.5247 | 0.8182 | 0.7985 | Basin-Tiny |
+| Motors | rotor_bar_fatigue | 400 | **0.0299** | 0.0530 | 0.0521 | 0.0379 | 0.0682 | 0.7336 | 0.9872 | Basin-Tiny |
+| Motors | reprise_actuator | 400 | 0.4407 | 0.4304 | **0.4281** | 0.4307 | 0.4308 | 1.2436 | 0.9404 | Chronos-3 tiny |
+| Batteries, buildings | ebike_pack | 97 | 0.3218 | **0.3011** | 0.3589 | 0.3150 | 0.3424 | 0.5000 | 0.5457 | Timestral-28M |
+| Batteries, buildings | rise_second_life | 400 | **0.7889** | 0.8022 | 0.8110 | 0.8673 | 0.8471 | 0.9596 | 0.9609 | Basin-Tiny |
+| Batteries, buildings | rwth_home_storage | 400 | 0.5623 | **0.5457** | 0.5547 | 0.5811 | 0.5640 | 0.6661 | 0.9237 | Timestral-28M |
+| Batteries, buildings | lbnl_building59 | 400 | 0.6167 | 0.6014 | 0.6260 | 0.6453 | **0.5995** | 0.7034 | 0.8349 | Simons-25M |
+| | **Overall (geometric mean)** | **4,330** | **0.4803** | 0.4927 | 0.5084 | 0.4954 | 0.5079 | 0.8462 | 0.8953 | **Basin-Tiny** |
+
+Where Basin-Tiny leads: skf_grinder (6.5% below Simons-25M and 11% below Timestral-28M, and best on nCRPS as well),
+rotor_bar_fatigue (15% below TSFM-1-28M), sanji_spindle (2.1%) and reamed_bores (1.5%).
+
+Where it trails: on the four battery and building datasets, Timestral-28M has the best median forecast and Basin-Tiny
+is 0.4% to 2.9% behind it. It is also 7% behind TSFM-1-28M on reprise_actuator, and 7–8% behind Simons-25M and
+Timestral-28M on kit_gas_turbine. On kassel_motor_bench, kaplan_hydro and sanji_spindle, every model stays close to
+the naive forecast (0.96 to 1.08).
+
+### Median time of one forecast
+
+| Model | Runs on | Precision | Median time of one forecast |
+|---|---|---|---:|
+| Basin-Tiny (plain PyTorch) | GPU | bf16 | 20.4 ms |
+| Timestral-28M | GPU | float32 | 31.7 ms |
+| Chronos-3 tiny | GPU | float32 | 31.9 ms |
+| TSFM-1-28M | GPU | float32 | 54.2 ms |
+| **Simons-25M** | GPU | float32 | **13.8 ms** |
+| Holt-Winters | CPU, one process | float64 | 33.3 ms |
+| AutoTheta | CPU, one process | float64 | 20.7 ms |
+
+The same machine and method as in section 1 (RTX 5070, torch 2.12, one case per call, batch size 1). The timings
+are in line with NASA. Basin-Tiny's plain-PyTorch version is again 36% faster than Timestral-28M and Chronos-3 tiny
+(37% on NASA). Simons-25M is again the fastest model, and TSFM-1-28M the slowest. The released Basin-Tiny with its
+custom kernels was not timed on this benchmark; on NASA it takes 1.39 ms.
+
+---
+
+## 3. Validation set (14 sources, 3,058 cases)
 
 Fourteen public, permissively licensed recordings (CC BY 4.0) that Basin-Tiny never trained on. Cases are drawn the
 same way as NASA cases: history lengths from 64 to 2,048 points, a 112-point forecast, up to five covariates,
@@ -359,18 +512,26 @@ against 0.031 for Timestral-28M), although its median forecast is the best.
 
 ---
 
-## 3. What this means
+## 4. What this means
 
 - On data of the kind Basin is built for (validation Group A), Basin-Tiny is clearly the best of the seven
   models: 9–21% lower median-forecast error than the four published `<= 30M` models and best on 4 of 8 sources.
 - On the strictly held-out NASA benchmark, Basin-Tiny has the best overall nMASE and nCRPS of all seven models
   (the four published `<= 30M` models, Holt-Winters and AutoTheta) and wins the most datasets on nMASE (6 of 14;
   Chronos-3 tiny 5).
+- The second strictly held-out benchmark supports this on more data. It holds sixteen operational datasets, gathered
+  in one search after training and run once. Basin-Tiny is again first on both scores: its nMASE is 3.2% lower and
+  its nCRPS 2.5% lower than those of the next model, Timestral-28M. Timestral-28M is the stronger model on batteries
+  and buildings.
+- On both held-out benchmarks, Basin-Tiny's lead over the published models is 2–6% on nMASE. On validation Group A
+  it is 9–21%. A larger margin is to be expected on the set that steered development.
+- On both held-out benchmarks, Basin-Tiny's plain-PyTorch version is about 36% faster than Timestral-28M and
+  Chronos-3 tiny.
 - The remaining weakness is the Group B pattern — rough targets that jump together with a covariate at the same
   instant. On validation Group B, Basin-Tiny is level with the published models. On NASA the pattern shows up as
   battery_hirf and mosfet_aging, where Basin-Tiny trails the best model by 3–4%.
 
-## 4. Reproducing
+## 5. Reproducing
 
 | What | Where |
 |---|---|
@@ -382,6 +543,9 @@ against 0.031 for Timestral-28M), although its median forecast is the best.
 | TSFM-1-28M, Simons-25M, Holt-Winters, AutoTheta (forecasts, scores, latency) | `python src/15_basin_tiny/nasa_latency.py --tag new4 --models tsfm1_28m simons_25m holtwinters autotheta`; forecasts and per-case times in `results/basin_next/nasa_latency/new4_*.npz`, scores in `new4_summary.json` |
 | With custom kernels (Basin-Tiny as released, Chronos-3 tiny) | a second WSL environment with torch 2.14.1 and chronos-forecasting 3.0.0: `python src/15_basin_tiny/nasa_latency.py --tag kernels214 --models basin_tiny chronos3_tiny`; under torch 2.12: `--tag kernels212 --models basin_tiny`; results in `results/basin_next/nasa_latency/kernels214_*`, `kernels212_*` |
 | TSFM-1-28M, Simons-25M, Holt-Winters, AutoTheta on the validation set | `python src/15_basin_tiny/nasa_latency.py --tag val4 --cases data/05_benchmarks/val_add_v4 --models tsfm1_28m simons_25m holtwinters autotheta`; forecasts in `results/basin_next/nasa_latency/val4_*.npz`, scores in `val4_summary.json` |
+| Operational benchmark: readers, conversion, case drawing | `src/17_operational_benchmark/` (README there); raw downloads `data/05_benchmarks/OPS/<dataset>/`, tables and cases `data/05_benchmarks/OPS_processed/` |
+| Operational benchmark: settings fixed before the run | `results/model/operational_benchmark/PLAN.md` |
+| Operational benchmark: all seven models (forecasts, scores, latency) | in WSL with `HF_HUB_OFFLINE=1`: `python src/15_basin_tiny/nasa_latency.py --tag ops --cases data/05_benchmarks/OPS_processed --models basin_pytorch timestral_28m chronos3_tiny tsfm1_28m simons_25m holtwinters autotheta`; results in `results/basin_next/nasa_latency/ops_*.npz`, scores in `ops_summary.json` |
 | Validation cases | `data/05_benchmarks/val_add_v4/cases.parquet` (sources and case counts in `sources.json`) |
 | NASA cases | `data/05_benchmarks/NASA_processed` |
 | Scoring | `summarize_nasa()` in `src/15_basin_tiny/eval_nasa.py`; `score()` in `experiments/neon/eval_candidate.py`; audit run `experiments/neon/eval_v10_audit.py` |

@@ -166,9 +166,34 @@ as CUDA graphs) gives the same forecasts, bit for bit, in a median of 1.4 ms;
 Chronos-3 tiny, whose own Triton kernel switches on from torch 2.14, takes
 25.2 ms under the same torch, about 18 times as long.
 
-The results per dataset, the quantile score (nCRPS), a second set of
-held-out sensor data, and how the latency was measured are in the
-[Basin-Tiny benchmark report](docs/benchmark_results/BASIN_TINY_BENCHMARK.md).
+**A second, self-assembled operational benchmark.** With fourteen datasets,
+NASA's collection is a modest sample. To check that the result holds on more
+data, we assembled a second benchmark: sixteen public recordings of
+machining, motors, pumps, turbines, drives, batteries and a building, from
+other laboratories and companies, 4,330 forecasting cases. We gathered them
+in one search after Basin-Tiny had finished training, built the cases with
+the same code as for NASA, and ran the benchmark once. Because we assembled
+it ourselves, it supports the NASA benchmark rather than replacing it.
+
+| Model | nMASE, NASA (14 datasets) | nMASE, operational (16 datasets) |
+|---|---:|---:|
+| **Basin-Tiny** | **0.745** | **0.557** |
+| Timestral-28M | 0.760 | 0.576 |
+| Chronos-3 tiny | 0.764 | 0.586 |
+| TSFM-1-28M | 0.775 | 0.577 |
+| Simons-25M | 0.779 | 0.592 |
+| Holt-Winters | 1.029 | 0.919 |
+| AutoTheta | 1.052 | 0.882 |
+
+The two benchmarks agree: Basin-Tiny has the lowest error on both, 3.2%
+below Timestral-28M on the operational benchmark (2.0% on NASA), and it is
+again about 36% faster than Timestral-28M.
+
+The results per dataset, the quantile score (nCRPS), the validation set,
+and how the latency was measured are in the
+[Basin-Tiny benchmark report](docs/benchmark_results/BASIN_TINY_BENCHMARK.md);
+the operational benchmark in full is in
+[OPERATIONAL_BENCHMARK.md](docs/benchmark_results/OPERATIONAL_BENCHMARK.md).
 
 ---
 

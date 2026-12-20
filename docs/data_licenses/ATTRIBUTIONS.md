@@ -799,6 +799,123 @@ licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 Charge-Trapping Fatigue in Gallium Nitride-Driven Robotic Joints". Only the
 calibration waveforms are used, with every 50th point kept.
 
+## Operational sensor benchmark, not trained on
+
+These recordings form the operational sensor benchmark of stage 17
+(`data/05_benchmarks/OPS_processed`; see README.md, "Operational sensor
+benchmark, added on 2026-12-20"). No model is trained on them, so a model
+card does not need these lines. They are needed when the benchmark's cases
+are published, and they belong in any report that names results on them
+(`docs/benchmark_results/BASIN_TINY_BENCHMARK.md`, section 2, and
+`OPERATIONAL_BENCHMARK.md`). The cases are pieces cut from the recordings,
+some averaged or resampled as the readers in `src/17_operational_benchmark`
+describe; this sentence is the indication of changes.
+
+| Name in the benchmark | Dataset | From | Licence |
+|---|---|---|---|
+| `sanji_spindle` | Spindle vibration and current signals of a CNC vertical machining centre | Zenodo 21608174 | CC BY 4.0 |
+| `emco_turning` | Industrial CNC machining dataset (turning) | Zenodo 25184961 | CC BY 4.0 |
+| `reamed_bores` | Process and quality data for reamed bores in C45 steel | Zenodo 23216364 | CC BY 4.0 |
+| `skf_grinder` | Process and condition monitoring data of a bearing ring grinder | SND, doi:10.5878/331q-3p13 | CC BY 4.0 |
+| `qit_ti_milling` | Milling dataset (QIT-CEMC) | figshare 27323346 | CC BY 4.0 |
+| `kit_gas_turbine` | Micro gas turbine experiments (KIT) | RADAR4KIT, doi:10.35097/sljiahifxvfdkmec | CC BY 4.0 |
+| `cira_pumps` | Centrifugal pump dataset | Zenodo 18479728 | CC BY 4.0 |
+| `kaplan_hydro` | Hydropower turbine friction monitoring | SND, doi:10.5878/4q73-hp36 | CC BY 4.0 |
+| `kassel_motor_bench` | Monitoring of a motor test bench (University of Kassel) | DaKS, doi:10.48662/daks-13 | CC BY 4.0 |
+| `planetary_gearbox` | Accelerated degradation of a two-stage planetary gearbox | Zenodo 24981437 | CC BY 4.0 |
+| `rotor_bar_fatigue` | Rotor bar breakage from a fatigue test (University of Cambridge) | Apollo, doi:10.17863/CAM.45157 | CC BY 4.0 |
+| `reprise_actuator` | Endurance of a BLDC motor for aerospace (REPRISE project) | Mendeley, doi:10.17632/m58bdhy2df.2 | CC BY 4.0 |
+| `ebike_pack` | Real-road cell-level data of a 13S4P e-bike battery pack | Zenodo 24138446 | CC BY 4.0 |
+| `rise_second_life` | Reused batteries in new applications (RISE) | Zenodo 17287096 | CC BY 4.0 |
+| `rwth_home_storage` | Multi-year field measurements of home storage systems | Zenodo 12091223 | CC BY 4.0 |
+| `lbnl_building59` | Three-year operational data of an office building (LBNL Building 59) | Dryad, doi:10.7941/D1N33Q | CC0 1.0 |
+
+**Spindle Vibration and Current signals collected from CNC VMC using Low
+Cost DAQ.** Rizwan, M. (2026). Zenodo.
+<https://doi.org/10.5281/zenodo.21608174>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Industrial CNC Machining Dataset with Audio Recordings, Spindle Speed,
+Drive Torque, Electrical Power, and Part Geometry.** Kajmakovic, A. and
+Werner, J. (2026). Zenodo. <https://doi.org/10.5281/zenodo.25184961>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The audio recordings are not used.
+
+**Process and Quality Data for Reamed Bores in C45 Steel** (version 1).
+Müller, B., Unsin, S. and Schirmeier, F. (2026). Zenodo.
+<https://doi.org/10.5281/zenodo.23216364>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Dataset Concerning the Process Monitoring and Condition Monitoring Data of
+a Bearing Ring Grinder** (version 2). Ahmer, M., AB SKF and Luleå University
+of Technology (2023). Swedish National Data Service (SND).
+<https://doi.org/10.5878/331q-3p13>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Milling dataset (QIT-CEMC).** Wang, W. (2024). figshare.
+<https://doi.org/10.6084/m9.figshare.27323346>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Experimental Data for the Paper "Knowledge-Guided Learning of Temporal
+Dynamics and its Application to Gas Turbines".** Bielski, P. and Kottonau,
+D. (2024). Karlsruhe Institute of Technology, RADAR4KIT.
+<https://doi.org/10.35097/sljiahifxvfdkmec>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Centrifugal Pump Dataset.** Martone, A. and Zazzaro, G. (2026). Zenodo.
+<https://doi.org/10.5281/zenodo.18479728>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Hydropower Turbine Friction Monitoring Dataset** (version 1). Sandström,
+L.-J., Berglund, K., Marklund, P. and Simmons, G.F. (2025). Swedish National
+Data Service (SND). <https://doi.org/10.5878/4q73-hp36>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Multivariate Heterogeneous Time Series Data for Machine-Learning-Supported
+Monitoring of a Motor Test Bench.** Botache, D. (2022). Universität Kassel,
+DaKS. <https://doi.org/10.48662/daks-13>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The readme also
+asks for the paper: Botache, D. et al., ACSOS 2021,
+<https://doi.org/10.1109/ACSOS52086.2021.00031>.
+
+**Accelerated Degradation Vibration Dataset of a Two-Stage Planetary Gearbox
+Under Variable Speed and Torque Conditions.** Ismail, H. and Gardner, M.
+(2026). Zenodo. <https://doi.org/10.5281/zenodo.24981437>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Rotor bar breakage data obtained from fatigue test.** Climente Alarcón, V.
+and Riera-Guasp, M. (2019). Apollo, University of Cambridge.
+<https://doi.org/10.17863/CAM.45157>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Data for: First endurance activity of a Brushless DC motor for aerospace
+applications – REPRISE project.** Mazzoleni, M. et al. (2019). Mendeley
+Data, version 2. <https://doi.org/10.17632/m58bdhy2df.2>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Real-road cell-level dataset of a 13S4P e-bike battery pack.** Nour, J.
+(2026). Zenodo. <https://doi.org/10.5281/zenodo.24138446>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Data-driven State-of-Health prediction for reused batteries in new
+applications.** Fast, L., Scott, E., Casanova, C. and MoradiKouchi, A.
+(2025). RISE Research Institutes of Sweden, Zenodo.
+<https://doi.org/10.5281/zenodo.17287096>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Data for: Multi-year field measurements of home storage systems and their
+use in capacity estimation.** Figgener, J., Haberschusz, D., Wessels, O.,
+Kairies, K.-P., Bors, J., van Ouwerkerk, J. and Sauer, D.U. (2024). Zenodo.
+<https://doi.org/10.5281/zenodo.12091223>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Four of the 21
+systems are used.
+
+**A three-year building operational performance dataset for informing
+energy efficiency.** Hong, T., Luo, N., Blum, D. and Wang, Z. (2022). Dryad.
+<https://doi.org/10.7941/D1N33Q>. Public domain
+([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)); no credit is
+required, a citation is polite.
+
 ## Not used unless asked for
 
 These sources are on disk and can be read, but are left out of a collection

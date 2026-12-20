@@ -44,6 +44,14 @@ real data:
   SNS converter pulses checked beside them. BasinNext also leaves out the
   eight sources of its validation set `val_add_v2` (see "BasinNext"
   below); the collections of the original Basin do contain them.
+- **The operational sensor benchmark** (stage 17, added 2026-12-20; see
+  README.md, "Operational sensor benchmark"): `sanji_spindle`,
+  `emco_turning`, `reamed_bores`, `skf_grinder`, `qit_ti_milling`,
+  `kit_gas_turbine`, `cira_pumps`, `kaplan_hydro`, `kassel_motor_bench`,
+  `planetary_gearbox`, `rotor_bar_fatigue`, `reprise_actuator`,
+  `ebike_pack`, `rise_second_life`, `rwth_home_storage` and
+  `lbnl_building59`. They were found after Basin-Tiny's training and must
+  stay out of every training collection and validation set.
 
 Three things that were benchmarks are training data now, so results on them
 no longer say anything about unseen data once the model is annealed: the
