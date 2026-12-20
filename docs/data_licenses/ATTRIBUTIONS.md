@@ -124,6 +124,68 @@ follow below, under the dataset's title. Simulated datasets are marked in
 | `sic_traction_converter` | 3.3 kV SiC MOSFET traction converter test rig | Zenodo 20395811 | CC BY 4.0 | `real_add_v3` | 32 |
 | `water_tank_waves` | Guided waves through a water tank, 2012-2020 | Zenodo 18879904 | CC BY 4.0 | `real_add_v3` | 190 |
 | `zema_cylinder` | Electromechanical cylinder on the ZeMA test bed | Zenodo 5185953 | CC BY 4.0 | `real_add_v3` | 110 |
+| `morrow_lfp_prismatic` | 100 Ah LFP prismatic cells in development, 110 cells (Morrow) | Zenodo 24261116 | CC BY 4.0 | `real_add_v4_batteries` | 687 |
+| `calb_nmc_prismatic` | CALB 58 Ah NMC prismatic cells, ageing and characterisation (NEXTBMS) | Zenodo 25019208 | CC BY 4.0 | `real_add_v4_batteries` | 798 |
+| `lfp_dod_cycling` | 40 Ah Lishen and 280 Ah CATL/EVE LFP cells at several depths of discharge | Zenodo 14576042 | CC BY 4.0 | `real_add_v4_batteries` | 686 |
+| `lg_m50t_drive_cycles` | LG M50T 21700 cells, drive-cycle ageing (Imperial College) | Zenodo 10637534 | CC BY 4.0 | `real_add_v4_batteries` | 658 |
+| `lg_m50t_rpt` | LG M50T 21700 cells, reference tests over ageing (Imperial College) | Zenodo 7235858 | CC BY 4.0 | `real_add_v4_batteries` | 690 |
+| `parallel_packs_thermal` | Parallel-connected packs under thermal gradients (Imperial College) | Zenodo 10207731 | CC BY 4.0 | `real_add_v4_batteries` | 708 |
+| `wmg_calendar_lgm50` | LG M50 cells stored under 39 conditions, reference tests (WMG) | Zenodo 14577286 | CC BY 4.0 | `real_add_v4_batteries` | 888 |
+| `retired_lfp_pulses` | Retired LFP cells, pulse tests | Zenodo 25284388 | CC BY 4.0 | `real_add_v4_batteries` | 558 |
+| `lijing_pulses` | LMO and NMC cells, pulse tests (TBSI-Lijing) | Zenodo 13360631 | CC BY 4.0 | `real_add_v4_batteries` | 734 |
+| `nmc_cylindrical_9` | Nine NMC cylindrical cells of different designs, cycling | Zenodo 16538328 | CC BY 4.0 | `real_add_v4_batteries` | 649 |
+| `sunwoda_cells` | Sunwoda cells, cycling (TBSI) | Zenodo 10715209 | CC BY 4.0 | `real_add_v4_batteries` | 765 |
+| `birmingham_lfp_crate` | LFP 18650 cells aged at different C-rates (Birmingham) | Zenodo 22286450 | CC BY 4.0 | `real_add_v4_batteries` | 724 |
+| `empa_aurora_coin` | 199 NMC and LFP coin cells built by a robot (Empa) | Zenodo 15481956 | CC BY 4.0 | `real_add_v4_batteries` | 793 |
+| `cambridge_uneven_coin` | 88 coin cells under uneven, randomised usage (Cambridge) | Zenodo 6645536 | CC BY 4.0 | `real_add_v4_batteries` | 526 |
+| `che_random_discharge` | Second-life cells under random discharge | Zenodo 14622369 | CC BY 4.0 | `real_add_v4_batteries` | 387 |
+| `cambridge_capacity_cells` | Lithium-ion cells cycled with impedance check-ups (Cambridge) | Zenodo 3633835 | CC BY 4.0 | `real_add_v4_batteries` | 392 |
+| `duracell_alkaline` | Duracell AAA alkaline cells discharged | Zenodo 20802274 | CC BY 4.0 | `real_add_v4_batteries` | 163 |
+| `melasta_lco_pouch` | Melasta LCO pouch cells, power availability tests | Zenodo 17334615 | CC BY 4.0 | `real_add_v4_batteries` | 347 |
+| `naion_formation_coin` | Sodium-ion coin cells, formation and cycling | Zenodo 7981011 | CC BY 4.0 | `real_add_v4_batteries` | 462 |
+| `sodium_ion_dynamic` | Sodium-ion cells, drive-cycle and pulse tests (HiNa, Transimage) | Zenodo 13836819 | CC BY 4.0 | `real_add_v4_batteries` | 536 |
+| `naion_cold_18650` | Sodium-ion and lithium-ion 18650 cells discharged in the cold | Zenodo 17349276 | CC BY 4.0 | `real_add_v4_batteries` | 862 |
+| `naion_starter_pack` | Sodium-ion 12 V starter pack, cold-start pulses | Zenodo 17459188 | CC BY 4.0 | `real_add_v4_batteries` | 198 |
+| `zebra_cells` | Sodium-metal chloride (ZEBRA) cells | Zenodo 18258593 | CC BY 4.0 | `real_add_v4_batteries` | 327 |
+| `zebra_modules` | Sodium-metal chloride (ZEBRA) modules | Zenodo 18258593, Zenodo 18743065 | CC BY 4.0 | `real_add_v4_batteries` | 813 |
+| `opzs_lead_acid` | 1200 Ah OPzS lead-acid battery bank | Zenodo 17252822 | CC BY 4.0 | `real_add_v4_batteries` | 526 |
+| `zinc_iodine_flow` | Zinc-iodine hybrid flow battery cells | Zenodo 18961879 | CC BY 4.0 | `real_add_v4_batteries` | 231 |
+| `fbg_pouch_cells` | Pouch cells with fibre Bragg grating sensors, WLTP and thermal abuse | Zenodo 15388590 | CC BY 4.0 | `real_add_v4_batteries` | 635 |
+| `active_cooling_cells` | Cells tested with active cooling, eight thermocouples | Zenodo 13808866 | CC BY 4.0 | `real_add_v4_batteries` | 527 |
+| `mcmaster_tesla_2170` | Tesla Model 3 2170 cells, drive cycles at six temperatures (McMaster) | Borealis ZVTR4B | CC BY 4.0 | `real_add_v4_batteries` | 731 |
+| `mcmaster_taycan_e66` | Porsche Taycan LG E66 cell and 12-cell module (McMaster) | Borealis 7JP3NM | CC BY 4.0 | `real_add_v4_batteries` | 639 |
+| `mcmaster_phev_pack_faults` | 72-cell PHEV pack with thermal faults made on purpose (McMaster) | Borealis THZTJC | CC BY 4.0 | `real_add_v4_batteries` | 356 |
+| `kollmeyer_turnigy_graphene` | Turnigy Graphene 5 Ah LiPo cells, drive cycles (McMaster) | Mendeley 4fx8cjprxm | CC BY 4.0 | `real_add_v4_batteries` | 586 |
+| `kollmeyer_samsung_30t` | Samsung 30T 21700 cells, drive cycles (McMaster) | Mendeley 9xyvy2njj3 | CC BY 4.0 | `real_add_v4_batteries` | 387 |
+| `second_life_ev_packs_fr` | Six second-life EV packs in grid frequency regulation (Dalhousie) | Mendeley sbh8pnpnmn | CC BY 4.0 | `real_add_v4_batteries` | 861 |
+| `calb_l148n58a_drive_cycles` | CALB 58 Ah prismatic cells, characterisation and drive cycles | Mendeley ycx459r5c3 | CC BY 4.0 | `real_add_v4_batteries` | 783 |
+| `a123_lfp_dynamic` | A123 LFP cylindrical cell, OCV and dynamic tests | Mendeley p8kf893yv3 | CC BY 4.0 | `real_add_v4_batteries` | 615 |
+| `lifeypo4_wltc_ageing` | LiFeYPO4 cells aged by constant current and WLTC | Mendeley 47v5zdg4tw | CC BY 4.0 | `real_add_v4_batteries` | 668 |
+| `dst_fuds_drive_cycles` | NMC and LFP cells under DST, FUDS, UDDS and US06 cycles | Mendeley rnvb47fp4t | CC BY 4.0 | `real_add_v4_batteries` | 75 |
+| `malaya_18650_cells` | LFP, NCA and NMC 18650 cells, drive cycles and pulses (Malaya) | Mendeley 29kw38kzwj | CC BY 4.0 | `real_add_v4_batteries` | 651 |
+| `cooling_ageing_cells` | Cells aged under different cooling methods | Mendeley p98wcs3g4b | CC BY 4.0 | `real_add_v4_batteries` | 580 |
+| `molicel_p45b_module` | Molicel P45B 1s4p module with coolant and 22 temperatures | Zenodo 18405243 | CC BY 4.0 | `real_add_v4_batteries` | 129 |
+| `lfp_storage_pack_18s` | 18S 280 Ah LFP storage pack, CCCV and drive cycle | Zenodo 20816912 | CC BY 4.0 | `real_add_v4_batteries` | 170 |
+| `parallel_module_soh` | 78 modules of three parallel cells at different states of health | Mendeley ssrgfmb8vw | CC BY 4.0 | `real_add_v4_batteries` | 454 |
+| `stanford_parallel_modules` | Parallel-connected cells, full factorial design of experiments | Mendeley zh58byr53c | CC BY 4.0 | `real_add_v4_batteries` | 713 |
+| `mj1_two_stage_fast_charge` | LG MJ1 cells aged under two-stage fast charging | Mendeley 75dyz5mt6d | CC BY 4.0 | `real_add_v4_batteries` | 536 |
+| `lfp_series_pack_pulses` | LFP two-cell series pack, pulse trains at five temperatures | Zenodo 23372521 | CC BY 4.0 | `real_add_v4_batteries` | 710 |
+| `samsung_30q_knee` | 60 Samsung 30Q cells aged to the knee point | Mendeley zn82y35zr8 | CC BY 4.0 | `real_add_v4_batteries` | 787 |
+| `samsung_20r_fast_charge` | 12 Samsung 20R cells under four fast-charging protocols | Mendeley y328pbyvy4 | CC BY 4.0 | `real_add_v4_batteries` | 657 |
+| `mining_lfp_calendar` | 228 Ah LFP mining cells, early calendar ageing | Mendeley dhr726bk6z | CC BY 4.0 | `real_add_v4_batteries` | 543 |
+| `sodium_ion_low_temp` | Six commercial sodium-ion cells down to -42 °C (RWTH) | Mendeley shn72p2y8t | CC BY 4.0 | `real_add_v4_batteries` | 626 |
+| `grid_bess_racks` | Grid battery storage container, nine racks at cell level | Zenodo 20094787 | CC BY 4.0 | `real_add_v4_batteries` | 842 |
+| `evtol_cells` | eVTOL battery cells under flight mission profiles (Carnegie Mellon) | KiltHub 14226830 | CC BY 4.0 | `real_add_v4_batteries` | 661 |
+| `storage_station_cells` | Energy storage power station, cells in operation | Zenodo 18471156 | CC BY 4.0 | `real_add_v4_batteries` | 731 |
+| `myanmar_pv_bess` | PV-battery systems at two sites in Myanmar, 5 min | Zenodo 24679133 | CC BY 4.0 | `real_add_v4_batteries` | 376 |
+| `opencem_microgrid` | PV and battery microgrid in Shenzhen (OpenCEM) | Zenodo 21436223 | CC BY 4.0 | `real_add_v4_batteries` | 424 |
+| `nextgen_home_batteries` | 100 home batteries, NextGen trial in the ACT | Zenodo 14885589 | CC BY 4.0 | `real_add_v4_batteries` | 699 |
+| `sit_lfp_prismatic` | 50 Ah LFP prismatic cells ageing (SIT) | figshare (SIT) 32101523 | CC BY 4.0 | `real_add_v4_batteries` | 569 |
+| `upc_pack_wltp` | 36-cell pack, CC-CV and WLTP, BMS over CAN | CORA data2395 | CC BY 4.0 | `real_add_v4_batteries` | 831 |
+| `tub_drive_cycles` | LG M50LT cells, 12 drive cycles at 5 temperatures (TU Berlin) | DepositOnce depositonce-21133 | CC BY 4.0 | `real_add_v4_batteries` | 693 |
+| `tub_internal_temperature` | LG M50LT cells with an internal thermocouple (TU Berlin) | DepositOnce depositonce-25110 | CC BY 4.0 | `real_add_v4_batteries` | 519 |
+| `fairdata_random_current` | NMC, NCA and LFP cells under randomised current (Turku) | Fairdata b07462e8 | CC BY 4.0 | `real_add_v4_batteries` | 808 |
+| `tub_lfp_doe` | 15 LFP 18650 cells, design of experiments on ageing (TU Berlin) | DepositOnce depositonce-24800 | CC BY 4.0 | `real_add_v4_batteries` | 532 |
 
 ## Credit required by the licence
 
@@ -700,6 +762,408 @@ VEHICLE Research GmbH (2023). Zenodo, version 1.0.0.
 <https://doi.org/10.5281/zenodo.7896429>. Licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Six of the 116
 cells are used.
+
+The battery datasets of the collection `real_add_v4_batteries`
+(2026-12-20) follow. All are licensed CC BY 4.0.
+
+**Data from the development of 100 Ah LFP-graphite prismatic battery cells.**
+Parmananda, M. and Watremetz, B. (2026). Zenodo, version 1.0.1.
+<https://doi.org/10.5281/zenodo.24261116>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The readme asks
+that the concept DOI <https://doi.org/10.5281/zenodo.20640029> or this
+version's DOI be cited.
+
+**Characterization, ageing and post-mortem dataset of commercial 58Ah
+prismatic NMC cells.** Medina, R., Lodge, A.A., Hoekstra, F., Wilkins, S.,
+Cupid, D., Bekzhanov, A., Dvorak, D., Kapeller, H., Moškon, J., Mele, I. and
+Katrašnik, T. (2026). Zenodo. <https://doi.org/10.5281/zenodo.25019208>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The
+readme asks that the paper of the same title be cited. The teardown data is
+not used.
+
+**Dataset for 'Smart Health Evaluation for Lithium-ion Battery with
+Super-short-segment Charging'.** Li, Q. (2024). Zenodo.
+<https://doi.org/10.5281/zenodo.14576042>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). One cell of 8 of
+the 15 conditions is used.
+
+**Data from: "Lithium-ion battery degradation: comprehensive cycle ageing data
+and analysis for commercial 21700 cells".** Kirkaldy, N., Samieian, M.A.,
+Offer, G., Marinescu, M. and Patel, Y., Imperial College London (2024).
+Zenodo, version 1. <https://doi.org/10.5281/zenodo.10637534>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Paper: *Journal of
+Power Sources* (2024), <https://doi.org/10.1016/j.jpowsour.2024.234185>. Only
+15 raw files of the drive-cycle ageing experiment (Expt 4) are used.
+
+**Data from: "Lithium-ion battery degradation: measuring rapid loss of active
+silicon in silicon-graphite composite electrodes".** Kirkaldy, N., Samieian,
+M.A., Offer, G.J., Marinescu, M. and Patel, Y., Imperial College London
+(2022). Zenodo. <https://doi.org/10.5281/zenodo.7235858>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Paper: *ACS Applied
+Energy Materials* (2022), <https://doi.org/10.1021/acsaem.2c02047>.
+
+**Underlying dataset for battery pack degradation - Understanding aging in
+parallel-connected lithium-ion batteries under thermal gradients.** Naylor
+Marlow, M. and Wu, B., Imperial College London (2023). Zenodo.
+<https://doi.org/10.5281/zenodo.10207731>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). 48 of the pack
+cycling logs are used.
+
+**WMG Calendar Ageing Dataset - LGM50 Commercial Cells (39 Storage
+Conditions).** Kuzhiyil, J.A. and Widanage, W.D., WMG, University of Warwick
+(2024). Zenodo, version 1. <https://doi.org/10.5281/zenodo.14577286>. Licensed
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The record
+asks that Kuzhiyil, J.A. et al., *Applied Energy* (2025),
+<https://doi.org/10.1016/j.apenergy.2024.125221>, be cited. The reference
+tests are used.
+
+**The informativeness of pulse excitation for quantifying capacity loss in
+retired lithium-ion batteries.** Tao, S., Xia, C., Liang, C., Tang, Y., Jiang,
+S., Lee, J., Yu, M., Wang, J., Dong, D. and Mo, H. (2026). Zenodo, version
+1.0.0. <https://doi.org/10.5281/zenodo.25284388>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Part of the
+pulse-test workbooks is used.
+
+**Pulse Voltage Response Generation: TBSI-Lijing Battery Dataset.** Tao, S.
+and Ma, G. (2024). Zenodo. <https://doi.org/10.5281/zenodo.13360631>. Licensed
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The raw
+workbooks of 9 cells of each of 4 cell types are used.
+
+**Data for: Uncovering the Impact of Battery Design Parameters on Health and
+Lifetime Using Short Charging Segments.** Guo, W. (2025). Zenodo.
+<https://doi.org/10.5281/zenodo.16538328>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The readme asks
+that the paper be cited. Only the measured data is used, not the simulated
+(digital twin) part.
+
+**TBSI Sunwoda Battery Dataset.** Tao, S. (2024). Zenodo.
+<https://doi.org/10.5281/zenodo.10715209>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Experimental Dataset for Cycle Ageing of LFP 18650 Lithium-Ion Batteries
+under Different Charge and Discharge C-Rates.** Japar, N.R., Al-Sagheer, Y.
+and Steinberger-Wilckens, R., University of Birmingham (2026). Zenodo, version
+1.0. <https://doi.org/10.5281/zenodo.22286450>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Dataset for publication "Toward an Autonomous Robotic Battery Materials
+Research Platform Powered by Automated Workflow and Ontologized Findable,
+Accessible, Interoperable, and Reusable Data Management".** Svaluto-Ferro, E.,
+Kimbell, G., Kim, Y., Plainpan, N., Kunz, B., Scholz, L., Laeubli, R., Becker,
+M., Reber, D., Kraus, P., Kühnel, R.-S. and Battaglia, C., Empa (2025).
+Zenodo. <https://doi.org/10.5281/zenodo.15481956>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Paper: *Batteries &
+Supercaps* (2025), <https://doi.org/10.1002/batt.202500155>.
+
+**Impedance-based forecasting of battery performance amid uneven usage.**
+Jones, P., Stimming, U. and Lee, A., University of Cambridge (2021). Zenodo,
+version 2. <https://doi.org/10.5281/zenodo.6645536>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Data for: Unlocking Interpretable Prediction of Battery Random Discharge
+Capacity with Domain Adaptative Physics Constraint.** Che, Y. (2025). Zenodo.
+<https://doi.org/10.5281/zenodo.14622369>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The record asks
+that the paper be cited: <https://doi.org/10.1002/aenm.202405506>.
+
+**Identifying degradation patterns of lithium ion batteries from impedance
+spectroscopy using machine learning.** Zhang, Y., Tang, Q., Zhang, Y., Wang,
+J., Stimming, U. and Lee, A.A., University of Cambridge (2020). Zenodo.
+<https://doi.org/10.5281/zenodo.3633835>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The impedance
+spectra are not used.
+
+**Duracell MN2400 (AAA / LR03) alkaline battery cell dataset.** Clark, S. and
+Stokes-Rodriguez, K. (2026). Zenodo.
+<https://doi.org/10.5281/zenodo.20802274>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Dataset: Power Availability in Lithium-Ion Batteries Using Full Factorial
+Design of Experiments.** Schommer, A. and Sciortino, D.D. (2025). Zenodo.
+<https://doi.org/10.5281/zenodo.17334615>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Formation and cycling data for Na-ion batteries from high-throughput
+synthesis, coating, and assembly.** Nuss, L., Merker, L., Zhang, B. and Stein,
+H. (2023). Zenodo, version 1. <https://doi.org/10.5281/zenodo.7981011>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Data for: Accurate state-of-charge estimation for sodium-ion batteries based
+on a low-complexity model with hierarchical learning.** Wang, S., Gao, F.,
+Tian, H., Zhang, Y. and Pan, W. (2024). Zenodo.
+<https://doi.org/10.5281/zenodo.13836819>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Paper: *Journal of
+Energy Storage* (2024), <https://doi.org/10.1016/j.est.2024.112571>.
+
+**Dataset of "Low-Temperature Discharging Performance Comparison of Sodium-Ion
+and Lithium-Ion Cylindrical Batteries".** Knap, V., Kasper, J., Bouzek, K. and
+Paušová, Š. (2025). Zenodo, version 1.
+<https://doi.org/10.5281/zenodo.17349276>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Dataset for Suitability of Sodium-Ion Based Battery Pack as a Cold-Start
+Alternative to a Conventional 12V/15Ah Lead Acid Starter Battery.** Finsterle,
+T., Kasper, J., Paušová, Š. and Bouzek, K. (2025). Zenodo, version 1.
+<https://doi.org/10.5281/zenodo.17459188>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Only the sodium-ion
+pack is used.
+
+**Dataset for publication "Cycling performance of sodium-metal chloride
+battery cells and modules based on iron and zinc".** Nash, W., Svaluto-Ferro,
+E., Zboray, R., Vagliani, F., Basso, D., Turconi, A., Pozzi, A., Battaglia,
+C., Weber, N., Weier, T. and Heinz, M. (2026). Zenodo.
+<https://doi.org/10.5281/zenodo.18258593>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Paper: *Advanced
+Energy Materials* (2026), <https://doi.org/10.1002/aenm.71236>. The CT scans
+are not used.
+
+**Dataset for publication "Comparative performance and partial load cycling of
+sodium-metal chloride battery modules with mixed-metal Fe,Zn and Ni,Fe
+cells".** Svaluto-Ferro, E., Nash, W., Zboray, R., Vagliani, F., Basso, D.,
+Turconi, A., Pozzi, A., Battaglia, C., Weber, N., Weier, T. and Heinz, M.
+(2026). Zenodo. <https://doi.org/10.5281/zenodo.18743065>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Experimental Dataset of Charge and Discharge Patterns in a 1200Ah OpzS
+Battery Bank.** Rocha-Henríquez, F.J., Aguasca Colomo, R. and Méndez, M.
+(2025). Zenodo. <https://doi.org/10.5281/zenodo.17252822>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Dataset for Understanding the degradation process in zinc-iodine hybrid flow
+batteries.** Richtr, P., Mazúr, P., Bouzek, K. and Paušová, Š. (2025). Zenodo.
+<https://doi.org/10.5281/zenodo.18961879>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Referenceless Surface FBG Sensors on Pouch cells - raw data: Calibration
+data, constant current validation, WLTP validation, thermal abuse.**
+Hebenbrock, A., Li, F., Schade, W. and Turek, T. (2025). Zenodo.
+<https://doi.org/10.5281/zenodo.15388590>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Paper:
+*Electrochimica Acta* (2025),
+<https://doi.org/10.1016/j.electacta.2025.146975>.
+
+**Investigation of the influence of active cooling on battery cell testing -
+Measurement Data.** Röder, F., Birner, D., Schweiger, M. and Danzer, M.A.
+(2024). Zenodo. <https://doi.org/10.5281/zenodo.13808866>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Report:
+<https://doi.org/10.5281/zenodo.13772461>.
+
+**Tesla Model 3 2170 Li-ion Cell Dataset and Battery SOC Estimation Blind
+Modeling Tool.** Kollmeyer, P.J., Khanum, F., Naguib, M. and Emadi, A.,
+McMaster University (2023). Borealis, version 3.
+<https://doi.org/10.5683/SP3/ZVTR4B>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Only the open data
+is used, not the tools.
+
+**Fast Charging and Characterization Dataset for Porsche Taycan LG E66 Battery
+Cell and Module.** Uwalaka, L., Yao, Q., Duque, J. and Kollmeyer, P.J.,
+McMaster University (2024). Borealis, version 1.
+<https://doi.org/10.5683/SP3/7JP3NM>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Paper: ITEC 2024,
+<https://doi.org/10.1109/ITEC60657.2024.10599015>.
+
+**Battery Pack with Introduced Faults Dataset - Air Cooled SBLimotive 5Ah.**
+Naguib, M., Kollmeyer, P., Chen, J. and Emadi, A., McMaster University (2025).
+Borealis, version 1. <https://doi.org/10.5683/SP3/THZTJC>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Paper: Naguib, M.
+et al., *Communications Engineering* (2025).
+
+**Turnigy Graphene 5000mAh 65C Li-ion Battery Data.** Kollmeyer, P. and
+Skells, M., McMaster University (2020). Mendeley Data, version 1.
+<https://doi.org/10.17632/4fx8cjprxm.1>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Samsung INR21700 30T 3Ah Li-ion Battery Data.** Kollmeyer, P. and Skells,
+M., McMaster University (2023). Mendeley Data, version 2.
+<https://doi.org/10.17632/9xyvy2njj3.2>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Data for: Repurposed Electric Vehicle Battery Performance in Second-life
+Electricity Grid Frequency Regulation Service.** White, C., Thompson, B. and
+Swan, L., Dalhousie University (2020). Mendeley Data, version 1.
+<https://doi.org/10.17632/sbh8pnpnmn.1>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**A Dataset for Large Prismatic Lithium-Ion Battery Cells (CALB L148N58A):
+Comprehensive Characterization and Real-World Driving Cycles.** Fasolato, S.,
+Blasuttigh, N., Galuppini, G. and Raimondo, D. (2025). Mendeley Data, version
+2. <https://doi.org/10.17632/ycx459r5c3.2>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Only the processed
+data is used.
+
+**Lithium-ion Battery OCV and Dynamic Test Data of a LiFePO4 cylindrical
+cell.** de Souza, A.K. (2021). Mendeley Data, version 1.
+<https://doi.org/10.17632/p8kf893yv3.1>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Comparison of Capacity fade for the constant current and WLTC drive cycle
+discharge modes for commercial LiFeYPO4 cells used in xEV vehicles.** Sadil,
+J. and Kekula, F. (2022). Mendeley Data, version 1.
+<https://doi.org/10.17632/47v5zdg4tw.1>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Battery dagradation dataset (ternary lithium batteries and the LiFePO4
+batteries under single and mixed drive cycle test).** Wang, Q. and Ye, M.
+(2022). Mendeley Data, version 2. <https://doi.org/10.17632/rnvb47fp4t.2>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The
+readme asks that the paper "Deep convolutional neural network based
+closed-loop SOC estimation for lithium-ion batteries in hierarchical
+scenarios" be cited as well.
+
+**Battery Test Data (LiFePO4 18650 Rechargeable Cell 3.3V 1100 mAh, Panasonic
+NCR18650B 3400mAh, Murata VTC6 18650 3000mAh 15A).** Shrivastava, P. and Tey,
+K.S., University of Malaya (2022). Mendeley Data, version 1.
+<https://doi.org/10.17632/29kw38kzwj.1>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The description
+asks that the authors' papers be cited (Shrivastava, P. et al., *Journal of
+Energy Storage* 2022; *IEEE Transactions on Vehicular Technology* 2021).
+
+**Impact of cooling methods on ageing in LIB cells.** Trandem, C. and
+MacDonald, C. (2021). Mendeley Data, version 2.
+<https://doi.org/10.17632/p98wcs3g4b.2>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**P45B 1s4p Battery Module Measurement.** Plzák, M., Berta, Š., Ürge, A. and
+Baťa, M. (2026). Zenodo. <https://doi.org/10.5281/zenodo.18405243>. Licensed
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The readme
+asks for the citation "Electro-Thermal Measurements of a 1s4p Molicel
+INR21700-P45B Battery Module", Zenodo.
+
+**Stationary energy storage battery pack: CCCV and drive cycle data.** Gray,
+R., Tremlett, J., Chappell, E. and Vagg, C. (2026). Zenodo.
+<https://doi.org/10.5281/zenodo.20816912>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Experimental Characterization Data for Battery Modules with
+Parallel-Connected Cells across Diverse Module-Level State of Health and
+Cell-to-Cell Variations.** Zhou, Q., Stephens, D. and Sun, J. (2026). Mendeley
+Data, version 2. <https://doi.org/10.17632/ssrgfmb8vw.2>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The authors ask
+that the data descriptor be cited: arXiv:2604.16769,
+<https://doi.org/10.48550/arXiv.2604.16769>.
+
+**Full factorial design of experiments dataset for parallel-connected
+lithium-ion cells imbalanced performance investigation.** Piombo, G.,
+Fasolato, S., Heymer, R., Hidalgo, M.F., Faraji Niri, M., Raimondo, D.M.,
+Marco, J. and Onori, S. (2024). Mendeley Data, version 2.
+<https://doi.org/10.17632/zh58byr53c.2>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Only the processed
+data is used.
+
+**Aging records and electrode SEM images of LG INR18650 MJ1 cells under
+two-stage fast charging.** Kim, D., Kim, D., Ha, J., Seo, H. and Lee, Y.K.
+(2026). Mendeley Data, version 1. <https://doi.org/10.17632/75dyz5mt6d.1>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The
+SEM images are not used.
+
+**LiFePO4 two-cell series pack: pulsed charge/discharge, relaxation and
+reference tests at five ambient temperatures.** Ruffa, F. and De Capua, C.
+(2026). Zenodo, version 1.0. <https://doi.org/10.5281/zenodo.23372521>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The
+readme asks that the peer-reviewed article be cited as well once it is linked
+on the record. The code is not used.
+
+**Detection of the knee point in lithium-ion battery.** Kim, H., Kim, I., Kim,
+M. and Choi, J.W. (2025). Mendeley Data, version 4.
+<https://doi.org/10.17632/zn82y35zr8.4>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Experimental early-stage ageing dataset of commercial 18650 NMC lithium-ion
+cells subjected to four fast-charging protocols.** Quilici, F.G., Scarpelli,
+C., Cademartori, D., Lagnoni, M., Lutzemberger, G., Carpanese, M.P. and
+Bertei, A. (2026). Mendeley Data, version 3.
+<https://doi.org/10.17632/y328pbyvy4.3>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The readme asks
+that Lagnoni, M. et al., *Advanced Science* (2026),
+<https://doi.org/10.1002/advs.75306>, be cited as well.
+
+**Dataset of multi-dimensional electrical performance for large-capacity
+mining power lithium-ion batteries at early calendar aging under coupled
+temperature and soc conditions.** Feng, J. (2026). Mendeley Data, version 3.
+<https://doi.org/10.17632/dhr726bk6z.3>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Low-Temperature Performance of Six Commercial Layered-Oxide Hard-Carbon
+Sodium-Ion Batteries.** Siebert, C., Schütte, M., Heimes, L., Quade, K. and
+Sauer, D.U., RWTH Aachen University (2026). Mendeley Data, version 1.
+<https://doi.org/10.17632/shn72p2y8t.1>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Dataset for: A Multi-Agent AI Framework for Explainable Battery System
+Maintenance.** Qu, J. (2026). Zenodo.
+<https://doi.org/10.5281/zenodo.20094787>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The record asks
+that Qu, J., Wang, Y., Fu, Y. et al., "A multi-agent AI framework for
+explainable battery system maintenance", *Cell Reports Physical Science* 7(6)
+(2026), be cited as well. Two of the eight months are used.
+
+**eVTOL Battery Dataset.** Bills, A., Viswanathan, V., Sripad, S., Frank, E.,
+Charles, D. and Fredericks, W.L., Carnegie Mellon University (2023). KiltHub,
+version 3. <https://doi.org/10.1184/R1/14226830.v3>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Energy Storage Power Station Lithium-Ion Battery Real-World Operation
+Dataset.** Idea, S. (2026). Zenodo. <https://doi.org/10.5281/zenodo.18471156>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Field Telemetry Dataset for Data-Driven Resilience Assessment and
+Outage-Aware Energy Management of PV-Battery Systems under Contrasting
+Supply-Scarcity Regimes.** Lin, O.Z., Štěpanec, L., Juchelková, D. and Aye,
+H.Y.A. (2026). Zenodo, version 1. <https://doi.org/10.5281/zenodo.24679133>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**OpenCEM: Multimodal photovoltaic and battery microgrid dataset with context
+records and sky imagery.** Bartels, T.S., Wu, R., Lu, X., Chen, Y., Lu, Y.,
+Xia, F., Yang, H., Chen, Y. and Li, T. (2026). Zenodo, version 1.0.0.
+<https://doi.org/10.5281/zenodo.21436223>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The data is
+licensed under CC BY 4.0 (the code, under MIT, is not used). The sky images
+are not used.
+
+**Select data from the NextGen energy storage trial in the ACT, Australia.**
+Sturmberg, B. and Shaw, M., Australian National University (2025). Zenodo.
+<https://doi.org/10.5281/zenodo.14885589>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Described in
+<https://doi.org/10.1145/3307772.3331017>.
+
+**SIT Battery Data (SIT Large-Format LiFePO4 Battery Degradation Dataset, 50
+Ah Prismatic Cells).** Ponnambalam, K., Bala Krishnan, S., Sharma, A., Lee,
+S.S. and Soh, C.B., Singapore Institute of Technology (2026). figshare,
+version 4. <https://doi.org/10.25447/sit.32101523.v4>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Six of the 22 cells
+are used.
+
+**Lithium-ion battery pack cycling dataset with CC-CV charging and
+WLTP/constant discharge profiles.** de la Vega Hernández, J., Ortega Redondo,
+J.A. and Riba Ruiz, J.-R. (2025). CORA.Repositori de Dades de Recerca, version
+3. <https://doi.org/10.34810/data2395>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Lithium-Ion Battery Drive Cycle Dataset.** Yao, J., Technische Universität
+Berlin (2024). DepositOnce. <https://doi.org/10.14279/depositonce-21133>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The
+readme asks that it be cited; related paper: Yao, J. and Kowal, J., *Journal
+of Energy Storage* 107, 114888 (2025),
+<https://doi.org/10.1016/j.est.2024.114888>.
+
+**Lithium-Ion Battery Internal Temperature Dataset.** Yao, J., Droese, D. and
+Kowal, J., Technische Universität Berlin (2026). DepositOnce.
+<https://doi.org/10.14279/depositonce-25110>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**NMC, NCA, and LFP Cells Degradation Under Randomized Current Profiles.**
+Heydarzadeh, M. and Toivola, T., Turku University of Applied Sciences (2024).
+Fairdata (Etsin).
+<https://doi.org/10.23729/b07462e8-9e31-428c-bdd5-deb1890c608b>. Licensed
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Only the raw
+data archive could be downloaded; the record's documentation was not
+available.
+
+**Design of Experiments for Cyclic Aging of LFP 18650 Cells: Impact of
+Charge/Discharge C-Rates, Depth of Discharge, and Temperature on Battery
+Degradation.** Rzepka, F., Technische Universität Berlin (2025). DepositOnce.
+<https://doi.org/10.14279/depositonce-24800>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Credit requested, not required
 

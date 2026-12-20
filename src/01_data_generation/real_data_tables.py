@@ -4986,7 +4986,24 @@ def sources(public=None, ind_eval_folder=None, caster_folder=None):
     }
     for source, prefix in IND_EVAL_TASKS.items():
         available[source] = lambda s=source, p=prefix: ind_eval(ind, s, p)
+    for source, reader in _battery_readers().items():
+        if source in available:
+            raise ValueError(f"Battery source {source!r} is named twice")
+        available[source] = lambda r=reader: r(public)
     return available
+
+
+def _battery_readers():
+    """The battery sources added on 2026-12-20 (collection real_add_v4_batteries).
+
+    They live in `real_battery_sources.py` and its modules, next to this file.
+    """
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    from real_battery_sources import READERS
+
+    return READERS
 
 
 def pieces(rows):
@@ -5099,14 +5116,19 @@ def build(
     readers=None,
     progress=print,
     max_covariates=MAX_COVARIATES,
+    max_tables_per_source=None,
 ):
     """Write the collection `name` from the chosen sources (all by default).
 
     A table gets at most `max_covariates` covariates; collections built before
-    2026-12-13 used `MAX_COVARIATES`.
+    2026-12-13 used `MAX_COVARIATES`. With `max_tables_per_source`, a source
+    stops after that many tables (a safety limit: the readers spread their
+    pieces so that they stay below it; collections before 2026-12-20 had none).
     """
     if not 0 <= max_covariates <= MAX_COVARIATES:
         raise ValueError(f"max_covariates must be 0 to {MAX_COVARIATES}")
+    if max_tables_per_source is not None and max_tables_per_source < 1:
+        raise ValueError("max_tables_per_source must be at least 1")
     directory = collection_directory(name)
     readers = readers or sources()
     chosen = list(chosen or readers)
@@ -5117,16 +5139,27 @@ def build(
     tables_directory = directory / "tables"
     tables_directory.mkdir()
     started = perf_counter()
-    records, seen, repeated = [], set(), 0
+    records, seen, repeated, capped = [], set(), 0, []
     for source in chosen:
         count = stretches = 0
         for stretch in readers[source]():
+            if source in capped:
+                break
             stretches += 1
             key = zlib.crc32(f"{source}/{stretch.name}".encode())
             for piece, (start, stop) in enumerate(pieces(len(stretch.values))):
+                if source in capped:
+                    break
                 values = stretch.values[start:stop]
                 rng = np.random.default_rng([seed, key, piece])
                 for outcome, covariates in deal(stretch, values, rng, max_covariates):
+                    if (
+                        max_tables_per_source is not None
+                        and count >= max_tables_per_source
+                    ):
+                        if source not in capped:
+                            capped.append(source)
+                        break
                     frame = table_frame(values, outcome, covariates)
                     mark = hashlib.sha256(
                         np.ascontiguousarray(frame.iloc[:, 1:].to_numpy()).tobytes()
@@ -5171,6 +5204,8 @@ def build(
         "name": name,
         "seed": seed,
         "max_covariates": max_covariates,
+        "max_tables_per_source": max_tables_per_source,
+        "sources_stopped_at_the_limit": capped,
         "sources": chosen,
         "tables": len(frame),
         "tables_by_source": frame.source.value_counts().to_dict(),
@@ -5206,6 +5241,12 @@ def main():
         help=f"most covariates in a table (default {MAX_COVARIATES})",
     )
     parser.add_argument(
+        "--max-tables-per-source",
+        type=int,
+        default=None,
+        help="stop a source after this many tables (default: no limit)",
+    )
+    parser.add_argument(
         "--restricted-licences",
         action="store_true",
         help="also use the sources under a share-alike or no-derivatives "
@@ -5216,7 +5257,11 @@ def main():
     if chosen is None and not args.restricted_licences:
         chosen = [name for name in sources() if name not in RESTRICTED_LICENCES]
     summary = build(
-        args.name, chosen, seed=args.seed, max_covariates=args.max_covariates
+        args.name,
+        chosen,
+        seed=args.seed,
+        max_covariates=args.max_covariates,
+        max_tables_per_source=args.max_tables_per_source,
     )
     print(json.dumps(summary, indent=2))
     print(f"Collection: {collection_directory(args.name)}")

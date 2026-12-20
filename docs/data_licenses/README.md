@@ -747,6 +747,138 @@ Notes:
   DataPort (login, no licence shown). Nothing openly licensed was found
   for electrolytic capacitor or transistor ageing outside NASA's own data.
 
+### Battery datasets, added on 2026-12-20 (collection `real_add_v4_batteries`)
+
+Basin-Tiny trailed Timestral-28M on batteries, both on NASA and on the
+operational sensor benchmark, so the user asked for more battery
+recordings for the training data of the coming larger models. A search of
+2026-12-20 (record metadata only) found about 60 openly licensed battery
+records that are not yet used. The user's rules for this batch: take every
+record under 10 GB whole and a spread-out part of larger ones; at most
+1,000 tables per source (new build option `--max-tables-per-source`);
+randomised-current tests of other laboratories are allowed (only NASA's
+own data and copies of it are excluded); delete the raw downloads after
+the build. 62 records were built into 62 sources; the batteries now far
+outnumber the other kinds of real data, which the user accepted.
+
+The collection: `data/01_real_tables/real_add_v4_batteries`, 36,212
+tables, 64.5 million rows, at most five covariates per table, built
+2026-12-20 in 28 minutes. No source reached the 1,000-table limit; 17
+identical tables were left out. The readers are in
+`src/01_data_generation/real_battery_a.py` to `real_battery_f.py`, merged
+in `real_battery_sources.py`; each reader's docstring says what was read
+and how the pieces were spread over cells, conditions and life.
+
+Licences were read from each record's own metadata (Zenodo API, DataCite
+`rightsList`, the Mendeley public API, the Dataverse and figshare APIs,
+the DepositOnce page) on 2026-12-20, and every readme, licence or text file
+that came with a download was searched for licence text and for "NASA".
+All 62 records are CC BY 4.0; none of the files contradicts its record.
+Downloads were checked against the repository's checksums where it gives
+them. No code that came with a download was run, and no pickle was read.
+
+| Dataset | Where from (what was fetched) | Source name | Tables |
+|---|---|---|---:|
+| 100 Ah LFP prismatic cells in development, 110 cells (Morrow) | Zenodo 24261116 | `morrow_lfp_prismatic` | 687 |
+| CALB 58 Ah NMC prismatic cells, ageing and characterisation (NEXTBMS) | Zenodo 25019208; ageing and characterisation archives | `calb_nmc_prismatic` | 798 |
+| 40 Ah Lishen and 280 Ah CATL/EVE LFP cells at several depths of discharge | Zenodo 14576042; one cell of 8 of the 15 conditions | `lfp_dod_cycling` | 686 |
+| LG M50T 21700 cells, drive-cycle ageing (Imperial College) | Zenodo 10637534; 15 raw files of experiment 4 | `lg_m50t_drive_cycles` | 658 |
+| LG M50T 21700 cells, reference tests over ageing (Imperial College) | Zenodo 7235858 | `lg_m50t_rpt` | 690 |
+| Parallel-connected packs under thermal gradients (Imperial College) | Zenodo 10207731; 48 of the pack cycling logs | `parallel_packs_thermal` | 708 |
+| LG M50 cells stored under 39 conditions, reference tests (WMG) | Zenodo 14577286; 277 reference-test files | `wmg_calendar_lgm50` | 888 |
+| Retired LFP cells, pulse tests | Zenodo 25284388; part of the pulse workbooks | `retired_lfp_pulses` | 558 |
+| LMO and NMC cells, pulse tests (TBSI-Lijing) | Zenodo 13360631; 9 cells of each of 4 types | `lijing_pulses` | 734 |
+| Nine NMC cylindrical cells of different designs, cycling | Zenodo 16538328; measured data only | `nmc_cylindrical_9` | 649 |
+| Sunwoda cells, cycling (TBSI) | Zenodo 10715209; raw data | `sunwoda_cells` | 765 |
+| LFP 18650 cells aged at different C-rates (Birmingham) | Zenodo 22286450 | `birmingham_lfp_crate` | 724 |
+| 199 NMC and LFP coin cells built by a robot (Empa) | Zenodo 15481956 | `empa_aurora_coin` | 793 |
+| 88 coin cells under uneven, randomised usage (Cambridge) | Zenodo 6645536 | `cambridge_uneven_coin` | 526 |
+| Second-life cells under random discharge | Zenodo 14622369; cycling archives, not the SEM images | `che_random_discharge` | 387 |
+| Lithium-ion cells cycled with impedance check-ups (Cambridge) | Zenodo 3633835; cycling logs, not the impedance spectra | `cambridge_capacity_cells` | 392 |
+| Duracell AAA alkaline cells discharged | Zenodo 20802274 | `duracell_alkaline` | 163 |
+| Melasta LCO pouch cells, power availability tests | Zenodo 17334615 | `melasta_lco_pouch` | 347 |
+| Sodium-ion coin cells, formation and cycling | Zenodo 7981011 | `naion_formation_coin` | 462 |
+| Sodium-ion cells, drive-cycle and pulse tests (HiNa, Transimage) | Zenodo 13836819 | `sodium_ion_dynamic` | 536 |
+| Sodium-ion and lithium-ion 18650 cells discharged in the cold | Zenodo 17349276 | `naion_cold_18650` | 862 |
+| Sodium-ion 12 V starter pack, cold-start pulses | Zenodo 17459188; sodium-ion pack only | `naion_starter_pack` | 198 |
+| Sodium-metal chloride (ZEBRA) cells | Zenodo 18258593; cycling data, not the CT scans | `zebra_cells` | 327 |
+| Sodium-metal chloride (ZEBRA) modules | Zenodo 18258593, Zenodo 18743065; cycling data of both records | `zebra_modules` | 813 |
+| 1200 Ah OPzS lead-acid battery bank | Zenodo 17252822 | `opzs_lead_acid` | 526 |
+| Zinc-iodine hybrid flow battery cells | Zenodo 18961879; cycling logs | `zinc_iodine_flow` | 231 |
+| Pouch cells with fibre Bragg grating sensors, WLTP and thermal abuse | Zenodo 15388590 | `fbg_pouch_cells` | 635 |
+| Cells tested with active cooling, eight thermocouples | Zenodo 13808866 | `active_cooling_cells` | 527 |
+| Tesla Model 3 2170 cells, drive cycles at six temperatures (McMaster) | Borealis ZVTR4B; open data, not the tools | `mcmaster_tesla_2170` | 731 |
+| Porsche Taycan LG E66 cell and 12-cell module (McMaster) | Borealis 7JP3NM | `mcmaster_taycan_e66` | 639 |
+| 72-cell PHEV pack with thermal faults made on purpose (McMaster) | Borealis THZTJC; drive-cycle data | `mcmaster_phev_pack_faults` | 356 |
+| Turnigy Graphene 5 Ah LiPo cells, drive cycles (McMaster) | Mendeley 4fx8cjprxm | `kollmeyer_turnigy_graphene` | 586 |
+| Samsung 30T 21700 cells, drive cycles (McMaster) | Mendeley 9xyvy2njj3 | `kollmeyer_samsung_30t` | 387 |
+| Six second-life EV packs in grid frequency regulation (Dalhousie) | Mendeley sbh8pnpnmn | `second_life_ev_packs_fr` | 861 |
+| CALB 58 Ah prismatic cells, characterisation and drive cycles | Mendeley ycx459r5c3; processed data | `calb_l148n58a_drive_cycles` | 783 |
+| A123 LFP cylindrical cell, OCV and dynamic tests | Mendeley p8kf893yv3 | `a123_lfp_dynamic` | 615 |
+| LiFeYPO4 cells aged by constant current and WLTC | Mendeley 47v5zdg4tw; measured data | `lifeypo4_wltc_ageing` | 668 |
+| NMC and LFP cells under DST, FUDS, UDDS and US06 cycles | Mendeley rnvb47fp4t | `dst_fuds_drive_cycles` | 75 |
+| LFP, NCA and NMC 18650 cells, drive cycles and pulses (Malaya) | Mendeley 29kw38kzwj | `malaya_18650_cells` | 651 |
+| Cells aged under different cooling methods | Mendeley p98wcs3g4b | `cooling_ageing_cells` | 580 |
+| Molicel P45B 1s4p module with coolant and 22 temperatures | Zenodo 18405243 | `molicel_p45b_module` | 129 |
+| 18S 280 Ah LFP storage pack, CCCV and drive cycle | Zenodo 20816912 | `lfp_storage_pack_18s` | 170 |
+| 78 modules of three parallel cells at different states of health | Mendeley ssrgfmb8vw | `parallel_module_soh` | 454 |
+| Parallel-connected cells, full factorial design of experiments | Mendeley zh58byr53c; processed data | `stanford_parallel_modules` | 713 |
+| LG MJ1 cells aged under two-stage fast charging | Mendeley 75dyz5mt6d; ageing records, not the SEM images | `mj1_two_stage_fast_charge` | 536 |
+| LFP two-cell series pack, pulse trains at five temperatures | Zenodo 23372521; data, not the code | `lfp_series_pack_pulses` | 710 |
+| 60 Samsung 30Q cells aged to the knee point | Mendeley zn82y35zr8 | `samsung_30q_knee` | 787 |
+| 12 Samsung 20R cells under four fast-charging protocols | Mendeley y328pbyvy4 | `samsung_20r_fast_charge` | 657 |
+| 228 Ah LFP mining cells, early calendar ageing | Mendeley dhr726bk6z; version 2 and the seventh cell | `mining_lfp_calendar` | 543 |
+| Six commercial sodium-ion cells down to -42 °C (RWTH) | Mendeley shn72p2y8t | `sodium_ion_low_temp` | 626 |
+| Grid battery storage container, nine racks at cell level | Zenodo 20094787; two of eight months | `grid_bess_racks` | 842 |
+| eVTOL battery cells under flight mission profiles (Carnegie Mellon) | KiltHub 14226830 | `evtol_cells` | 661 |
+| Energy storage power station, cells in operation | Zenodo 18471156 | `storage_station_cells` | 731 |
+| PV-battery systems at two sites in Myanmar, 5 min | Zenodo 24679133 | `myanmar_pv_bess` | 376 |
+| PV and battery microgrid in Shenzhen (OpenCEM) | Zenodo 21436223; records, not the sky images | `opencem_microgrid` | 424 |
+| 100 home batteries, NextGen trial in the ACT | Zenodo 14885589 | `nextgen_home_batteries` | 699 |
+| 50 Ah LFP prismatic cells ageing (SIT) | figshare (SIT) 32101523; 6 of the 22 cells | `sit_lfp_prismatic` | 569 |
+| 36-cell pack, CC-CV and WLTP, BMS over CAN | CORA data2395 | `upc_pack_wltp` | 831 |
+| LG M50LT cells, 12 drive cycles at 5 temperatures (TU Berlin) | DepositOnce depositonce-21133 | `tub_drive_cycles` | 693 |
+| LG M50LT cells with an internal thermocouple (TU Berlin) | DepositOnce depositonce-25110 | `tub_internal_temperature` | 519 |
+| NMC, NCA and LFP cells under randomised current (Turku) | Fairdata b07462e8; the raw data archive | `fairdata_random_current` | 808 |
+| 15 LFP 18650 cells, design of experiments on ageing (TU Berlin) | DepositOnce depositonce-24800 | `tub_lfp_doe` | 532 |
+
+Notes:
+
+- **Not NASA's.** None of these records is NASA data or made from it. The
+  randomised-current tests (`cambridge_uneven_coin`,
+  `che_random_discharge`, `fairdata_random_current`) are other
+  laboratories' tests of a similar design to NASA's randomised battery
+  usage set; the user decided that a similar design is no reason to leave
+  them out. The search rejected five records that are copies of NASA's
+  battery data or built on it: Zenodo 15277374 and 23180066, Mendeley
+  7ctkcfnsdw, 7dkmgbspfg and sxtrrxkbmm.
+- **Not test data.** The battery datasets of the operational sensor
+  benchmark (e-bike pack, RISE second-life storage, RWTH home storage) are
+  not part of this collection, nor any other part of their records.
+- **Fairdata.** The randomised-current set needs a browser session to
+  download; the user downloaded its raw data archive by hand. The record's
+  documentation could not be downloaded.
+- **Conversions.** Formats the project cannot read directly were
+  converted once into parquet before reading, with packages run outside
+  the project environment: Excel workbooks (openpyxl, calamine), 7z
+  archives (py7zr), MATLAB table objects (mat-io), BioLogic `.mpr` files
+  (galvani) and MDF `.mf4` files (asammdf). The build itself needs none of
+  them; to rebuild a source, the raw data must be downloaded and converted
+  again as its reader's docstring says.
+- **Left out:**
+  - the EV fleet of 515 vehicles (Zenodo 10656500): its files are pickled
+    PyTorch tensors, which cannot be read without running code;
+  - the M50 internal-temperature ageing set (Mendeley bf6fksxpp2): 28 GB
+    of MATLAB table objects, one of them 22.5 GB, that cannot be read
+    within the memory limit;
+  - sodium-ion cycling curves (Mendeley 4mztcdc4gt): capacity curves, not
+    time series.
+- **Licence not confirmed, not used:** Michigan Deep Blue, TUM mediaTUM and
+  RWTH records without a licence in their metadata, and IEEE DataPort
+  records (a login is needed).
+- The raw downloads (about 75 GB in `D:\Basin\claude_scratch\battery_raw`)
+  were deleted after the build.
+
 ### Validation sources of BasinNext, added on 2026-12-16 (not for training)
 
 Found while looking for public recordings that resemble two NASA datasets
