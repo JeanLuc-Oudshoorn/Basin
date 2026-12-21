@@ -10,17 +10,19 @@
 
 Basin is a **time-series foundation model (TSFM) for the operational domain**:
 sensor readings, process measurements, equipment telemetry, energy and
-utility loads, and similar data from running systems. It is built on
-**RWKV-7**, a linear-attention architecture, and is tuned for one thing in
-particular: **lightning fast, accurate short- to medium-term forecasts**.
+utility loads, and similar data from running systems. Its initial release,
+**Basin-Tiny (29.6M parameters)**, is built on a **specialized multivariate
+patch Transformer** architecture and is tuned for one thing in particular:
+**lightning fast, accurate short- to medium-term forecasts**.
 
 You give Basin the recent history of one or more series, optionally with
 related covariates, and it returns probabilistic forecasts (a median plus
 nine quantiles) without any per-dataset training.
 
-The technical documentation (architecture, training pipeline, synthetic data
-generator, benchmarks and audits) lives in [`docs/`](docs/). Start with the
-[technical overview](docs/TECHNICAL_OVERVIEW.md).
+The technical documentation (architecture, benchmarks, latency audits and
+training data provenance) lives in [`docs/`](docs/). Start with the
+[Basin-Tiny architecture](docs/BASIN_TINY_ARCHITECTURE.md) and the
+[Basin-Tiny benchmark report](docs/benchmark_results/BASIN_TINY_BENCHMARK.md).
 
 ## Quickstart
 
@@ -43,7 +45,7 @@ than Holt-Winters (triple exponential smoothing, 20.1 ms) and about 12 times
 faster than AutoTheta (16.4 ms), two classical forecasting methods that fit
 a small statistical model to every series, and about 18 times faster than
 Chronos-3 tiny with its own custom kernel (25.2 ms). It is also more accurate
-than all three on the NASA benchmark (see [Benchmarking](#benchmarking)). The
+than all three on the NASA benchmark (see [How is Basin benchmarked?](#how-is-basin-benchmarked)). The
 classical methods were timed on the CPU, where they run.
 
 <sub>*One forecast of the next 112 steps from 64 to 2,048 steps of history with 0 to 5 covariates, history in and
@@ -116,21 +118,89 @@ Good to know:
 - **Choosing an implementation yourself.** `load_model(path, backend="pytorch")`
   (or `"triton"`, `"full"`); `device="cpu"` forces the CPU.
 
-The training and evaluation pipeline of the larger RWKV-7 Basin models is
-described in the [technical overview](docs/TECHNICAL_OVERVIEW.md).
+---
 
-## Benchmarking
+## Why a TSFM only for the operational domain?
+
+Most TSFMs try to do it all: one model for finance, weather, retail,
+traffic, healthcare and industrial data at once. Basin deliberately does
+not.
+
+**Generalist knowledge often goes unused.** Picture a generalist TSFM hosted
+on a cloud platform, making real-time predictions on sensor data from a
+plant. It only ever sees operational data. Everything its pre-training
+taught it about financial, economic, biological or retail time series is
+never used, and that is how most practitioners work: within one domain,
+never running their forecasting model across unrelated kinds of data.
+
+**Capacity spent elsewhere is accuracy lost.** A model of fixed size
+(especially a compact model like Basin-Tiny at 29.6M parameters) can only
+learn so much. When it has to learn every domain, patterns from different
+domains [compete for the same parameter space](https://arxiv.org/pdf/2605.29548),
+and the rare, complex behaviour of any single domain gets crowded out.
+Capacity spent on domains you never forecast is a direct opportunity cost in
+accuracy on the one you do. Focusing on one domain leaves room for exactly
+those rare and difficult cases: process upsets, equipment cycling,
+control-loop behaviour and sensor faults.
+
+**Other domains can even make the model worse.** Recent research from
+Microsoft, [*Does Cross-Domain Pre-Training Truly Help Time Series
+Foundation Models?*](https://www.microsoft.com/en-us/research/publication/does-cross-domain-pre-training-truly-help-time-series-foundation-models/),
+finds that cross-domain pre-training can cause **negative transfer**. So the
+cost is not just wasted capacity: data from other domains can actively hurt
+performance on the domain you care about.
+
+**A specialist, not a generalist.** Mainstream models such as Chronos-3 and
+Timestral behave like general-purpose large language models, while Basin is
+closer to a *small* language model specialised for one field.
+
+## What do you consider operational data?
+
+Sensor data and other measurements from **cyber-physical systems**. The term
+sounds more abstract than it is: a cyber-physical system is a physical
+machine or process that software monitors and controls through sensors and
+actuators.
+
+Shopfloor machines are a good example. A CNC milling machine, an
+injection-moulding press or a packaging line measures its own temperatures,
+pressures, spindle speeds and vibration, and its controller adjusts the
+machine based on those readings. Other examples:
+
+- the air compressor and doors of a metro train;
+- the pumps and valves in a water distribution network;
+- wind turbines, or the load on a power grid;
+- the heating, ventilation and cooling of an office building or data centre;
+- a reactor or distillation column in a chemical plant;
+- jet engines and batteries that are monitored for wear.
+
+Operational data is what these systems record while they run.
+
+## How is Basin benchmarked?
 
 Our primary benchmark is the
-[data set repository of NASA's Prognostics Center of Excellence (PCoE)](https://www.nasa.gov/ames/intelligent-systems/pcoe-2/pcoe-data-set-repository/):
-fourteen datasets of real measurements from batteries, bearings, a milling
-machine, turbofan engines, power transistors, capacitors, composites,
-riveted joints and a satellite power system, 4,985 forecasting cases in
-all. We chose it because NASA is a world leader in engineering
-cyber-physical systems, because the datasets were collected for
-prognostics (predicting future outcomes, which is what a forecast does),
-and because a diverse collection that we did not assemble ourselves cannot
-be cherry-picked. None of it was used for training.
+[data set repository of NASA's Prognostics Center of Excellence (PCoE)](https://www.nasa.gov/ames/intelligent-systems/pcoe-2/pcoe-data-set-repository/).
+We use every dataset we could obtain there that is long enough to forecast
+except Algae Raceway, which is a biological rather than an operational
+dataset: **fourteen datasets** in total, covering batteries, bearings, a
+milling machine, turbofan engines, power transistors, capacitors, composite
+materials, riveted joints and a satellite power system — **4,985 forecasting
+cases** in all. None of it was used for training.
+
+We chose these datasets for three reasons:
+
+1. **Quality and real-world relevance.** NASA is a world leader in engineering
+   cyber-physical systems, so its curated datasets are high quality, unlike
+   data from an unknown source. And because they belong to a prognostics
+   centre, they were collected specifically to predict future outcomes —
+   exactly what a forecast does.
+2. **Variety, without cherry-picking.** Fourteen diverse datasets across
+   machines, energy storage, electronics and structures measure performance
+   across the operational domain, and because we did not assemble the
+   collection ourselves it cannot be cherry-picked.
+3. **Reproducibility.** The data is publicly available, so anyone can
+   reproduce the results.
+
+### NASA PCoE results (14 datasets, 4,985 cases)
 
 The score is **nMASE**: the error of the median forecast divided by the
 error of the naive forecast (the last value carried forward), averaged so
@@ -166,14 +236,16 @@ as CUDA graphs) gives the same forecasts, bit for bit, in a median of 1.4 ms;
 Chronos-3 tiny, whose own Triton kernel switches on from torch 2.14, takes
 25.2 ms under the same torch, about 18 times as long.
 
-**A second, self-assembled operational benchmark.** With fourteen datasets,
-NASA's collection is a modest sample. To check that the result holds on more
-data, we assembled a second benchmark: sixteen public recordings of
-machining, motors, pumps, turbines, drives, batteries and a building, from
-other laboratories and companies, 4,330 forecasting cases. We gathered them
-in one search after Basin-Tiny had finished training, built the cases with
-the same code as for NASA, and ran the benchmark once. Because we assembled
-it ourselves, it supports the NASA benchmark rather than replacing it.
+### A second, self-assembled operational benchmark (16 datasets, 4,330 cases)
+
+With fourteen datasets, NASA's collection is a modest sample. To check that
+the result holds on more data, we assembled a second benchmark: sixteen
+public recordings of machining, motors, pumps, turbines, drives, batteries
+and a building, from other laboratories and companies, 4,330 forecasting
+cases. We gathered them in one search after Basin-Tiny had finished training,
+built the cases with the same code as for NASA, and ran the benchmark once.
+Because we assembled it ourselves, it supports the NASA benchmark rather
+than replacing it.
 
 | Model | nMASE, NASA (14 datasets) | nMASE, operational (16 datasets) |
 |---|---:|---:|
@@ -195,62 +267,23 @@ and how the latency was measured are in the
 the operational benchmark in full is in
 [OPERATIONAL_BENCHMARK.md](docs/benchmark_results/OPERATIONAL_BENCHMARK.md).
 
+**One major downside: other models may have seen the data.** The NASA
+datasets are popular and have popped up in many places online. Because we
+use them as a benchmark, Basin was explicitly *not* trained on them, and
+they played no part in designing its synthetic data. But the other TSFMs we
+compare against often do not publish their full training data, so we cannot
+rule out that they were trained on these datasets. If they were, their
+scores are artificially inflated. Keep this in mind when comparing results.
+
+**Why not fev-bench or GIFT-Eval?** The two best-known TSFM benchmarks,
+[fev-bench](https://github.com/autogluon/fev) and
+[GIFT-Eval](https://github.com/SalesforceAIResearch/gift-eval), have no
+domain for operational data, meaning measurements of cyber-physical systems.
+Some of their domains overlap a little, such as Energy or CloudOps, but
+because real-world operational data is so scarce, it is not properly
+represented in these benchmarks.
+
 ---
-
-## What do you consider operational data?
-
-Sensor data and other measurements from **cyber-physical systems**. The term
-sounds more abstract than it is: a cyber-physical system is a physical
-machine or process that software monitors and controls through sensors and
-actuators.
-
-Shopfloor machines are a good example. A CNC milling machine, an
-injection-moulding press or a packaging line measures its own temperatures,
-pressures, spindle speeds and vibration, and its controller adjusts the
-machine based on those readings. Other examples:
-
-- the air compressor and doors of a metro train;
-- the pumps and valves in a water distribution network;
-- wind turbines, or the load on a power grid;
-- the heating, ventilation and cooling of an office building or data centre;
-- a reactor or distillation column in a chemical plant;
-- jet engines and batteries that are monitored for wear.
-
-Operational data is what these systems record while they run.
-
-## Why a TSFM only for the operational domain?
-
-Most TSFMs try to do it all: one model for finance, weather, retail,
-traffic, healthcare and industrial data at once. Basin deliberately does
-not.
-
-**Generalist knowledge often goes unused.** Picture a generalist TSFM hosted
-on a cloud platform, making real-time predictions on sensor data from a
-plant. It only ever sees operational data. Everything its pre-training
-taught it about financial, economic, biological or retail time series is
-never used, and that is how most practitioners work: within one domain,
-never running their forecasting model across unrelated kinds of data.
-
-**Capacity spent elsewhere is accuracy lost.** A model of fixed size (TSFMs
-are often around 200M parameters) can only learn so much. When it has to
-learn every domain, patterns from different domains [compete for the same
-parameter space](https://arxiv.org/pdf/2605.29548), and the rare, complex
-behaviour of any single domain gets crowded out. Capacity spent on domains
-you never forecast is a direct opportunity cost in accuracy on the one you
-do. Focusing on one domain leaves room for exactly those rare and difficult
-cases: process upsets, equipment cycling, control-loop behaviour and sensor
-faults.
-
-**Other domains can even make the model worse.** Recent research from
-Microsoft, [*Does Cross-Domain Pre-Training Truly Help Time Series
-Foundation Models?*](https://www.microsoft.com/en-us/research/publication/does-cross-domain-pre-training-truly-help-time-series-foundation-models/),
-finds that cross-domain pre-training can cause **negative transfer**. So the
-cost is not just wasted capacity: data from other domains can actively hurt
-performance on the domain you care about.
-
-**A specialist, not a generalist.** Mainstream models such as Chronos-2 and
-Timestral behave like general-purpose large language models, while Basin is
-closer to a *small* language model specialised for one field.
 
 ## Why a focus on short- to medium-term forecasting?
 
@@ -281,143 +314,112 @@ example, the actual values are already known: you re-forecast the series
 and look for places where the actuals deviate strongly from the forecast. A
 horizon of 1,000+ steps adds nothing there.
 
-## Why the RWKV-7 architecture?
+## Architecture
 
-Almost every mainstream TSFM is a transformer. Basin is built on RWKV-7, a
-linear-attention (recurrent) architecture, for four reasons. If you want to
-learn more about RWKV-7 itself, see the official
-[RWKV-LM project](https://github.com/BlinkDL/RWKV-LM) and the paper,
-[*RWKV-7 "Goose" with Expressive Dynamic State Evolution*](https://arxiv.org/abs/2503.14456).
+Basin originally explored RWKV-7 (a linear-attention recurrent architecture)
+in its earlier prototypes because of its promise for fast sequential
+inference. When we developed and benchmarked **Basin-Tiny** head-to-head on
+real operational sensor datasets, however, a **specialized multivariate
+patch Transformer** consistently outperformed the recurrent designs —
+particularly at combining historical covariates with the target series —
+while reaching **1.0–1.3 ms** per forecast once paired with custom Triton
+kernels and CUDA graphs.
 
-**It is a recurrent neural network at heart.** Under the hood, RWKV-7 is an
-RNN: it reads a sequence one step at a time and carries what it has seen
-forward in a state. RNNs were originally developed as an adaptation of
-general deep neural networks precisely to handle sequential data, and time
-series are a prime example of such data. RWKV-7 keeps that natural fit, but
-unlike older RNNs, which had to be trained step by step and were hard to
-scale, it can be trained in parallel like a transformer.
+Basin-Tiny (`29.62M` parameters) combines two components in the same
+strictly causal coordinate frame:
 
-**It is strong at short-range prediction.** In private language-modelling
-experiments, RWKV-7 was very competitive with a modern transformer on
-short-range prediction accuracy, and fell behind only on longer-range
-prediction (see
-[*Transformer++ versus linear/recurrent language models*](docs/linear_attention_models_experiment_report.pdf)).
-[Other research](https://arxiv.org/abs/2610.12883) reached a similar
-conclusion. That profile fits a model that focuses on short- to
-medium-term forecasts.
+- **Causal float64 `asinh` normalization & `p = 32` patching.** Operational
+  sensors span more than 15 orders of magnitude and include sharp spikes and
+  steep wear ramps. Basin-Tiny standardizes each series causally in float64
+  and maps it through odd-symmetric `asinh` (linear near zero, logarithmic in
+  the tails), packing up to 2,048 timesteps into at most 64 patch tokens plus
+  explicit causal frame-change features.
+- **12-layer multivariate Transformer (`29.46M` parameters).** Uses
+  `d_model = 384`, 6 attention heads, SwiGLU (`d_ff = 992`), QK-RMSNorm,
+  Value-Residual skip connections, sigmoid output gating, and **50% Partial
+  RoPE** (leaving half of each head unrotated so distant repeating patterns
+  match without positional decay). Every second layer runs **Causal
+  SeriesPhase Cross-Variate Attention** across encoder and decoder tokens to
+  align lagged relationships between covariates and the target.
+- **Anchor-gated 41-quantile monotone head.** Predicts 41 Gaussian-spaced
+  quantiles directly in `asinh` space using cumulative positive increments so
+  quantiles can never cross, then decodes back to physical units via `sinh`
+  and outputs the 9 standard quantiles (`0.1` to `0.9`).
+- **`SurgicalCopyTrend` + `SafeQ` head (`0.15M` parameters).** A compact
+  self-checked module that blends the Transformer forecast with exact
+  repeating-pattern lookup (gated by both a calmness check and an in-context
+  holdout check so it never injects jitter on noise) and local linear,
+  damped, and strictly curvature-gated quadratic trends (`SafeQ`).
 
-**It is fast at inference.** Linear attention processes a sequence in linear
-time with a fixed-size state, rather than attending over the whole history
-at every step. That helps with forecast latency, which is where TSFMs are
-weakest.
+For the full mathematical specification, diagram, and kernel details, see
+the [Basin-Tiny technical architecture](docs/BASIN_TINY_ARCHITECTURE.md).
 
-**It is an open question worth testing.** Part of the motivation is
-personal interest: Basin is also a benchmark of how a linear-attention
-architecture compares with the transformers that dominate today's TSFMs.
-The current model is a hybrid that keeps RWKV-7 as its backbone and adds a
-small amount of attention across time and across variables. See the
-[220M hybrid architecture notes](docs/model_training/HYBRID_220M_2026-11-15.md).
+## Why 29.6M parameters?
 
-## Why 221M parameters?
+We settled on **Basin-Tiny (29.6M parameters)** as Basin's initial release.
+It is large enough to beat every published tiny-class TSFM on both
+operational benchmarks, yet compact enough to run cleanly on a CPU
+(`70.9 ms`) and in roughly **1 ms** on a consumer GPU with its custom
+kernels.
 
-Basin has 221 million parameters. That is large enough to forecast with
-high accuracy, yet small enough to run on a CPU. A GPU brings a clear
-benefit, with much lower latency (about 6 ms per forecast on an RTX 5070),
-but you can run Basin without one, for example with the pure PyTorch
-version.
-
-Going much bigger buys little. Forecast error falls only as a power law of
-model size: research on time-series models finds the same
+Going much bigger buys less than people expect. Forecast error falls only as
+a power law of model size: research on time-series models finds the same
 [power-law scaling with parameter count](https://arxiv.org/abs/2405.13867)
 as is known from [language models](https://arxiv.org/abs/2001.08361). Each
 further step in accuracy therefore needs a many times larger model, while
-latency and memory use grow with every step. These are diminishing returns.
+latency and memory use grow with every step. Focusing first on a strong
+sub-30M model lets us deliver real-time latency without sacrificing
+accuracy.
 
-For a fair comparison, our benchmarks compare Basin with TSFMs of similar
-size: Timestral (209M), Chronos-2 (119M) and TimeH2O (109M).
+For a fair comparison, our benchmarks compare Basin-Tiny against published
+TSFMs of the same size class: Timestral-28M, Chronos-3 tiny (25M),
+TSFM-1-28M (26.9M) and Simons-25M (25.1M).
 
 ## How is Basin trained?
 
-Basin is trained in three rounds. Each uses less data than the one before,
-and that data is closer to real operational data.
+Basin-Tiny is trained on a balanced **four-stream operational corpus** —
+combining real sensor recordings with synthetic operational systems — through
+three stages:
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/model_training/figures/training_rounds_dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/model_training/figures/training_rounds_light.png">
-  <img src="docs/model_training/figures/training_rounds_light.png" alt="Basin's three training rounds and the cumulative tokens per parameter after each epoch">
-</picture>
-
-**Round 1: broad synthetic pre-training.** Foundation models need massive
-amounts of pre-training, so Basin's base is about 11 million synthetic
-tables (3 epochs, about 40 tokens per parameter). Each table comes from a
-broad generator as a structural causal model: a causal graph of drivers,
-sensors and outcomes, built to cover as many kinds of operational behaviour
-as possible.
-
-**Round 2: a generator tuned against real data.** We collected a variety of
-real operational datasets and trained a classifier to tell real tables from
-synthetic ones. Wherever it could confidently spot a synthetic table, the
-generator was missing something; we worked out what, and added it. The
-improved generator supplied another 3.7 million tables (3 epochs).
-
-**Round 3: annealing on real data.** The final stage runs 4 epochs on about
-66,000 real tables from roughly 35 real-world processes, while the learning
-rate decays to zero. Especially for smaller models, such a final stage on
-high-quality data can improve model quality considerably. Every dataset was
-licence-checked; see the [attributions](docs/data_licenses/ATTRIBUTIONS.md).
+1. **Multi-origin pre-training on real + synthetic operational data.**
+   The model trains across context lengths from 64 to 1,920 steps on a mix of
+   **65,374 real operational tables from 92 licence-checked public sources**
+   (bearings, machining, batteries, turbines, compressors, power electronics,
+   process plants and spacecraft) together with three synthetic operational
+   streams: **60,000 Basin structural causal model (SCM) tables**, on-the-fly
+   **Coupled KernelSynth** Gaussian processes, and on-the-fly **Coupled
+   Physics** dynamical and degradation generators. Strictly causal
+   multi-origin decoding supervises up to four forecast origins per training
+   window in one pass.
+2. **Mixed-covariate mirror distillation & weight interpolation (WiSE-FT).**
+   Operational covariates help strongly when coupled to the target, but can
+   hurt when noisy or abruptly switching. We distill an internal four-model
+   teacher consensus under both full-covariate and masked-covariate views
+   into the single `29.6M` model, then interpolate weights with the Stage-1
+   base checkpoint. This teaches Basin-Tiny to hedge noisy covariates in one
+   standard forward pass — with no test-time ensembling.
+3. **Frozen-backbone `SafeQ` head calibration.**
+   The `29.46M` Transformer backbone is frozen and only the `0.15M`-parameter
+   `SurgicalCopyTrend` + `SafeQ` head is calibrated so exact pattern copying
+   and curvature-gated trends complement the backbone cleanly.
 
 **Why not use only real data?** Plenty of economic and financial time series
 are available online, but real operational data is scarce, and even much of
 what you find is itself simulated. Every real dataset also needs a licence
 check before it can be used. And even a large real dataset measures only a
 single process, while a foundation model needs data on many different
-processes. A generator can build a new system for every table.
+processes. Synthetic generators can build a new coupled system for every
+training example.
 
 **Transparency.** Basin is built to be as transparent as possible. The
-[attribution page](docs/data_licenses/ATTRIBUTIONS.md) points to the exact datasets Basin is trained on, not just to the
-general repositories they come from, and the full code for data generation
-and training is available in this repository.
+[training data inventory](docs/data_licenses/TRAINING_DATA.md) and
+[attribution page](docs/data_licenses/ATTRIBUTIONS.md) list the exact
+datasets Basin-Tiny is trained on — along with every held-out benchmark and
+validation source kept strictly out of training — and the full data,
+training and kernel code is available in this repository.
 
-Over all three rounds Basin sees roughly 12 billion tokens, about 54 tokens
-per parameter (a token is a patch of 16 values of one series). Read more in
-[how Basin is trained](docs/TRAINING_PROCEDURE.md).
-
-## How is Basin benchmarked?
-
-Basin's main benchmark is the collection of datasets from NASA's
-[Prognostics Center of Excellence](https://www.nasa.gov/intelligent-systems-division/discovery-and-systems-health/pcoe/pcoe-data-set-repository/)
-(PCoE). We use every dataset available for download there except Algae
-Raceway, which is a biological rather than an operational dataset: 12
-datasets in total, covering batteries, bearings, a milling machine, turbofan
-engines, power transistors, capacitors and composite materials. The results
-are on the [NASA benchmark page](docs/benchmark_results/NASA_PROGNOSTICS.md).
-
-We chose these datasets for three reasons:
-
-1. **Quality and real-world relevance.** The datasets are curated by NASA,
-   so they are of high quality, unlike data from a relatively unknown
-   source. And because they belong to a prognostics centre, accurate
-   forecasts on this kind of data have real-world applications.
-2. **Variety.** Twelve different datasets mean that we measure performance
-   across a diverse set of data within the operational domain.
-3. **Reproducibility.** The data is publicly available, so anyone can
-   reproduce the results.
-
-**One major downside: other models may have seen the data.** The NASA
-datasets are popular and have popped up in many places online. Because we
-use them as a benchmark, Basin was explicitly *not* trained on them, and
-they played no part in designing its synthetic data. But the other TSFMs we
-compare against often do not publish their full training data, so we cannot
-rule out that they were trained on these datasets. If they were, their
-scores are artificially inflated. Keep this in mind when comparing results.
-
-**Why not fev-bench or GIFT-Eval?** The two best-known TSFM benchmarks,
-[fev-bench](https://github.com/autogluon/fev) and
-[GIFT-Eval](https://github.com/SalesforceAIResearch/gift-eval), have no
-domain for operational data, meaning measurements of cyber-physical systems.
-Some of their domains overlap a little, such as Energy or CloudOps, but
-because real-world operational data is so scarce, it is not properly
-represented in these benchmarks.
+Read more in the [Basin-Tiny technical architecture](docs/BASIN_TINY_ARCHITECTURE.md)
+and [training data inventory](docs/data_licenses/TRAINING_DATA.md).
 
 ## Why is the project named Basin?
 
@@ -431,17 +433,24 @@ that depth stands for the depth of the training data within one domain.
 
 ## Learn more
 
-- [Technical overview](docs/TECHNICAL_OVERVIEW.md): repository layout,
-  runtime environment, synthetic data generation, training and evaluation
-- [How Basin is trained](docs/TRAINING_PROCEDURE.md): the three training
-  rounds and the data behind each
-- [NASA benchmark results](docs/benchmark_results/NASA_PROGNOSTICS.md): how
-  Basin compares with other TSFMs and classical methods on NASA's datasets
-- [Forecasting guide](docs/forecasting/FORECASTING.md): architecture and
-  forecasting examples
-- [Portable models report](docs/audits/2026-11-13/portable_models/REPORT.md):
-  how the FLA and pure PyTorch versions were built and verified
+- [Basin-Tiny technical architecture](docs/BASIN_TINY_ARCHITECTURE.md):
+  Transformer backbone, `SurgicalCopyTrend` + `SafeQ` head, training stages
+  and inference backends
+- [Basin-Tiny benchmark results](docs/benchmark_results/BASIN_TINY_BENCHMARK.md):
+  per-dataset NASA PCoE (14 datasets), operational benchmark summary,
+  validation results and latency comparisons
+- [Operational sensor benchmark](docs/benchmark_results/OPERATIONAL_BENCHMARK.md):
+  full 16-dataset independent operational benchmark report
+- [Basin-Tiny latency report](docs/benchmark_results/BASIN_TINY_FULL_LATENCY.md):
+  how the custom Triton kernels and CUDA graph replay were built and verified
+  across RTX 5070, RTX 4090 and RTX 5090
+- [Training data & licences](docs/data_licenses/TRAINING_DATA.md) and
+  [attributions](docs/data_licenses/ATTRIBUTIONS.md): every real and
+  synthetic source trained on, plus strictly held-out benchmarks
 - [Open issues](docs/OPEN_ISSUES.md)
+- [Earlier RWKV-7 technical overview](docs/TECHNICAL_OVERVIEW.md):
+  documentation of the earlier RWKV-7 research pipeline and shared synthetic
+  data generator
 
-The vendored RWKV source keeps its upstream Apache-2.0
+The vendored RWKV source from earlier research keeps its upstream Apache-2.0
 [license](third_party/rwkv-lm/LICENSE).
