@@ -186,6 +186,30 @@ follow below, under the dataset's title. Simulated datasets are marked in
 | `tub_internal_temperature` | LG M50LT cells with an internal thermocouple (TU Berlin) | DepositOnce depositonce-25110 | CC BY 4.0 | `real_add_v4_batteries` | 519 |
 | `fairdata_random_current` | NMC, NCA and LFP cells under randomised current (Turku) | Fairdata b07462e8 | CC BY 4.0 | `real_add_v4_batteries` | 808 |
 | `tub_lfp_doe` | 15 LFP 18650 cells, design of experiments on ageing (TU Berlin) | DepositOnce depositonce-24800 | CC BY 4.0 | `real_add_v4_batteries` | 532 |
+| `metsupercap_ageing` | Supercapacitors aged at 65 °C, check-ups up to 43,000 cycles (MetSuperCap, INRIM) | Zenodo community MetSuperCap | CC BY 4.0 | `real_add_v5_cps` | 366 |
+| `metsupercap_temperature` | Supercapacitors and modules from -40 to +70 °C, 1,000 h float ageing (MetSuperCap) | Zenodo community MetSuperCap | CC BY 4.0 | `real_add_v5_cps` | 330 |
+| `hybrid_supercap_fastcharge` | 8 hybrid supercapacitors aged to 70 % under fast-charging strategies | figshare 29153561 | CC BY 4.0 | `real_add_v5_cps` | 506 |
+| `converter_faults_60kva` | 60 kVA grid converter, line-to-line and three-phase faults, 10 kHz | Zenodo 24424837 | CC BY 4.0 | `real_add_v5_cps` | 557 |
+| `arc_gloria_ship` | Ship main engine and two generators, three months at 1 s (ARC Gloria) | Zenodo 18330661 | CC BY 4.0 | `real_add_v5_cps` | 617 |
+| `magne_egt_margin` | Airline turbofan take-off snapshots over 4-5 years (MAGNE) | Zenodo 25364071 | CC BY 4.0 | `real_add_v5_cps` | 110 |
+| `si_engine_emissions` | Spark-ignition engine sensors at 2 kHz with exhaust-gas analyser | Zenodo 25134796 | CC BY 4.0 | `real_add_v5_cps` | 544 |
+| `dual_fuel_engine` | Diesel-CNG dual-fuel engine: cylinder pressure, knock, injection per crank degree | Mendeley 2yvx7f9yfm | CC BY 4.0 | `real_add_v5_cps` | 448 |
+| `tractor_mission_profiles` | Five tractors, about 1,245 h of field work, CAN bus at 5 Hz | Zenodo 14619787 | CC BY 4.0 | `real_add_v5_cps` | 722 |
+| `morpho_fan_blade_panel` | Composite fan-blade panel to failure: guided waves, 16 FBG strains, machine log (MORPHO) | Zenodo 14627730 | CC BY 4.0 | `real_add_v5_cps` | 478 |
+| `bondline_cls_fbg` | Bonded composite joints with a growing disbond, FBG strain over ~1M cycles (TU Braunschweig) | Zenodo 16794593, Zenodo 16780390, Zenodo 16793215 | CC BY 4.0 | `real_add_v5_cps` | 396 |
+| `cfrp_tube_multiaxial_thk` | 149 carbon-fibre tubes under multiaxial fatigue (TH Köln) | Mendeley jpk2t755vg | CC BY 4.0 | `real_add_v5_cps` | 626 |
+| `coupon_fatigue_energy` | 13 carbon-epoxy coupons, 4 lay-ups, fatigued to failure (TU Delft) | 4TU 2b9a6683 | CC0 1.0 | `real_add_v5_cps` | 175 |
+| `eglass_crossply_fatigue` | 21 glass-fibre cross-ply specimens fatigued to fracture (TU Delft) | 4TU 8b067ae3 | CC0 1.0 | `real_add_v5_cps` | 268 |
+| `mstw_endmill` | 25 end mills from new to worn: vibration, forces, spindle current (MSTW) | figshare 31801795 | CC BY 4.0 | `real_add_v5_cps` | 864 |
+| `inconel_drilling` | 7 drills run to breakage in Inconel 718: spindle and feed currents | DIPC Dataverse TTACDO | CC BY 4.0 | `real_add_v5_cps` | 831 |
+| `ti_thin_wall_milling` | Thin-wall Ti6Al4V end milling: 6-axis forces, accelerations, laser distance | Zenodo 24503092 | CC BY 4.0 | `real_add_v5_cps` | 703 |
+| `chatter_turning` | Turning with chatter: boring-bar and tool-post accelerations, microphone at 160 kHz | Mendeley hvm4wh3jzx | CC BY 4.0 | `real_add_v5_cps` | 802 |
+| `ceitec_bearing` | 45 rolling bearings run to failure: vibration, AE, temperature, torque (CEITEC) | EOSC CZ m1qyd-htm14 | CC BY 4.0 | `real_add_v5_cps` | 788 |
+| `uia_bearing` | Two bearings run to failure at 250 rpm and variable ~50 rpm (UiA) | DataverseNO BG1QNG, DataverseNO NZJOIS | CC0 1.0 | `real_add_v5_cps` | 387 |
+| `unsw_gear_wear` | Spur gear wear run to failure, two accelerometers (UNSW) | Mendeley p2yryg9k6z | CC BY 4.0 | `real_add_v5_cps` | 240 |
+| `ferrara_bearing` | Three self-aligning ball bearings run to failure, 5-min snapshots (Ferrara) | Mendeley zz8hpyx939 | CC BY 4.0 | `real_add_v5_cps` | 193 |
+| `ferrara_planetary_gearbox` | Three-stage planetary gearbox run to sun-gear failure over 1,006 h (Ferrara) | Mendeley 3n94byb6fk, Mendeley w76ff4r2jh, Mendeley 4kbmt4ht46 | CC BY 4.0 | `real_add_v5_cps` | 225 |
+| `journal_bearing_pump` | Vertical motor-pump with journal-bearing clearance faults, 16 channels | Mendeley x2hrn4vfrt | CC BY 4.0 | `real_add_v5_cps` | 476 |
 
 ## Credit required by the licence
 
@@ -1165,6 +1189,173 @@ Degradation.** Rzepka, F., Technische Universität Berlin (2025). DepositOnce.
 <https://doi.org/10.14279/depositonce-24800>. Licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
+The cyber-physical datasets of the collection `real_add_v5_cps`
+(2026-12-21) that are licensed CC BY 4.0 follow; its CC0 datasets are
+under "Credit requested, not required".
+
+**MetSuperCap state-of-health database: INRIM Brand1 1 F, 10 F, 25 F and 400 F
+cells aged at 65 °C (52 records).** Zucca, M., Hassanzadeh, M., Conti, O.,
+Pogliano, U. and Giusio, V., INRIM (2026). Zenodo, community "Metrology for
+static and dynamic characterization of supercapacitors", EURAMET project
+23IND04 MetSuperCap.
+<https://zenodo.org/communities/metrology-for-static-and-dynamic-characterization-of-supercapacitors>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Each
+record has its own DOI (10.5281/zenodo.<record>); the record numbers are
+listed in README.md. Impedance spectra are not used.
+
+**MetSuperCap temperature and float-ageing records (40 records).** MetSuperCap
+consortium: INRIM (Zucca, M., Hassanzadeh, M., Conti, O., Pogliano, U.,
+Giusio, V.); University of Twente (Getiren Sevinç, B., Venugopal, P.,
+Rietveld, G.); CMI (Kučera, J., Bartová, L., Medina Rodriguez, A.L.,
+Kozhukhar, I.); RISE (Bhattacharjya, D., Chakraborty, A., Fast, L., Casanova
+Vasco, C.D.) (2026). Zenodo, same community, EURAMET project 23IND04
+MetSuperCap.
+<https://zenodo.org/communities/metrology-for-static-and-dynamic-characterization-of-supercapacitors>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Each
+record has its own DOI (10.5281/zenodo.<record>); the record numbers are
+listed in README.md.
+
+**Study of Accelerated Ageing Effects on Hybrid Supercapacitors Under
+Different Fast-Charging Strategies.** Patrizi, G. (2025). figshare, version 2.
+<https://doi.org/10.6084/m9.figshare.29153561>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The record asks
+that Patrizi, G., Canzanella, F., Corti, F., Laschi, M., Lozito, G., Vangi,
+D., Reatti, A. and Ciani, L., *IEEE Transactions on Instrumentation and
+Measurement* 74 (2025), <https://doi.org/10.1109/TIM.2025.3577838>, be cited.
+
+**Laboratory records of line-to-line and three-phase faults at a 60 kVA
+grid-following converter behind a Dy11 transformer.** Ventura, J., Hrdina, J.,
+Návrat, A., Stodola, M., Eid, A., Sanchez-Acevedo, S. and Montoya, F.G.
+(2026). Zenodo. <https://doi.org/10.5281/zenodo.24424837>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The data of
+arXiv:2509.10044.
+
+**Sensor-Based Operational Dataset of Main Ship Machinery (ARC Gloria).**
+Llamas Reinoso, J., Martinez-Santos, J.C. and Puertas, E. (2026). Zenodo,
+version 1.0.0. <https://doi.org/10.5281/zenodo.18330661>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Data for "Tracking aircraft engine EGT margin across maintenance events with
+geometry and finite-dimensional memory".** Shen, L. and Li, Y.-F. (2026).
+Zenodo, version 1.0. <https://doi.org/10.5281/zenodo.25364071>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Only the
+observations are used, not the EGT-margin labels.
+
+**Multisensor and Exhaust Gas Emissions Dataset for a Spark-Ignition Engine
+under Different Operating and Thermal Conditions.** Garcia-Basurto, A.,
+Elvira-Ortiz, D.A., Manríquez-Padilla, C.G., Perez-Cruz, A. and
+Saucedo-Dorantes, J.J. (2026). Zenodo, version 1.0.0.
+<https://doi.org/10.5281/zenodo.25134796>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**In-Cylinder Pressure, Knock Sensor Signal and Diesel Injection Timing Signal
+for Diesel-CNG Dual Fuel Engine with various Fuel Ratios at 0.7 Equivalence
+Ratio.** Mukhsin, M. (2021). Mendeley Data, V1.
+<https://doi.org/10.17632/2yvx7f9yfm.1>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Agricultural Load Cycles: Tractor Mission Profiles From Recorded Gnss and
+Can Bus Data.** Götz, K. (2025). Zenodo.
+<https://doi.org/10.5281/zenodo.14619787>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**An experimental data set for the SHM of a substructure of an engine fan
+blade from the MORPHO project.** Paunikar, S., Galanopoulos, G. and Rébillat,
+M. (the ReadMe adds Letellier, Monteiro, Zarouchas, Krenz, Wirth, Waris,
+Touze, Pantelelis, Loutas and Mechbal) (2025). Zenodo.
+<https://doi.org/10.5281/zenodo.14627730>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Funded by H2020
+MORPHO, grant agreement 101006854. Only actuator 1 of the guided-wave data is
+used.
+
+**Multifunctional Bondline Cracked Lap Shear Crack Growth Test Data of a
+Multifunctional Disbond Arrest Feature with Embedded Fibre Bragg Grating
+Sensor Tested at Ultimate Load 01, Limit Load 01 and Limit Load 02 (three
+records).** Steinmetz, J. and von der Heide, C., TU Braunschweig (2025).
+Zenodo, version 1.0.0. <https://doi.org/10.5281/zenodo.16794593>,
+<https://doi.org/10.5281/zenodo.16780390>,
+<https://doi.org/10.5281/zenodo.16793215>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). DFG project
+401136681. The readme cites *Functional Compliance of Multifunctional
+Bondlines with Disbond Arrest and Health Monitoring Features for Safe and
+Efficient Composite Joints* (Springer, 2025),
+<https://doi.org/10.1007/978-3-031-72422-0>. The camera images are not used.
+
+**Raw data for fatigue dataset for carbon fibre-reinforced polymers under uni-
+and multiaxial loads with varying biaxiality and stress ratios. Part 1:
+Proportional multiaxial loads.** Möller, M., TH Köln (2022). Mendeley Data,
+V1. <https://doi.org/10.17632/jpk2t755vg.1>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Multi-Sensor Tool Wear End Milling (MSTW EndMill) Dataset.** Sayyad, S.,
+Kumar, S. and Bongale, A. (2026). figshare, version 2.
+<https://doi.org/10.6084/m9.figshare.31801795>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). 150 of the 848
+recordings are used, 6 per tool.
+
+**Tool wear in drilling of Inconel 718 plates.** Artabe Zamalloa, A.,
+Polvorosa, R., Fernández Valdivieso, A. and Ponce Vanegas, F. (2026). DIPC
+Dataverse, version 1.0. <https://doi.org/10.82518/TTACDO>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Related
+publication: Ponce-Vanegas, F., Artabe, A., Polvorosa, R., Espina-Navarro, R.,
+Fernández, A. and López de Lacalle, N., "A Bayesian state-space model for tool
+wear estimation in drilling of Inconel 718", preprint
+<http://hdl.handle.net/20.500.11824/2149>. The data is published with the
+permission of ITP Aero.
+
+**Peripheral end milling of thin-walled Ti6Al4V alloy: a multi-sensor dataset
+for process modelling and condition monitoring studies.** Nair, V.S.,
+Krishnasamy, R., Saravanamurugan, S., Krishnakumar, P. and Hussain, M.F.
+(2026). Zenodo, version 1.0.0. <https://doi.org/10.5281/zenodo.24503092>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+**Turning Dataset for Chatter Diagnosis Using Machine Learning.** Khasawneh,
+F.A., Otto, A. and Yesilli, M.C. (2019). Mendeley Data, V1.
+<https://doi.org/10.17632/hvm4wh3jzx.1>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The description
+asks that Yesilli, Khasawneh and Otto, arXiv:1905.08671 and arXiv:1905.01982
+(2019), be cited. Only the raw time series are used.
+
+**Open multimodal dataset for rolling bearing degradation.** Doseděl, M.,
+Hnidka, J. and Havránek, Z., CEITEC Brno University of Technology (2026). EOSC
+CZ Data Repository, version 1.2.0 (<https://doi.org/10.48700/r9msd-3cg43>).
+<https://doi.org/10.48700/m1qyd-htm14>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The readme asks
+that the dataset and the data article "A multimodal run-to-failure dataset for
+rolling bearing degradation" (*Data in Brief*, submitted) be cited. Four tests
+are used whole; of the other 41, the acoustic emission log and 8 vibration
+records each.
+
+**Gear wear run-to-failure dataset.** Feng, K., Borghesani, P., Chang, H.,
+Chin, Z.Y., Peng, Z. and Smith, W., UNSW Sydney (2021). Mendeley Data, V2.
+<https://doi.org/10.17632/p2yryg9k6z.2>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The readme asks to
+consider citing Feng et al., *MSSP* 150 (2021) 107258; Chin et al., *MSSP* 146
+(2021) 107070; Chang et al., *Wear* 484-485 (2021) 203724; Feng et al., *MSSP*
+165 (2022) 108319.
+
+**Run-to-failure vibration dataset of self-aligning double-row ball bearings –
+PART 2.** Gabrielli, A., Arpa, L., Battarra, M. and Mucchi, E., University of
+Ferrara (2024). Mendeley Data, V2. <https://doi.org/10.17632/zz8hpyx939.2>.
+Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The
+readme refers to Gabrielli, A., Battarra, M., Mucchi, E. and Dalpiaz, G.,
+"Physics-based prognostics of rolling-element bearings: the Equivalent Damaged
+Volume algorithm", *MSSP* (2024); that article (not the data) is CC BY-NC-ND
+4.0.
+
+**Run-to-failure vibration dataset of a three-stages planetary gearbox – PART
+1, 2 and 3.** Passadore, C., Cristofori, G., Battarra, M. and Mucchi, E.,
+University of Ferrara (2025). Mendeley Data, V1.
+<https://doi.org/10.17632/3n94byb6fk.1>,
+<https://doi.org/10.17632/w76ff4r2jh.1>,
+<https://doi.org/10.17632/4kbmt4ht46.1>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Every fourth
+operating hour of the 1,006 hours is used.
+
+**Journal Bearing Fault Detection in a Vertical Motor-Pump Testbed.** Jung, W.
+(2026). Mendeley Data, V1. <https://doi.org/10.17632/x2hrn4vfrt.1>. Licensed
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Credit requested, not required
 
 **Mesa del Sol microgrid.** Bashir, A., Leap, C., Blumenthal, A. et al.
@@ -1208,6 +1399,41 @@ domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/);
 no credit is required, a citation is polite. Funded by the Polish National
 Science Centre, grant 2021/41/N/ST8/03365. The acoustic emission databases
 are not used.
+
+**Raw data, python scripts and analysed data used for investigating energy
+dissipation for a methodology to fatigue master curves.** Stikkelorum, S., TU
+Delft (2019). 4TU.ResearchData.
+<https://doi.org/10.4121/uuid:2b9a6683-fc9f-46c7-91d1-b03a30571402>. Dedicated
+to the public domain under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/); no credit is
+required, a citation is polite. Only the machine logs of 13 coupons are used,
+not the acoustic emission or the images.
+
+**Data underlying the master thesis: A Viscoelastic Analysis Approach to the
+Energy Dissipation in Fatigue of Fibre Reinforced Polymer Composites.** Krieg,
+L., TU Delft (2025). 4TU.ResearchData.
+<https://doi.org/10.4121/8b067ae3-3c68-4fa5-bb2e-2a339927dd3a>. Dedicated to
+the public domain under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/); no credit is
+required, a citation is polite. Only the 21 raw fatigue logs are used.
+
+**UiA Accelerated Life Time Bearing Test Rig – Test 1, 250 rpm.** Klausen, A.,
+University of Agder (2020). DataverseNO, V2.1.
+<https://doi.org/10.18710/BG1QNG>. Dedicated to the public domain under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/); no credit is
+required, a citation is polite. The readme asks that Klausen et al.,
+*Modeling, Identification and Control* 38(3) (2017),
+<https://doi.org/10.4173/mic.2017.3.4>, and *IFAC-PapersOnLine* 50(1) (2017),
+<https://doi.org/10.1016/j.ifacol.2017.08.2262>, be cited.
+
+**UiA Accelerated Life Time Bearing Test Rig – Test 3, Variable speed around
+50rpm.** Klausen, A., University of Agder (2021). DataverseNO, V1.1.
+<https://doi.org/10.18710/NZJOIS>. Dedicated to the public domain under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/); no credit is
+required, a citation is polite. The readme asks that Klausen et al.,
+*Mechanical Systems and Signal Processing* 139 (2020),
+<https://doi.org/10.1016/j.ymssp.2019.106422>, be cited. Every third file is
+used.
 
 ## Validation only, not trained on
 

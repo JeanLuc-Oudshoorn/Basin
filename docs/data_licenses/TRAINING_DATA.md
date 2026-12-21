@@ -4,7 +4,7 @@ One list of all data that goes into the model, for anyone who wants to know.
 The licence of each real dataset is explained in [README.md](README.md); the
 credit lines are in [ATTRIBUTIONS.md](ATTRIBUTIONS.md).
 
-State: 2026-12-20.
+State: 2026-12-21.
 
 ## The two phases
 
@@ -318,6 +318,43 @@ added on 2026-12-20".
 | LG M50LT cells with an internal thermocouple (TU Berlin) | `tub_internal_temperature` | DepositOnce depositonce-25110 | CC BY 4.0 | 519 |
 | NMC, NCA and LFP cells under randomised current (Turku) | `fairdata_random_current` | Fairdata b07462e8 | CC BY 4.0 | 808 |
 | 15 LFP 18650 cells, design of experiments on ageing (TU Berlin) | `tub_lfp_doe` | DepositOnce depositonce-24800 | CC BY 4.0 | 532 |
+
+### `real_add_v5_cps` (2026-12-21, 11,652 tables, at most five covariates)
+
+Cyber-physical recordings of the kinds in the two benchmarks, chosen for
+quality over quantity: supercapacitor ageing and a power converter, engines
+(ship, airline turbofan, test-bench and tractor engines), composite and
+bonded-joint fatigue, machining tool wear and chatter, and bearings and gears
+run to failure. At most 1,000 tables per source. The raw downloads were
+deleted after the build; see README.md, "Cyber-physical datasets, added on
+2026-12-21".
+
+| Dataset | Source | From | Licence | Tables |
+|---|---|---|---|---:|
+| Supercapacitors aged at 65 °C, check-ups up to 43,000 cycles (MetSuperCap, INRIM) | `metsupercap_ageing` | Zenodo community MetSuperCap | CC BY 4.0 | 366 |
+| Supercapacitors and modules from -40 to +70 °C, 1,000 h float ageing (MetSuperCap) | `metsupercap_temperature` | Zenodo community MetSuperCap | CC BY 4.0 | 330 |
+| 8 hybrid supercapacitors aged to 70 % under fast-charging strategies | `hybrid_supercap_fastcharge` | figshare 29153561 | CC BY 4.0 | 506 |
+| 60 kVA grid converter, line-to-line and three-phase faults, 10 kHz | `converter_faults_60kva` | Zenodo 24424837 | CC BY 4.0 | 557 |
+| Ship main engine and two generators, three months at 1 s (ARC Gloria) | `arc_gloria_ship` | Zenodo 18330661 | CC BY 4.0 | 617 |
+| Airline turbofan take-off snapshots over 4-5 years (MAGNE) | `magne_egt_margin` | Zenodo 25364071 | CC BY 4.0 | 110 |
+| Spark-ignition engine sensors at 2 kHz with exhaust-gas analyser | `si_engine_emissions` | Zenodo 25134796 | CC BY 4.0 | 544 |
+| Diesel-CNG dual-fuel engine: cylinder pressure, knock, injection per crank degree | `dual_fuel_engine` | Mendeley 2yvx7f9yfm | CC BY 4.0 | 448 |
+| Five tractors, about 1,245 h of field work, CAN bus at 5 Hz | `tractor_mission_profiles` | Zenodo 14619787 | CC BY 4.0 | 722 |
+| Composite fan-blade panel to failure: guided waves, 16 FBG strains, machine log (MORPHO) | `morpho_fan_blade_panel` | Zenodo 14627730 | CC BY 4.0 | 478 |
+| Bonded composite joints with a growing disbond, FBG strain over ~1M cycles (TU Braunschweig) | `bondline_cls_fbg` | Zenodo 16794593, Zenodo 16780390, Zenodo 16793215 | CC BY 4.0 | 396 |
+| 149 carbon-fibre tubes under multiaxial fatigue (TH Köln) | `cfrp_tube_multiaxial_thk` | Mendeley jpk2t755vg | CC BY 4.0 | 626 |
+| 13 carbon-epoxy coupons, 4 lay-ups, fatigued to failure (TU Delft) | `coupon_fatigue_energy` | 4TU 2b9a6683 | CC0 1.0 | 175 |
+| 21 glass-fibre cross-ply specimens fatigued to fracture (TU Delft) | `eglass_crossply_fatigue` | 4TU 8b067ae3 | CC0 1.0 | 268 |
+| 25 end mills from new to worn: vibration, forces, spindle current (MSTW) | `mstw_endmill` | figshare 31801795 | CC BY 4.0 | 864 |
+| 7 drills run to breakage in Inconel 718: spindle and feed currents | `inconel_drilling` | DIPC Dataverse TTACDO | CC BY 4.0 | 831 |
+| Thin-wall Ti6Al4V end milling: 6-axis forces, accelerations, laser distance | `ti_thin_wall_milling` | Zenodo 24503092 | CC BY 4.0 | 703 |
+| Turning with chatter: boring-bar and tool-post accelerations, microphone at 160 kHz | `chatter_turning` | Mendeley hvm4wh3jzx | CC BY 4.0 | 802 |
+| 45 rolling bearings run to failure: vibration, AE, temperature, torque (CEITEC) | `ceitec_bearing` | EOSC CZ m1qyd-htm14 | CC BY 4.0 | 788 |
+| Two bearings run to failure at 250 rpm and variable ~50 rpm (UiA) | `uia_bearing` | DataverseNO BG1QNG, DataverseNO NZJOIS | CC0 1.0 | 387 |
+| Spur gear wear run to failure, two accelerometers (UNSW) | `unsw_gear_wear` | Mendeley p2yryg9k6z | CC BY 4.0 | 240 |
+| Three self-aligning ball bearings run to failure, 5-min snapshots (Ferrara) | `ferrara_bearing` | Mendeley zz8hpyx939 | CC BY 4.0 | 193 |
+| Three-stage planetary gearbox run to sun-gear failure over 1,006 h (Ferrara) | `ferrara_planetary_gearbox` | Mendeley 3n94byb6fk, Mendeley w76ff4r2jh, Mendeley 4kbmt4ht46 | CC BY 4.0 | 225 |
+| Vertical motor-pump with journal-bearing clearance faults, 16 channels | `journal_bearing_pump` | Mendeley x2hrn4vfrt | CC BY 4.0 | 476 |
 
 ## BasinNext (`src/15_basin_tiny`)
 

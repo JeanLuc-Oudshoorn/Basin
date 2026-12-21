@@ -4986,24 +4986,30 @@ def sources(public=None, ind_eval_folder=None, caster_folder=None):
     }
     for source, prefix in IND_EVAL_TASKS.items():
         available[source] = lambda s=source, p=prefix: ind_eval(ind, s, p)
-    for source, reader in _battery_readers().items():
+    for source, reader in _added_readers().items():
         if source in available:
-            raise ValueError(f"Battery source {source!r} is named twice")
+            raise ValueError(f"Source {source!r} is named twice")
         available[source] = lambda r=reader: r(public)
     return available
 
 
-def _battery_readers():
-    """The battery sources added on 2026-12-20 (collection real_add_v4_batteries).
+def _added_readers():
+    """The sources added from 2026-12-20 on, kept in modules next to this file.
 
-    They live in `real_battery_sources.py` and its modules, next to this file.
+    `real_battery_sources.py`: the batteries of collection real_add_v4_batteries.
+    `real_cps_sources.py`: capacitors and power electronics, engines, composite
+    fatigue, machining, bearings and gears (collection real_add_v5_cps).
     """
     here = str(Path(__file__).resolve().parent)
     if here not in sys.path:
         sys.path.insert(0, here)
-    from real_battery_sources import READERS
+    from real_battery_sources import READERS as BATTERIES
+    from real_cps_sources import READERS as CPS
 
-    return READERS
+    twice = sorted(set(BATTERIES) & set(CPS))
+    if twice:
+        raise ValueError(f"Sources named twice: {twice}")
+    return {**BATTERIES, **CPS}
 
 
 def pieces(rows):

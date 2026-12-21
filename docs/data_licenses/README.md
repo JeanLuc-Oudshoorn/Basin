@@ -879,6 +879,117 @@ Notes:
 - The raw downloads (about 75 GB in `D:\Basin\claude_scratch\battery_raw`)
   were deleted after the build.
 
+### Cyber-physical datasets, added on 2026-12-21 (collection `real_add_v5_cps`)
+
+After the batteries, the user asked for more real recordings of the other
+kinds of data in Basin's two benchmarks: capacitors and power electronics,
+engines, composite-material fatigue, machining, and bearings and gears. A
+search of 2026-12-20 (record metadata only) found about 90 candidates. The
+user's rule for this batch: take only the substantial, high-quality datasets
+that resemble the benchmark data (NASA and the operational sensor benchmark),
+even if that means five or six per kind, so as not to dilute the training data
+with weak recordings. 29 were chosen and downloaded; each was then inspected,
+and 6 were dropped (below). The 23 kept give 24 sources (the MetSuperCap
+records are split in two). The other rules are those of the battery batch:
+records under 10 GB whole, a spread-out part of larger ones, at most 1,000
+tables per source, raw downloads deleted after the build.
+
+The collection: `data/01_real_tables/real_add_v5_cps`, 11,652 tables, 21.3
+million rows, at most five covariates per table, built 2026-12-21 from 24
+sources. The readers are in `src/01_data_generation/real_cps_a.py` to
+`real_cps_e.py`, merged in `real_cps_sources.py`; each reader's docstring says
+what was read and how the pieces were spread over units, conditions and life.
+Where the data has bursts (vibration snapshots, guided waves, acoustic
+emission), the readers follow the NASA benchmark's conversion: a few bursts
+kept whole, plus a trend view over the whole life with one row per burst.
+`QUALITY.md` in the collection folder ranks the sources.
+
+Licences were read from each record's own metadata (Zenodo API, DataCite
+`rightsList`, the Mendeley public API, the Dataverse and figshare APIs) on
+2026-12-20 and 2026-12-21, and every readme, licence or text file that came
+with a download was searched for licence text and for "NASA". 21 sources are
+CC BY 4.0 and 3 sources (4 records) are CC0 1.0; none of the files contradicts
+its record (two dropped datasets did, see below). No code that came with a
+download was run, and no pickle was read.
+
+| Kind | Dataset | Where from (what was fetched) | Source name | Licence | Tables |
+|---|---|---|---|---|---:|
+| capacitors | Supercapacitors aged at 65 °C, check-ups up to 43,000 cycles (MetSuperCap, INRIM) | Zenodo community MetSuperCap; 52 records, without impedance spectra | `metsupercap_ageing` | CC BY 4.0 | 366 |
+| capacitors | Supercapacitors and modules from -40 to +70 °C, 1,000 h float ageing (MetSuperCap) | Zenodo community MetSuperCap; 40 records, without impedance spectra and training logs | `metsupercap_temperature` | CC BY 4.0 | 330 |
+| capacitors | 8 hybrid supercapacitors aged to 70 % under fast-charging strategies | figshare 29153561 | `hybrid_supercap_fastcharge` | CC BY 4.0 | 506 |
+| power electronics | 60 kVA grid converter, line-to-line and three-phase faults, 10 kHz | Zenodo 24424837 | `converter_faults_60kva` | CC BY 4.0 | 557 |
+| engines | Ship main engine and two generators, three months at 1 s (ARC Gloria) | Zenodo 18330661 | `arc_gloria_ship` | CC BY 4.0 | 617 |
+| engines | Airline turbofan take-off snapshots over 4-5 years (MAGNE) | Zenodo 25364071; observations only | `magne_egt_margin` | CC BY 4.0 | 110 |
+| engines | Spark-ignition engine sensors at 2 kHz with exhaust-gas analyser | Zenodo 25134796; data files, not the loaders | `si_engine_emissions` | CC BY 4.0 | 544 |
+| engines | Diesel-CNG dual-fuel engine: cylinder pressure, knock, injection per crank degree | Mendeley 2yvx7f9yfm; TDMS files and two workbooks | `dual_fuel_engine` | CC BY 4.0 | 448 |
+| engines | Five tractors, about 1,245 h of field work, CAN bus at 5 Hz | Zenodo 14619787; whole-year CSVs, not the pickled files | `tractor_mission_profiles` | CC BY 4.0 | 722 |
+| composites | Composite fan-blade panel to failure: guided waves, 16 FBG strains, machine log (MORPHO) | Zenodo 14627730; actuator 1 of the guided waves | `morpho_fan_blade_panel` | CC BY 4.0 | 478 |
+| composites | Bonded composite joints with a growing disbond, FBG strain over ~1M cycles (TU Braunschweig) | Zenodo 16794593, Zenodo 16780390, Zenodo 16793215; FBG and test-rig data of three records, not the images | `bondline_cls_fbg` | CC BY 4.0 | 396 |
+| composites | 149 carbon-fibre tubes under multiaxial fatigue (TH Köln) | Mendeley jpk2t755vg | `cfrp_tube_multiaxial_thk` | CC BY 4.0 | 626 |
+| composites | 13 carbon-epoxy coupons, 4 lay-ups, fatigued to failure (TU Delft) | 4TU 2b9a6683; machine logs of 13 coupons, by range reads | `coupon_fatigue_energy` | CC0 1.0 | 175 |
+| composites | 21 glass-fibre cross-ply specimens fatigued to fracture (TU Delft) | 4TU 8b067ae3; the raw fatigue logs | `eglass_crossply_fatigue` | CC0 1.0 | 268 |
+| machining | 25 end mills from new to worn: vibration, forces, spindle current (MSTW) | figshare 31801795; 150 of 848 recordings, by range reads | `mstw_endmill` | CC BY 4.0 | 864 |
+| machining | 7 drills run to breakage in Inconel 718: spindle and feed currents | DIPC Dataverse TTACDO | `inconel_drilling` | CC BY 4.0 | 831 |
+| machining | Thin-wall Ti6Al4V end milling: 6-axis forces, accelerations, laser distance | Zenodo 24503092; preprocessed sensor data | `ti_thin_wall_milling` | CC BY 4.0 | 703 |
+| machining | Turning with chatter: boring-bar and tool-post accelerations, microphone at 160 kHz | Mendeley hvm4wh3jzx; the raw time series | `chatter_turning` | CC BY 4.0 | 802 |
+| bearings | 45 rolling bearings run to failure: vibration, AE, temperature, torque (CEITEC) | EOSC CZ m1qyd-htm14; 4 tests whole, AE logs and 8 records of the others | `ceitec_bearing` | CC BY 4.0 | 788 |
+| bearings | Two bearings run to failure at 250 rpm and variable ~50 rpm (UiA) | DataverseNO BG1QNG, DataverseNO NZJOIS; Test 1 whole, every third file of Test 3 | `uia_bearing` | CC0 1.0 | 387 |
+| gears | Spur gear wear run to failure, two accelerometers (UNSW) | Mendeley p2yryg9k6z | `unsw_gear_wear` | CC BY 4.0 | 240 |
+| bearings | Three self-aligning ball bearings run to failure, 5-min snapshots (Ferrara) | Mendeley zz8hpyx939; Part 2 of two | `ferrara_bearing` | CC BY 4.0 | 193 |
+| gears | Three-stage planetary gearbox run to sun-gear failure over 1,006 h (Ferrara) | Mendeley 3n94byb6fk, Mendeley w76ff4r2jh, Mendeley 4kbmt4ht46; every fourth hour, by range reads | `ferrara_planetary_gearbox` | CC BY 4.0 | 225 |
+| bearings | Vertical motor-pump with journal-bearing clearance faults, 16 channels | Mendeley x2hrn4vfrt | `journal_bearing_pump` | CC BY 4.0 | 476 |
+
+Notes:
+
+- **Not NASA's, not test data.** None of these records is NASA data or made
+  from it, and none is a record of the operational sensor benchmark or a
+  validation source. The benchmark's planetary gearbox (Zenodo 24981437)
+  and titanium milling (figshare 27323346) are other records than
+  `ferrara_planetary_gearbox` and `ti_thin_wall_milling`.
+- **MetSuperCap records.** The two MetSuperCap sources read records of the
+  Zenodo community "Metrology for static and dynamic characterization of
+  supercapacitors" (EURAMET 23IND04), each CC BY 4.0 with its own DOI
+  10.5281/zenodo.<record>.
+  `metsupercap_ageing`: 24555942, 24556150, 24537215, 24556268, 22900242,
+  24556458, 23364244, 24561767, 24564758, 24565089, 24565441, 24566804,
+  24558916, 24566660, 23207395, 23207599, 23235839, 23235952, 23236137,
+  23389545, 23236242, 23389659, 23366714, 23389772, 23366892, 23366811,
+  23389981, 23367016, 23391623, 23397034, 23397196, 23397410, 24556696,
+  23397865, 23391758, 23391908, 23396742, 24557517, 23471251, 23474215,
+  23474674, 24557756, 19256329, 23529360, 23530043, 23534292, 23531098,
+  23534401, 23557953, 23558657, 23559262, 23563339, 23559860.
+  `metsupercap_temperature`: 24972828, 24972766, 24972671, 24972354, 24972135,
+  24589162, 24588815, 24587939, 19221571, 18377384, 18376328, 24062074,
+  24062003, 24061881, 24061793, 24061702, 24061593, 23982155, 23982095,
+  23982035, 23981986, 23981935, 23947679, 20273782, 20273477, 20272752,
+  20272380, 20271835, 20271573, 20209142, 20208983, 20208908, 20208833,
+  20208751, 20208473, 20206940, 20067760, 20055475, 20055208, 19259145.
+- **Ferrara bearings.** The readme of Mendeley zz8hpyx939 names CC BY-NC-ND
+  4.0, but only for the journal article it refers to; the dataset record
+  is CC BY 4.0.
+- **Dropped after inspection:**
+  - industrial punching (Zenodo 14782453): the record says CC BY 4.0, but
+    its datasheet says CC BY-NC-SA 4.0;
+  - tidal turbine foil fatigue (Mendeley pt4w8j9zb5): the record says
+    CC BY 4.0, but the summary document in it is marked "confidential &
+    proprietary";
+  - C45 turning (Mendeley y89s8vn8r4): short, box-shaped 50 Hz force traces;
+  - Landmark 5.68 MW gas turbine (Mendeley 6w3vy3ybhg): a hand-copied
+    hourly operator log with transcription errors;
+  - DTU FE8 bearing (doi:10.11583/dtu.31851214): no sampling rate or units,
+    timestamps that contradict the file spacing;
+  - DC-link capacitor (ScienceDB j00186.00267): two short captures with
+    unnamed channels;
+  - the Ferrara bearings Part 1 (solid 7z archives) was not fetched.
+- **Conversions.** TDMS files (npTDMS, or the reader's own seek-based TDMS
+  reader), Excel workbooks (calamine), RAR and 7z archives (bsdtar) and
+  MATLAB files were converted or unpacked once before reading where
+  needed, with packages run outside the project environment. To rebuild a
+  source, the raw data must be downloaded and converted again as its
+  reader's docstring says.
+- The raw downloads (about 70 GB in `D:\Basin\claude_scratch\cps_raw`)
+  were deleted after the build.
+
 ### Validation sources of BasinNext, added on 2026-12-16 (not for training)
 
 Found while looking for public recordings that resemble two NASA datasets
