@@ -4,7 +4,7 @@ One list of all data that goes into the model, for anyone who wants to know.
 The licence of each real dataset is explained in [README.md](README.md); the
 credit lines are in [ATTRIBUTIONS.md](ATTRIBUTIONS.md).
 
-State: 2026-12-16.
+State: 2026-12-21.
 
 ## The two phases
 
@@ -243,6 +243,118 @@ see README.md, "Second batch, added on 2026-12-13".
 | Guided waves through a water tank, 2012-2020 | `water_tank_waves` | Zenodo 18879904 | CC BY 4.0 | 190 |
 | Electromechanical cylinder on the ZeMA test bed | `zema_cylinder` | Zenodo 5185953 | CC BY 4.0 | 110 |
 
+
+### `real_add_v4_batteries` (2026-12-20, 36,212 tables, at most five covariates)
+
+Battery recordings for the coming larger models: lab cells of many
+chemistries (LFP, NMC, NCA, LMO, LCO, sodium-ion, sodium-metal chloride,
+lead-acid, alkaline, zinc-iodine flow), modules and packs, drive cycles,
+fast charging, calendar and cycle ageing, and field data of storage
+systems and home batteries. At most 1,000 tables per source. The raw
+downloads were deleted after the build; see README.md, "Battery datasets,
+added on 2026-12-20".
+
+| Dataset | Source | From | Licence | Tables |
+|---|---|---|---|---:|
+| 100 Ah LFP prismatic cells in development, 110 cells (Morrow) | `morrow_lfp_prismatic` | Zenodo 24261116 | CC BY 4.0 | 687 |
+| CALB 58 Ah NMC prismatic cells, ageing and characterisation (NEXTBMS) | `calb_nmc_prismatic` | Zenodo 25019208 | CC BY 4.0 | 798 |
+| 40 Ah Lishen and 280 Ah CATL/EVE LFP cells at several depths of discharge | `lfp_dod_cycling` | Zenodo 14576042 | CC BY 4.0 | 686 |
+| LG M50T 21700 cells, drive-cycle ageing (Imperial College) | `lg_m50t_drive_cycles` | Zenodo 10637534 | CC BY 4.0 | 658 |
+| LG M50T 21700 cells, reference tests over ageing (Imperial College) | `lg_m50t_rpt` | Zenodo 7235858 | CC BY 4.0 | 690 |
+| Parallel-connected packs under thermal gradients (Imperial College) | `parallel_packs_thermal` | Zenodo 10207731 | CC BY 4.0 | 708 |
+| LG M50 cells stored under 39 conditions, reference tests (WMG) | `wmg_calendar_lgm50` | Zenodo 14577286 | CC BY 4.0 | 888 |
+| Retired LFP cells, pulse tests | `retired_lfp_pulses` | Zenodo 25284388 | CC BY 4.0 | 558 |
+| LMO and NMC cells, pulse tests (TBSI-Lijing) | `lijing_pulses` | Zenodo 13360631 | CC BY 4.0 | 734 |
+| Nine NMC cylindrical cells of different designs, cycling | `nmc_cylindrical_9` | Zenodo 16538328 | CC BY 4.0 | 649 |
+| Sunwoda cells, cycling (TBSI) | `sunwoda_cells` | Zenodo 10715209 | CC BY 4.0 | 765 |
+| LFP 18650 cells aged at different C-rates (Birmingham) | `birmingham_lfp_crate` | Zenodo 22286450 | CC BY 4.0 | 724 |
+| 199 NMC and LFP coin cells built by a robot (Empa) | `empa_aurora_coin` | Zenodo 15481956 | CC BY 4.0 | 793 |
+| 88 coin cells under uneven, randomised usage (Cambridge) | `cambridge_uneven_coin` | Zenodo 6645536 | CC BY 4.0 | 526 |
+| Second-life cells under random discharge | `che_random_discharge` | Zenodo 14622369 | CC BY 4.0 | 387 |
+| Lithium-ion cells cycled with impedance check-ups (Cambridge) | `cambridge_capacity_cells` | Zenodo 3633835 | CC BY 4.0 | 392 |
+| Duracell AAA alkaline cells discharged | `duracell_alkaline` | Zenodo 20802274 | CC BY 4.0 | 163 |
+| Melasta LCO pouch cells, power availability tests | `melasta_lco_pouch` | Zenodo 17334615 | CC BY 4.0 | 347 |
+| Sodium-ion coin cells, formation and cycling | `naion_formation_coin` | Zenodo 7981011 | CC BY 4.0 | 462 |
+| Sodium-ion cells, drive-cycle and pulse tests (HiNa, Transimage) | `sodium_ion_dynamic` | Zenodo 13836819 | CC BY 4.0 | 536 |
+| Sodium-ion and lithium-ion 18650 cells discharged in the cold | `naion_cold_18650` | Zenodo 17349276 | CC BY 4.0 | 862 |
+| Sodium-ion 12 V starter pack, cold-start pulses | `naion_starter_pack` | Zenodo 17459188 | CC BY 4.0 | 198 |
+| Sodium-metal chloride (ZEBRA) cells | `zebra_cells` | Zenodo 18258593 | CC BY 4.0 | 327 |
+| Sodium-metal chloride (ZEBRA) modules | `zebra_modules` | Zenodo 18258593, Zenodo 18743065 | CC BY 4.0 | 813 |
+| 1200 Ah OPzS lead-acid battery bank | `opzs_lead_acid` | Zenodo 17252822 | CC BY 4.0 | 526 |
+| Zinc-iodine hybrid flow battery cells | `zinc_iodine_flow` | Zenodo 18961879 | CC BY 4.0 | 231 |
+| Pouch cells with fibre Bragg grating sensors, WLTP and thermal abuse | `fbg_pouch_cells` | Zenodo 15388590 | CC BY 4.0 | 635 |
+| Cells tested with active cooling, eight thermocouples | `active_cooling_cells` | Zenodo 13808866 | CC BY 4.0 | 527 |
+| Tesla Model 3 2170 cells, drive cycles at six temperatures (McMaster) | `mcmaster_tesla_2170` | Borealis ZVTR4B | CC BY 4.0 | 731 |
+| Porsche Taycan LG E66 cell and 12-cell module (McMaster) | `mcmaster_taycan_e66` | Borealis 7JP3NM | CC BY 4.0 | 639 |
+| 72-cell PHEV pack with thermal faults made on purpose (McMaster) | `mcmaster_phev_pack_faults` | Borealis THZTJC | CC BY 4.0 | 356 |
+| Turnigy Graphene 5 Ah LiPo cells, drive cycles (McMaster) | `kollmeyer_turnigy_graphene` | Mendeley 4fx8cjprxm | CC BY 4.0 | 586 |
+| Samsung 30T 21700 cells, drive cycles (McMaster) | `kollmeyer_samsung_30t` | Mendeley 9xyvy2njj3 | CC BY 4.0 | 387 |
+| Six second-life EV packs in grid frequency regulation (Dalhousie) | `second_life_ev_packs_fr` | Mendeley sbh8pnpnmn | CC BY 4.0 | 861 |
+| CALB 58 Ah prismatic cells, characterisation and drive cycles | `calb_l148n58a_drive_cycles` | Mendeley ycx459r5c3 | CC BY 4.0 | 783 |
+| A123 LFP cylindrical cell, OCV and dynamic tests | `a123_lfp_dynamic` | Mendeley p8kf893yv3 | CC BY 4.0 | 615 |
+| LiFeYPO4 cells aged by constant current and WLTC | `lifeypo4_wltc_ageing` | Mendeley 47v5zdg4tw | CC BY 4.0 | 668 |
+| NMC and LFP cells under DST, FUDS, UDDS and US06 cycles | `dst_fuds_drive_cycles` | Mendeley rnvb47fp4t | CC BY 4.0 | 75 |
+| LFP, NCA and NMC 18650 cells, drive cycles and pulses (Malaya) | `malaya_18650_cells` | Mendeley 29kw38kzwj | CC BY 4.0 | 651 |
+| Cells aged under different cooling methods | `cooling_ageing_cells` | Mendeley p98wcs3g4b | CC BY 4.0 | 580 |
+| Molicel P45B 1s4p module with coolant and 22 temperatures | `molicel_p45b_module` | Zenodo 18405243 | CC BY 4.0 | 129 |
+| 18S 280 Ah LFP storage pack, CCCV and drive cycle | `lfp_storage_pack_18s` | Zenodo 20816912 | CC BY 4.0 | 170 |
+| 78 modules of three parallel cells at different states of health | `parallel_module_soh` | Mendeley ssrgfmb8vw | CC BY 4.0 | 454 |
+| Parallel-connected cells, full factorial design of experiments | `stanford_parallel_modules` | Mendeley zh58byr53c | CC BY 4.0 | 713 |
+| LG MJ1 cells aged under two-stage fast charging | `mj1_two_stage_fast_charge` | Mendeley 75dyz5mt6d | CC BY 4.0 | 536 |
+| LFP two-cell series pack, pulse trains at five temperatures | `lfp_series_pack_pulses` | Zenodo 23372521 | CC BY 4.0 | 710 |
+| 60 Samsung 30Q cells aged to the knee point | `samsung_30q_knee` | Mendeley zn82y35zr8 | CC BY 4.0 | 787 |
+| 12 Samsung 20R cells under four fast-charging protocols | `samsung_20r_fast_charge` | Mendeley y328pbyvy4 | CC BY 4.0 | 657 |
+| 228 Ah LFP mining cells, early calendar ageing | `mining_lfp_calendar` | Mendeley dhr726bk6z | CC BY 4.0 | 543 |
+| Six commercial sodium-ion cells down to -42 °C (RWTH) | `sodium_ion_low_temp` | Mendeley shn72p2y8t | CC BY 4.0 | 626 |
+| Grid battery storage container, nine racks at cell level | `grid_bess_racks` | Zenodo 20094787 | CC BY 4.0 | 842 |
+| eVTOL battery cells under flight mission profiles (Carnegie Mellon) | `evtol_cells` | KiltHub 14226830 | CC BY 4.0 | 661 |
+| Energy storage power station, cells in operation | `storage_station_cells` | Zenodo 18471156 | CC BY 4.0 | 731 |
+| PV-battery systems at two sites in Myanmar, 5 min | `myanmar_pv_bess` | Zenodo 24679133 | CC BY 4.0 | 376 |
+| PV and battery microgrid in Shenzhen (OpenCEM) | `opencem_microgrid` | Zenodo 21436223 | CC BY 4.0 | 424 |
+| 100 home batteries, NextGen trial in the ACT | `nextgen_home_batteries` | Zenodo 14885589 | CC BY 4.0 | 699 |
+| 50 Ah LFP prismatic cells ageing (SIT) | `sit_lfp_prismatic` | figshare (SIT) 32101523 | CC BY 4.0 | 569 |
+| 36-cell pack, CC-CV and WLTP, BMS over CAN | `upc_pack_wltp` | CORA data2395 | CC BY 4.0 | 831 |
+| LG M50LT cells, 12 drive cycles at 5 temperatures (TU Berlin) | `tub_drive_cycles` | DepositOnce depositonce-21133 | CC BY 4.0 | 693 |
+| LG M50LT cells with an internal thermocouple (TU Berlin) | `tub_internal_temperature` | DepositOnce depositonce-25110 | CC BY 4.0 | 519 |
+| NMC, NCA and LFP cells under randomised current (Turku) | `fairdata_random_current` | Fairdata b07462e8 | CC BY 4.0 | 808 |
+| 15 LFP 18650 cells, design of experiments on ageing (TU Berlin) | `tub_lfp_doe` | DepositOnce depositonce-24800 | CC BY 4.0 | 532 |
+
+### `real_add_v5_cps` (2026-12-21, 11,652 tables, at most five covariates)
+
+Cyber-physical recordings of the kinds in the two benchmarks, chosen for
+quality over quantity: supercapacitor ageing and a power converter, engines
+(ship, airline turbofan, test-bench and tractor engines), composite and
+bonded-joint fatigue, machining tool wear and chatter, and bearings and gears
+run to failure. At most 1,000 tables per source. The raw downloads were
+deleted after the build; see README.md, "Cyber-physical datasets, added on
+2026-12-21".
+
+| Dataset | Source | From | Licence | Tables |
+|---|---|---|---|---:|
+| Supercapacitors aged at 65 °C, check-ups up to 43,000 cycles (MetSuperCap, INRIM) | `metsupercap_ageing` | Zenodo community MetSuperCap | CC BY 4.0 | 366 |
+| Supercapacitors and modules from -40 to +70 °C, 1,000 h float ageing (MetSuperCap) | `metsupercap_temperature` | Zenodo community MetSuperCap | CC BY 4.0 | 330 |
+| 8 hybrid supercapacitors aged to 70 % under fast-charging strategies | `hybrid_supercap_fastcharge` | figshare 29153561 | CC BY 4.0 | 506 |
+| 60 kVA grid converter, line-to-line and three-phase faults, 10 kHz | `converter_faults_60kva` | Zenodo 24424837 | CC BY 4.0 | 557 |
+| Ship main engine and two generators, three months at 1 s (ARC Gloria) | `arc_gloria_ship` | Zenodo 18330661 | CC BY 4.0 | 617 |
+| Airline turbofan take-off snapshots over 4-5 years (MAGNE) | `magne_egt_margin` | Zenodo 25364071 | CC BY 4.0 | 110 |
+| Spark-ignition engine sensors at 2 kHz with exhaust-gas analyser | `si_engine_emissions` | Zenodo 25134796 | CC BY 4.0 | 544 |
+| Diesel-CNG dual-fuel engine: cylinder pressure, knock, injection per crank degree | `dual_fuel_engine` | Mendeley 2yvx7f9yfm | CC BY 4.0 | 448 |
+| Five tractors, about 1,245 h of field work, CAN bus at 5 Hz | `tractor_mission_profiles` | Zenodo 14619787 | CC BY 4.0 | 722 |
+| Composite fan-blade panel to failure: guided waves, 16 FBG strains, machine log (MORPHO) | `morpho_fan_blade_panel` | Zenodo 14627730 | CC BY 4.0 | 478 |
+| Bonded composite joints with a growing disbond, FBG strain over ~1M cycles (TU Braunschweig) | `bondline_cls_fbg` | Zenodo 16794593, Zenodo 16780390, Zenodo 16793215 | CC BY 4.0 | 396 |
+| 149 carbon-fibre tubes under multiaxial fatigue (TH Köln) | `cfrp_tube_multiaxial_thk` | Mendeley jpk2t755vg | CC BY 4.0 | 626 |
+| 13 carbon-epoxy coupons, 4 lay-ups, fatigued to failure (TU Delft) | `coupon_fatigue_energy` | 4TU 2b9a6683 | CC0 1.0 | 175 |
+| 21 glass-fibre cross-ply specimens fatigued to fracture (TU Delft) | `eglass_crossply_fatigue` | 4TU 8b067ae3 | CC0 1.0 | 268 |
+| 25 end mills from new to worn: vibration, forces, spindle current (MSTW) | `mstw_endmill` | figshare 31801795 | CC BY 4.0 | 864 |
+| 7 drills run to breakage in Inconel 718: spindle and feed currents | `inconel_drilling` | DIPC Dataverse TTACDO | CC BY 4.0 | 831 |
+| Thin-wall Ti6Al4V end milling: 6-axis forces, accelerations, laser distance | `ti_thin_wall_milling` | Zenodo 24503092 | CC BY 4.0 | 703 |
+| Turning with chatter: boring-bar and tool-post accelerations, microphone at 160 kHz | `chatter_turning` | Mendeley hvm4wh3jzx | CC BY 4.0 | 802 |
+| 45 rolling bearings run to failure: vibration, AE, temperature, torque (CEITEC) | `ceitec_bearing` | EOSC CZ m1qyd-htm14 | CC BY 4.0 | 788 |
+| Two bearings run to failure at 250 rpm and variable ~50 rpm (UiA) | `uia_bearing` | DataverseNO BG1QNG, DataverseNO NZJOIS | CC0 1.0 | 387 |
+| Spur gear wear run to failure, two accelerometers (UNSW) | `unsw_gear_wear` | Mendeley p2yryg9k6z | CC BY 4.0 | 240 |
+| Three self-aligning ball bearings run to failure, 5-min snapshots (Ferrara) | `ferrara_bearing` | Mendeley zz8hpyx939 | CC BY 4.0 | 193 |
+| Three-stage planetary gearbox run to sun-gear failure over 1,006 h (Ferrara) | `ferrara_planetary_gearbox` | Mendeley 3n94byb6fk, Mendeley w76ff4r2jh, Mendeley 4kbmt4ht46 | CC BY 4.0 | 225 |
+| Vertical motor-pump with journal-bearing clearance faults, 16 channels | `journal_bearing_pump` | Mendeley x2hrn4vfrt | CC BY 4.0 | 476 |
 
 ## BasinNext (`src/15_basin_tiny`)
 
