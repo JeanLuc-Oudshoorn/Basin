@@ -107,6 +107,11 @@ attention layers 490 (7.9 ms), the 8 cross-variate attention layers 616 includin
 ## Measured and not kept
 
 * **Merged matrix products** (qkv + gate weights concatenated): not bit-identical (455 of the 460 tested row counts differ).
+* **The residual add inside the matrix product** (`x.addmm_(a, W.t())` instead of `x + F.linear(a, W)`, 32 kernels fewer): cuBLAS
+  picks another algorithm when it has to read C; 846 of 2,103 tested row counts differ for the 896 <- 896 projection and 1,188 of 2,103
+  for the 896 <- 2,560 one (lengths 8 to 271 positions x 2 to 16 series).
+* **`F.rms_norm(x, None)` for the phase's `x * rsqrt(mean(x^2) + eps)`** (4 operations per group layer fewer): another reduction order,
+  6,354 of 11,376 tested rows identical.
 * **Stacked sums beyond the safe region**: differ for lengths 129, 255, 257 and every length above 256, and for more than 15 outputs.
 * **Head features first** (issued before the layers while the GPU is idle): +3.6% slower (paired), most at 512 steps and above, where
   the GPU then has nothing to overlap its work with. Head features after the layers (the research order) and interleaved: equal.
@@ -128,6 +133,34 @@ operation in the 16 layers (their matrix products keep the GPU busy) than in the
 covariates, the longer the matrix products and the slower every launch beside them. This is why the median over the benchmark set
 (which mixes 0 to 5 covariates) sits above the 21 ms of a 3-covariate, 256-step request. Only fewer launches help; CUDA graphs
 (the next stage) take the launches out of the CPU's path altogether.
+
+## Result (final code, RTX 5070, WSL2, float32, 120 requests; clean run on an otherwise idle PC)
+
+| | median | mean | p95 |
+|---|---|---|---|
+| research code, run the way the scores were made | 34.5 ms (paired run: 35.0) | 39.3 | 70.0 |
+| this module | **24.3 ms and 24.5 ms** | 30.1 | 63.9 / 64.3 |
+| paired (interleaved, 12 passes) ratio module / research | **0.697** (passes 0.685 to 0.705) | | |
+| Basin-Tiny pure PyTorch, same chain of runs | 22.6 ms and 22.1 ms | 36.4 / 35.7 | 67.7 / 66.4 |
+
+Per history length (median, ms; 64 / 128 / 256 / 512 / 1,024 / 2,048): research 33.1 / 33.3 / 34.3 / 34.9 / 37.7 / 58.7; module
+22.4 / 22.7 / 23.6 / 24.5 / 30.8 / 52.6; Basin-Tiny 63.4 / 64.0 / 21.7 / 21.7 / 21.6 / 21.4 (three model calls below 256 steps).
+Module against Basin-Tiny in the same chain: +9% (+7.7% to +10.7% depending on the pairing). The machine drifts by 5 to 15% between
+runs (an hour earlier, with the desktop in use: research 31.6, module 22.6, Basin-Tiny 20.5 ms; in between: 36.8 / 25.3 / 23.0), so only
+the ratios are comparable. Launches per forecast (256 steps, 3 covariates): 2,458 -> 1,531 ATen operations, 2,646 -> 1,640 CUDA
+kernels. GPU kernel time there: 10.8 ms, of which matrix products 7.6, element-wise 1.5, attention 0.7, norms and reductions 0.6,
+copies and gathers 0.3 (at 512 steps / 5 covariates: 20.4 ms, matrix products 15.3).
+
+Paired gains per commit (A/B against the previous commit): e30bd00 0.808 against the research code (first module), 3114f3c 0.725,
+960547c 0.714, 60dd827 0.983, 74b0b3d 0.995 (the last two against their predecessor; 0.714 x 0.983 x 0.995 = 0.698, measured clean:
+0.697).
+
+## CUDA-graph probe (the next stage; `graph_probe.py`)
+
+The module's request tail captured as it is into a CUDA graph and replayed: 35 of 35 (history length, covariates) combinations of the
+bench set return exactly the bits of the eager call. Median over the 120 requests: eager call 21.9 ms (no transfers, steady state),
+graph replay 12.3 ms, request cycle with transfers 12.5 ms (per length 64 / 128 / 256 / 512 / 1,024 / 2,048: 7.7 / 8.8 / 11.6 / 13.5 /
+22.2 / 42.3). The GPU's own kernel time is the floor of a replay.
 
 ## Verification
 

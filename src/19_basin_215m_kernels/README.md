@@ -22,6 +22,14 @@ quantiles = forecast_one(
 
 `context` is a float32 vector (NaN = missing); `covariates` is a float32 array of shape (K, L) on the same time axis, or `None`.
 
+## Result of level 1 (plain PyTorch)
+
+On the RTX 5070 (WSL2, float32) one forecast takes a median of **25.3 ms** against **36.8 ms** for the research code run the way the
+published scores were made: **31% less time** (paired, interleaved A/B: 0.689), with forecasts identical in every raw bit on the GPU and
+on the CPU (260 + 64 parity requests, 1,000+ fuzzed requests, the NASA, operational and validation sets). Measured in the same run,
+Basin-Tiny's pure-PyTorch module takes 23.0 ms: Basin-215M is 9 to 10% slower. Details, the per-length table and the verification:
+`docs/benchmark_results/BASIN_215M_PYTORCH_LATENCY.md`; what was tried, kept and rejected: `OPTIMIZATION_LOG.md`.
+
 ## The recipe being timed
 
 The reported Basin-215M scores come from `eval_220m_full.py --no-up128`, and this is what `forecast_one` does:
