@@ -50,7 +50,26 @@ only differ in shape, and because the generator carries over to the next stage (
 
 ## Results
 
-(see the end of this file)
+*The clean speed test is pending: the GPU was shared with another program while this stage was built. The numbers below are paired ratios from that time; the absolute latency on an idle machine is added when it has been measured.*
+
+### What each step gave
+
+Paired A/B of the version after the step against the pure PyTorch module (the same interleaved protocol as `OPTIMIZATION_LOG.md`; the steps up to
+the arena were measured while another program used the GPU, so the ratios are what counts, and they are a little optimistic for the early ones
+and pessimistic for the late ones):
+
+| Step | Commit | Paired ratio against the pure module |
+|---|---|---|
+| hand-written kernels for the layers (RoPE and value mix, gate, SwiGLU), the rest eager | (not kept) | 0.963 |
+| the forward recorded and replayed as straight-line Python, views and constants folded | `94c91a4` | 0.988 |
+| runs of element-wise operations fused into generated kernels | `94c91a4` | 0.905 |
+| data movement (`cat`, `stack`, `flip`, `clone`, `index_select`) read by the kernels | `94c91a4` | 0.886 |
+| results in one arena, calls without a per-call allocation, builtin torch calls, RoPE and phase without in-place writes | `155350a` | 0.859 (contended; 0.667 on the fastest request) |
+| RoPE and the group rotation as one expression, operations of broadcast shapes in one kernel, 32-bit index arithmetic, dense groups without coordinates | `95ea973` | (clean test pending) |
+
+Launches per forecast at 256 steps with 3 covariates: 1,640 CUDA kernels (pure) -> about 850 launches (130 ATen / cuBLAS matrix products, 66 norms,
+24 attentions, ~110 sums, scans and other reductions, ~240 generated kernels, 50 residual additions, the rest single operations that nothing
+neighbours). The GPU time of the generated kernels at 2,048 steps with 5 covariates is 7.8 ms of 125 ms; at 256 steps 0.8 ms.
 
 ## Tried and rejected
 
@@ -61,3 +80,37 @@ only differ in shape, and because the generator carries over to the next stage (
 * **Hand-written layer kernels** (RoPE and value mix, gate, SwiGLU; bit-identical, 640 of 640 calls): -3.7%; their work is done by the generated
   kernels now.
 * **`addmm_` / `F.rms_norm` for the residual add and the phase normalisation**: not bit-identical (`OPTIMIZATION_LOG.md`).
+* **Pass-through of RoPE as `x * 1 + y * 0`**: changes the sign of a zero (`-0.0 + +0.0`); the pass-through half is selected with a `where` instead.
+* **Reductions in the kernels** (the 63 `sum`s of the head): the order of PyTorch's reduction kernel depends on the row length, the number of
+  outputs and the address of each row; Basin-Tiny's reproduction (`_lsum`) covers aligned rows only, the head's rows are 255, 257, 127 long.
+
+## Verification
+
+All on the final code, comparing the raw bits of the float32 forecasts against the research code or the pure module:
+
+* `tape_check.py`: the 260 parity requests, 3 calls each (the third replays the plan): **260 of 260 identical, 73 shapes, all with fused plans**;
+* `edge_cases.py --repeat 3`: 15 of 15 (1- and 2-step histories, all NaN, infinities, constants, over-length, float64, strided input);
+* `fuzz.py --repeat 3`: **300 of 300** random requests (2 to 2,600 steps, 0 to 7 covariates, gaps, batches, masks) and 150 of 150 single requests,
+  each through the research code and the Triton model (3 calls);
+* `full_eval.py --repeat 3`, every forecast of the benchmark sets: **NASA 4,985 of 4,985, operational 4,330 of 4,330, validation 3,991 of 3,991 identical in every raw bit**; nMASE / nCRPS 0.712782 / 0.632957, 0.542489 / 0.463087 and 0.541890 / 0.470757, the same for the research code and the Triton version;
+* the pure module with the Triton switches off: `parity.py` 260 of 260 and 64 of 64 on the GPU and on the CPU, and the Triton model on a CPU
+  (it runs the pure code) 260 of 260 and 64 of 64.
+
+## Evidence for the next stage (CUDA graphs)
+
+`tape_graph_probe.py` captures the replay of a plan (ATen calls, cuBLAS products and generated kernels together) into a CUDA graph. It works, and
+the replay returns the very bits of the eager replay. (Timings: pending the clean test.) The arena makes the buffers of the fused kernels static, which a graph needs; the
+cuBLAS and attention calls are captured as they are. (`graph_probe.py`: the pure module alone, no Triton, captures and replays bit for bit too.)
+
+## Caveats
+
+* **First calls of a shape.** The first forecast of a shape runs the pure model (it builds the shape's caches), the second records, compiles and
+  checks the plan (0.3 to 1.5 s with the kernels compiled; the first run on a new machine also compiles about 200 different generated kernels,
+  a few minutes, and keeps them in `_generated/` and in Triton's own cache), from the third on the plan is replayed. A service can run the
+  common shapes at start-up. The plans of the 256 most recently used shapes are kept.
+* One request at a time per process: the plans share one arena and Triton's stream handle is a module-level variable.
+* GPU only (an NVIDIA GPU with Triton); on a CPU the model is the pure PyTorch one.
+* The kernels were verified on one GPU (RTX 5070, sm_120), one torch / cuBLAS / Triton version and WSL2. The replayed ATen calls are the
+  pure module's own, so the bits follow the pure module on any GPU; the generated kernels use IEEE operations only, and every new shape is
+  compared with the pure forward before its plan is used (a shape that differs runs without fusion, or as the pure model).
+* `basin_215m_triton.py` imports `basin_215m_pytorch.py`, `tape.py`, `fuse.py` and `fuse_group.py`; a release needs all of them.

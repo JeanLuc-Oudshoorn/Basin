@@ -1,16 +1,21 @@
 """A tape compiler for one forward pass of a PyTorch model whose control flow depends on shapes only.
 
-`trace` records every ATen operation of a call (a `TorchDispatchMode`), `build` turns the record into a `Plan`:
+`Tracer` (a `TorchDispatchMode`) records every ATen operation of a call; `build` turns the record into a `Plan`:
 
-  * views (`view`, `permute`, `slice`, ...) are not executed: every tensor is a geometry (shape, strides, offset) on the
-    tensor that owns its storage, and an operation that needs a view gets it from one `as_strided` of the owner;
+  * views (`view`, `permute`, `slice`, ...) and every operation whose result shares the storage of an argument are not executed:
+    each tensor is a geometry (shape, strides, offset) on the tensor that owns its storage, and an operation that needs a view
+    gets it from one `as_strided` of the owner;
   * operations that depend on nothing but constants (weights, cached tables) are evaluated once, at trace time;
   * operations whose results nobody reads are dropped;
-  * (see `fuse.py`) runs of element-wise operations become single Triton kernels;
-  * the rest is replayed as straight-line Python (`exec`), one ATen call per operation, with nothing in between.
+  * runs of element-wise operations and of data movement become single generated Triton kernels (`fuse.py`, `fuse_group.py`),
+    whose results live in one shared arena (`Arena`, offsets from the lifetimes of the tensors) instead of being allocated;
+  * the rest is replayed as straight-line Python (`exec`), one ATen call per operation, with nothing in between, and a tensor is
+    deleted after its last use.
 
-The replay executes the very ATen calls of the traced forward (same operations, same arguments, same shapes and strides), so
-the bits are those of the traced forward; `Plan.check` compares them on the traced input to be sure.
+The replay executes the very ATen calls of the traced forward (same operations, same arguments, same shapes and strides), and the
+kernels reproduce the rounding of the operations they replace, so the bits are those of the traced forward. That is not taken on
+trust: the model that uses this (`basin_215m_triton.py`) runs every new plan on two inputs and compares it, bit for bit, with the
+traced forward before the plan is used.
 """
 
 from __future__ import annotations
