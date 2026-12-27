@@ -124,11 +124,35 @@ def main():
         help="path of another module file to compare against (e.g. research.py)",
     )
     ap.add_argument("--module", default=str(MODULE))
+    ap.add_argument(
+        "--ref-set",
+        nargs="*",
+        default=[],
+        help="Class.attr=int settings applied to the reference module",
+    )
+    ap.add_argument(
+        "--work-set",
+        nargs="*",
+        default=[],
+        help="Class.attr=int settings applied to the working module",
+    )
     ap.add_argument("--set", default="bench")
     ap.add_argument(
         "--threads", type=int, default=0, help="CPU threads (0 = leave the default)"
     )
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument(
+        "--min-len",
+        type=int,
+        default=0,
+        help="only requests with at least this many steps",
+    )
+    ap.add_argument(
+        "--min-k",
+        type=int,
+        default=0,
+        help="only requests with at least this many covariates",
+    )
     ap.add_argument(
         "--fixed",
         action="store_true",
@@ -147,6 +171,12 @@ def main():
     if device.type == "cuda":
         torch.cuda.set_per_process_memory_fraction(0.6)
 
+    def apply_settings(mod, specs):
+        for spec in specs:
+            target, val = spec.split("=")
+            cls, attr = target.split(".")
+            setattr(getattr(mod, cls), attr, int(val))
+
     variants, names = {}, {}
     if args.ref or args.ref_module:
         path = (
@@ -155,9 +185,11 @@ def main():
             else git_version(args.ref, "ref", args.ref_file)
         )
         a = load_module(path, "basin_215m_ref")
+        apply_settings(a, args.ref_set)
         variants["A"] = (a, a.load_model(CKPT, device))
         names["A"] = f"ref {args.ref_module or args.ref}"[:16]
     b = load_module(Path(args.module), "basin_215m_work")
+    apply_settings(b, args.work_set)
     variants["B"] = (b, b.load_model(CKPT, device))
     names["B"] = "working tree" if "A" in variants else "module"
 
@@ -175,6 +207,12 @@ def main():
             )
     else:
         reqs = requests_set.load(args.set)
+    reqs = [
+        r
+        for r in reqs
+        if len(r[1]) >= args.min_len
+        and (0 if r[2] is None else r[2].shape[0]) >= args.min_k
+    ]
     if args.limit:
         reqs = reqs[: args.limit]
 

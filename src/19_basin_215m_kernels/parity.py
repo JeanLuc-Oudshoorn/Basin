@@ -79,14 +79,14 @@ def main():
             continue
         got[i] = mod.forecast_one(model, device, ctx, cov)
         eq, bits, diff = compare(got[i], oracle["q"][i])
-        if eq.all():
+        if bits.all():  # the same raw bits (NaN counts as equal to NaN), so +0.0 and -0.0 are different
             n_ok += 1
         else:
             worst = max(worst, float(diff.max()))
-            bad.append((i, name, int((~eq).sum()), float(diff.max())))
+            bad.append((i, name, int((~bits).sum()), float(diff.max())))
     n_cmp = n_req - len([n for n in failed if n in {r[0] for r in reqs[:n_req]}])
     print(
-        f"single requests: {n_ok}/{n_cmp} bit-identical on {device} ({time.time() - t0:.1f}s)"
+        f"single requests: {n_ok}/{n_cmp} identical in every raw bit on {device} ({time.time() - t0:.1f}s)"
     )
     for i, name, cnt, mx in bad[:15]:
         print(
@@ -107,12 +107,12 @@ def main():
             c = np.stack([reqs[i][2] for i in idx]) if k else None
             qn = mod.predict_batch(model, y, c, device)
             n_b += 1
-            if same(qn, qb).all():
+            if compare(qn, qb)[1].all():
                 n_b_ok += 1
             else:
                 _, _, d = compare(qn, qb)
                 print(f"  BATCH MISMATCH {key}: max abs diff {d.max():.3e}")
-        print(f"batched calls: {n_b_ok}/{n_b} bit-identical")
+        print(f"batched calls: {n_b_ok}/{n_b} identical in every raw bit")
         ok = ok and n_b_ok == n_b
     print("PARITY", "PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)

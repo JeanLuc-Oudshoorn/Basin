@@ -512,12 +512,15 @@ class CopyTrend(nn.Module):
         vals, masks, start = [], [], 0
         for count, span in LOG_LAYOUT:
             mean, seen = pooled(span)
+            if (
+                span == p
+            ):  # pooled over one patch: the level of the window and the count of recent values
+                level, recent = mean, seen
             seen = (seen >= span * 0.5).float()
             reach, size = start + span * (count - 1), span * (count - 1) + 1
             vals.append(F.pad(mean, (reach, 0)).unfold(1, size, 1)[:, :S, ::span])
             masks.append(F.pad(seen, (reach, 0)).unfold(1, size, 1)[:, :S, ::span])
             start += count * span
-        level, recent = pooled(p)
         windows = torch.cat(vals, -1)
         mask = torch.cat(masks, -1)
         f = (windows - level[..., None]) * mask
@@ -555,21 +558,19 @@ class CopyTrend(nn.Module):
         """Read out the best-matching past windows: softmax-weighted continuations (research: `_readout`)."""
         rows, leads, S, p = rc.rows, self.leads, rc.S, self.patch
         k_cnt = sharp_t.shape[0]
-        ok = rc.us_u[:, None, :] & rc.complete & rc.lead_end[None, :, :]
-        valid = ok.any(dim=-1)
+        valid = rc.valid
         scored = (
             relative[:, None, :] + level_w[None, :, None] * extra[:, None, :]
         ).clamp(0.0, 1e6)
         scored_lk = scored[:, None, :, :].expand(rows, leads, k_cnt, S)
-        masked = scored_lk.masked_fill(~ok[:, :, None, :], 1e9)
+        masked = scored_lk.masked_fill(rc.not_ok[:, :, None, :], 1e9)
         nearest = masked.min(dim=-1, keepdim=True).values
         wt = (
             torch.softmax(-sharp_t[None, None, :, None] * (masked - nearest), dim=-1)
             * valid[:, :, None, None].float()
         )
-        moved = rc.ahead_p - rc.lvl_u[:, :, None, None]
-        first = torch.einsum("rlks,rslp->rlkp", wt, moved)
-        second = torch.einsum("rlks,rslp->rlkp", wt, moved.square())
+        first = torch.einsum("rlks,rslp->rlkp", wt, rc.moved)
+        second = torch.einsum("rlks,rslp->rlkp", wt, rc.moved_sq)
         base_lvl = torch.einsum("rlks,rs->rlk", wt, rc.lvl_u)[..., None]
         rel_o = first + rc.lvl_u[:, -1:][:, None, None, :]
         abs_o = first + base_lvl
@@ -1053,8 +1054,16 @@ class CopyTrend(nn.Module):
         )[:, None, :].expand(rows, leads, 7)  # fmt: skip
         return tr_paths, tr_conf, valid_tr
 
-    @torch.no_grad()
-    def _extract_features(
+    def _extract_features(self, *args, **kwargs):
+        """All the features at once (the generator below run to its end)."""
+        gen = self._features_iter(*args, **kwargs)
+        while True:
+            try:
+                next(gen)
+            except StopIteration as stop:
+                return stop.value
+
+    def _features_iter(
         self,
         x_ctx,
         obs_ctx,
@@ -1064,6 +1073,9 @@ class CopyTrend(nn.Module):
         target_only: bool,
         pre=None,
     ):
+        """The features of the copy/trend head as a generator that yields between its sections. They depend on the history
+        only, not on the transformer: the model advances this generator between its layers, so that the launches of this
+        CPU-heavy, GPU-light work fill the time the GPU needs for the matrix products of the layers."""
         b, v, steps = x_ctx.shape
         device = x_ctx.device
         p, leads = self.patch, self.leads
@@ -1096,14 +1108,17 @@ class CopyTrend(nn.Module):
         asw = anchor_scale[:, :v_work].reshape(rows).clamp_min(1e-12)
 
         not_calm_plateau, calm_feats, sd32 = self._calm(xw, ow, asw)
+        yield
 
         if v > 1:
             w_pair = self._coupling(z_bv, obs_f_bv, var_mask)
+            yield
             rel_all, ext_all, lvl_all, us_all, f_all, mask_all, km_all, ft_all = (
                 self._pattern_distances(
                     sb, z_bv.reshape(b * v, steps), obs_f_bv.reshape(b * v, steps)
                 )
             )
+            yield
             rel_bv = rel_all.view(b, v, S)
             ext_bv = ext_all.view(b, v, S)
             us_bv = us_all.view(b, v, S)
@@ -1146,18 +1161,23 @@ class CopyTrend(nn.Module):
         of_work = obs_f_bv[:, :v_work].reshape(rows, steps)
         ahead = F.pad(z_work, (0, leads * p)).unfold(1, leads * p, 1)
         ahead_obs = F.pad(of_work, (0, leads * p)).unfold(1, leads * p, 1)
+        ahead_p = ahead.view(rows, S, leads, p)
+        complete = (ahead_obs.view(rows, S, leads, p).sum(dim=-1) == p).permute(0, 2, 1)
+        ok = us_u[:, None, :] & complete & sb["lead_end"][None, :, :]
+        moved = ahead_p - lvl_u[:, :, None, None]
         rc = SimpleNamespace(
-            rows=rows, S=S, us_u=us_u, lvl_u=lvl_u, back=sb["back"], lead_end=sb["lead_end"],
-            ahead_p=ahead.view(rows, S, leads, p),
-            complete=(ahead_obs.view(rows, S, leads, p).sum(dim=-1) == p).permute(0, 2, 1),
+            rows=rows, S=S, lvl_u=lvl_u, back=sb["back"], ok=ok, valid=ok.any(dim=-1), not_ok=~ok,
+            moved=moved, moved_sq=moved.square(),
         )  # fmt: skip
 
         rel_out, abs_out, spr_out, conf_out, valid_u_raw, mean_sc_u = self._readout(
             rc, rel_u, ext_u, self.sharp_t, self.level_weights
         )
+        yield
         self_check, sc_pass_analog = self._self_check(
             sb, rc, mean_sc_u, z_work, ahead, f_u, mask_u, km_u, ft_u
         )
+        yield
         analog_gate = (not_calm_plateau & sc_pass_analog)[:, None]
         valid_u = valid_u_raw & analog_gate
 
@@ -1166,6 +1186,7 @@ class CopyTrend(nn.Module):
                 rc, rel_mv, ext_mv, self.mv_sharp_t, self.mv_level_weights
             )
             valid_mv = valid_mv_raw & has_mv[:, None] & analog_gate
+            yield
         else:
             rel_mv_o = torch.zeros(rows, leads, self.n_mv, p, device=device)
             spr_mv_o = torch.zeros(rows, leads, self.n_mv, p, device=device)
@@ -1191,7 +1212,16 @@ class CopyTrend(nn.Module):
         pre=None,
     ):
         """Fused 41-quantile forecast of the target variate, (b, 1, horizon, 41)."""
-        b, v, _ = x_ctx.shape
+        target_only = x_ctx.shape[1] > 1
+        feats = self._extract_features(
+            x_ctx, obs_ctx, anchor_loc, anchor_scale, var_mask, target_only, pre
+        )
+        return self.fuse(h_origin, base_z_q, feats)
+
+    @torch.no_grad()
+    def fuse(self, h_origin, base_z_q, feats):
+        """The part of the head that needs the transformer's output: mix the candidates into the base forecast."""
+        b, v = base_z_q.shape[:2]
         device = h_origin.device
         p, leads = self.patch, self.leads
         target_only = v > 1
@@ -1200,18 +1230,33 @@ class CopyTrend(nn.Module):
         (
             rel_out, abs_last, spr_out, conf_out, valid_u, rel_mv_o, spr_mv_o, conf_mv_o, valid_mv, tr_paths,
             tr_conf, valid_tr, self_check, calm_feats,
-        ) = self._extract_features(x_ctx, obs_ctx, anchor_loc, anchor_scale, var_mask, target_only, pre)  # fmt: skip
+        ) = feats  # fmt: skip
 
         base_z_w = base_z_q[:, :v_work].reshape(rows, leads, p, self.n_q).float()
         med = base_z_w[..., self.median_idx]
         med_k = med[:, :, None, :]
-        vu = valid_u[:, :, None, None].float()
-        vmv = valid_mv[:, :, None, None].float()
-        vtr = valid_tr[:, :, :, None].float()
-        d_rel_u = ((rel_out - med_k) * vu).clamp(-8.0, 8.0)
-        d_abs_u = ((abs_last - med_k) * vu).clamp(-8.0, 8.0)
-        d_rel_mv = ((rel_mv_o - med_k) * vmv).clamp(-8.0, 8.0)
-        d_tr = ((tr_paths - med_k) * vtr).clamp(-8.0, 8.0)
+        cand_valid = torch.cat(
+            (
+                torch.ones(rows, leads, 1, device=device, dtype=torch.bool),
+                valid_u[:, :, None].expand(rows, leads, self.n_u_rel + self.n_u_abs),
+                valid_mv[:, :, None].expand(rows, leads, self.n_mv),
+                valid_tr,
+            ),
+            dim=2,
+        )[..., None]
+        vf = (
+            cand_valid[:, :, 1:].float()
+        )  # (rows, leads, 9, 1): the validity of the nine pattern / trend candidates
+        vu, vmv = vf[:, :, 0:1], vf[:, :, 4:5]
+        d_all = (
+            (torch.cat((rel_out, abs_last, rel_mv_o, tr_paths), dim=2) - med_k) * vf
+        ).clamp(-8.0, 8.0)  # (rows, leads, 9, p)
+        d_rel_u, d_abs_u, d_rel_mv, d_tr = (
+            d_all[:, :, 0:3],
+            d_all[:, :, 3:4],
+            d_all[:, :, 4:6],
+            d_all[:, :, 6:9],
+        )
 
         state = self.state_proj(h_origin[:, :v_work].reshape(rows, -1).float())[
             :, None, :
@@ -1229,15 +1274,6 @@ class CopyTrend(nn.Module):
         )  # fmt: skip
         hid = self.mlp(feats)
         logits = self.mix_logits(hid).view(rows, leads, self.n_cands, p)
-        cand_valid = torch.cat(
-            (
-                torch.ones(rows, leads, 1, device=device, dtype=torch.bool),
-                valid_u[:, :, None].expand(rows, leads, self.n_u_rel + self.n_u_abs),
-                valid_mv[:, :, None].expand(rows, leads, self.n_mv),
-                valid_tr,
-            ),
-            dim=2,
-        )[..., None]
         logits = logits.masked_fill(~cand_valid, -1e9)
         w_mix = torch.softmax(logits, dim=2)
         o1 = 1
@@ -1245,11 +1281,12 @@ class CopyTrend(nn.Module):
         o3 = o2 + self.n_u_abs
         o4 = o3 + self.n_mv
         o5 = o4 + self.n_tr
+        wd = w_mix[:, :, o1:o5, :] * d_all
         move = (
-            (w_mix[:, :, o1:o2, :] * d_rel_u).sum(dim=2)
-            + (w_mix[:, :, o2:o3, :] * d_abs_u).sum(dim=2)
-            + (w_mix[:, :, o3:o4, :] * d_rel_mv).sum(dim=2)
-            + (w_mix[:, :, o4:o5, :] * d_tr).sum(dim=2)
+            wd[:, :, 0 : o2 - o1].sum(dim=2)
+            + wd[:, :, o2 - o1 : o3 - o1].sum(dim=2)
+            + wd[:, :, o3 - o1 : o4 - o1].sum(dim=2)
+            + wd[:, :, o4 - o1 :].sum(dim=2)
         )
         any_active = (valid_u | valid_mv | valid_tr.any(dim=-1)).float()[:, :, None]
         g_nar = torch.sigmoid(self.narrow_gate(hid)).view(rows, leads, p)
@@ -1263,6 +1300,8 @@ class CopyTrend(nn.Module):
 # the model
 # ------------------------------------------------------------------------------------------------------------------
 class Basin215M(nn.Module):
+    INTERLEAVE_FROM = 3  # the layer after which the head's feature sections start to be issued (one per layer)
+
     def __init__(self, cfg: Basin215MConfig = Basin215MConfig()):
         super().__init__()
         cfg.check_supported()
@@ -1325,12 +1364,17 @@ class Basin215M(nn.Module):
                 )
                 lay.sb_dec = ga.dec_self_bias.float()
             self.layers.append(lay)
+        self.alpha_all = torch.stack(
+            [lay.alpha for lay in self.layers[1:]]
+        )  # (L - 1, 1, H, 1, 1)
         dev = device
         self.zero64 = torch.zeros((), dtype=torch.float64, device=dev)
         self.one64 = torch.ones((), dtype=torch.float64, device=dev)
         self.zero32 = torch.zeros((), dtype=torch.float32, device=dev)
         self.one32 = torch.ones((), dtype=torch.float32, device=dev)
         self.ninf32 = torch.full((), float("-inf"), dtype=torch.float32, device=dev)
+        self.sign2 = torch.tensor([-1.0, 1.0], device=dev).view(2, 1, 1, 1, 1, 1)
+        self.fill2 = torch.tensor([-0.0, 0.0], device=dev).view(2, 1, 1, 1, 1, 1)
         self.zero_i = torch.zeros((), dtype=torch.long, device=dev)
         self.surgical_copy.prepare(device)
         self._prepared = True
@@ -1388,14 +1432,21 @@ class Basin215M(nn.Module):
         self._tables_cache[key] = t
         return t
 
-    def _bias_buf(self, rows: int, s: int, device: torch.device) -> torch.Tensor:
-        """A reusable (rows, 1, s, s_pad) float32 buffer: the key dimension padded to 16 bytes, as SDPA wants its bias."""
+    def _bias_buf(
+        self, rows: int, T: SimpleNamespace, device: torch.device
+    ) -> torch.Tensor:
+        """A reusable (rows, 1, s, s_pad) float32 attention bias, the key dimension padded to 16 bytes as SDPA wants it.
+        The columns of the decoder queries do not depend on the data and are written once; the encoder columns are
+        rewritten for every request."""
+        s, n_enc = T.s, T.n_enc
         key = (rows, s, device)
         buf = self._bias_bufs.get(key)
         if buf is None:
             buf = torch.zeros(
                 rows, 1, s, s + (-s) % 4, dtype=torch.float32, device=device
             )
+            dec_cols = T.struct[:, n_enc:] | T.diag[0, 0][:, n_enc:]
+            buf[..., n_enc:s] = torch.where(dec_cols, self.zero32, self.ninf32)
             self._bias_bufs[key] = buf
         return buf
 
@@ -1539,45 +1590,36 @@ class Basin215M(nn.Module):
         obs_p = obs.view(b, v, n_enc, p)
         both_p = both_full.view(b, v, n_enc, p)
         df_p = diffs_full.view(b, v, n_enc, p)
-        sc_exp, loc_exp = p_scale[..., None], p_loc[..., None]
-        val_causal = torch.where(
-            obs_p, torch.asinh(((xp - loc_exp) / sc_exp).clamp(-1e5, 1e5)), self.zero64
-        ).float()
-        diff_causal = torch.where(
-            both_p, torch.asinh((df_p / sc_exp).clamp(-1e5, 1e5)), self.zero64
-        ).float()
-        val_local = torch.where(
-            obs_p,
-            torch.asinh(((xp - p_local_mean) / p_local_sc[..., None]).clamp(-1e5, 1e5)),
-            self.zero64,
+        # val_causal, diff_causal and val_local are the same chain (divide, clamp, asinh, select) on three numerators
+        num = torch.stack(
+            (xp - p_loc[..., None], df_p, xp - p_local_mean), dim=2
+        )  # (b, v, 3, N, p)
+        den = torch.stack(
+            (p_scale[..., None], p_scale[..., None], p_local_sc[..., None]), dim=2
+        )  # (b, v, 3, N, 1)
+        cond = torch.stack((obs_p, both_p, obs_p), dim=2)
+        z3 = torch.where(
+            cond, torch.asinh((num / den).clamp(-1e5, 1e5)), self.zero64
         ).float()
         obs_f = obs_p.float()
 
-        prev_scale = torch.cat((p_scale_c[..., :1], p_scale_c[..., :-1]), dim=-1)
+        ps = p_scale_c + 1e-12
+        prev_ps = torch.cat((ps[..., :1], ps[..., :-1]), dim=-1)  # = prev_scale + 1e-12
         prev_loc = torch.cat((p_loc_c[..., :1], p_loc_c[..., :-1]), dim=-1)
-        log_scale_delta = (
-            torch.log((p_scale_c + 1e-12) / (prev_scale + 1e-12)).clamp(-5.0, 5.0) / 3.0
-        ).float()
-        loc_shift = (
-            torch.asinh(((p_loc_c - prev_loc) / (p_scale_c + 1e-12)).clamp(-1e4, 1e4))
-            / 3.0
-        ).float()
-        smooth_snr = (
-            torch.log((p_scale_c + 1e-12) / (p_mase_c + 1e-12)).clamp(-6.0, 6.0) / 4.0
-        ).float()
-        calm_patch = (
-            torch.log((p_local_std.squeeze(-1) + 1e-12) / (p_scale_c + 1e-12)).clamp(
-                -6.0, 6.0
-            )
-            / 4.0
-        ).float()
-        log_n_obs = (torch.log1p(p_cum_obs) / 8.0).float()
         frame_stats = torch.stack(
-            (log_scale_delta, loc_shift, smooth_snr, calm_patch, log_n_obs), dim=-1
-        )
+            (
+                torch.log(ps / prev_ps).clamp(-5.0, 5.0) / 3.0,
+                torch.asinh(((p_loc_c - prev_loc) / ps).clamp(-1e4, 1e4)) / 3.0,
+                torch.log(ps / (p_mase_c + 1e-12)).clamp(-6.0, 6.0) / 4.0,
+                torch.log((p_local_std.squeeze(-1) + 1e-12) / ps).clamp(-6.0, 6.0)
+                / 4.0,
+                torch.log1p(p_cum_obs) / 8.0,
+            ),
+            dim=-1,
+        ).float()
         ctx_valid = obs_p.any(dim=-1)
         return SimpleNamespace(
-            n_enc=n_enc, val_causal=val_causal, diff_causal=diff_causal, val_local=val_local, obs_f=obs_f,
+            n_enc=n_enc, z3=z3, val_causal=z3[:, :, 0], diff_causal=z3[:, :, 1], val_local=z3[:, :, 2], obs_f=obs_f,
             frame_stats=frame_stats, ctx_valid=ctx_valid, p_loc_c=p_loc_c, p_scale_c=p_scale_c, p_mase_c=p_mase_c,
             p_last_val=p_last_val, xd=xd, obs=obs, diffs_full=diffs_full, both_full=both_full,
         )  # fmt: skip
@@ -1613,22 +1655,19 @@ class Basin215M(nn.Module):
         sc_safe = anc_scale.clamp_min(1e-12)
         s_loc = torch.clamp(s_loc_raw, min=1e-6 * sc_safe, max=sc_safe)
         ratio_loc = (s_loc / sc_safe).clamp(1e-6, 1.0).float()
-        sl_e = s_loc[..., None]
-        ch0 = torch.where(
-            ow,
-            torch.asinh(((xw - anc_last[..., None]) / sl_e).clamp(-1e4, 1e4)),
+        sl_e = s_loc[..., None, None]  # (b, v, 1, 1, 1)
+        num = torch.stack((xw - anc_last[..., None], dw), dim=-2)  # (b, v, 1, 2, K)
+        ch01 = torch.where(
+            torch.stack((ow, bw), dim=-2),
+            torch.asinh((num / sl_e).clamp(-1e4, 1e4)),
             self.zero64,
         ).float()
-        ch1 = torch.where(
-            bw, torch.asinh((dw / sl_e).clamp(-1e4, 1e4)), self.zero64
-        ).float()
-        ch2 = ow.float()
-        return torch.stack(
-            (ch0, ch1, ch2), dim=-2
+        return torch.cat(
+            (ch01, ow.float()[..., None, :]), dim=-2
         ), ratio_loc  # (b, v, 1, 3, K), (b, v, 1)
 
     # --------------------------------------------------------------------------------------------------------------
-    def _time_attention(self, lay, x, v_first, T, bias, qscale):
+    def _time_attention(self, lay, x, v_first, T, bias, qscale, alpha_vfirst=None):
         """x: (b, v, s, d) -> (x_new, v_first). Research: FastPartialRoPETimeAttention."""
         cfg = self.cfg
         b, v, s, d = x.shape
@@ -1645,7 +1684,9 @@ class Basin215M(nn.Module):
         if v_first is None:
             v_first = val
         elif lay.alpha is not None:
-            val = lay.oma * val + lay.alpha * v_first
+            val = lay.oma * val + (
+                lay.alpha * v_first if alpha_vfirst is None else alpha_vfirst
+            )
         # partial RoPE on the first half of the head dimension, both q and k at once
         half = T.rope_cos.shape[-1]
         quarter = half // 2
@@ -1667,26 +1708,30 @@ class Basin215M(nn.Module):
         """The cross-variate rotation of the group attention (research: `_causal_phase`, bidirectional global frame).
 
         Every encoder patch carries the same rotation, so it is computed once per (series, variate, head) instead of per
-        patch: the same float operations on the same values, on tensors that are N times smaller."""
+        patch: the same float operations on the same values, on tensors that are N times smaller. Returns cos and the pair
+        (-sin, +sin), which the rotation `x * cos + rotate_half(x) * sin = x * cos + swap(x) * (-sin, +sin)` needs."""
         ga = lay.ga
         n_enc = T.n_enc
         xf = x[:, :, :n_enc, :]
         rms = torch.rsqrt(xf.square().mean(dim=-1, keepdim=True) + self.cfg.norm_eps)
-        u = F.linear(xf * rms, ga.signal) * fw.ctx_mask_f[..., None]  # (b, v, N, H)
-        prod = (
-            u[None, ..., None] * T.clock_stack[:, None, None, :, None, :]
-        )  # (2, b, v, N, H, 32)
-        sums = prod.sum(
+        lin = F.linear(xf * rms, ga.signal)  # (b, v, N, H)
+        # (lin * mask) * clock == lin * (mask * clock) for a 0/1 mask, including the sign of zeros: the product with the mask
+        # is part of fw.cm, formed once per forward
+        sums = (lin[None, ..., None] * fw.cm).sum(
             dim=3, keepdim=True
-        )  # (2, b, v, 1, H, 32): sum of u*cos, sum of u*sin
-        ri = sums / fw.tot_v  # (2, b, v, 1, H, 32)
+        )  # (2, b, v, 1, H, 32): sum of u*cos, of u*sin
+        ri = sums / fw.tot_v
         ri[0].add_(1.0)  # re = 1 + re_tot / tot
         ri[1].neg_()  # im = -(im_tot) / tot
-        r2 = ri[0] * ri[0] + ri[1] * ri[1]
+        sq = ri * ri
+        r2 = sq[0] + sq[1]
         inv = torch.rsqrt(r2.clamp_min(1e-12))
-        cos_e = torch.where(ga.turned & (r2 > 0.0), ri[0] * inv, self.one32)
-        sin_e = torch.where(ga.turned, ri[1] * inv, self.zero32)
-        return cos_e, sin_e
+        rinv = ri * inv  # re * inv, im * inv
+        cos_e = torch.where(ga.turned & (r2 > 0.0), rinv[0], self.one32)
+        sin_pair = torch.where(
+            ga.turned, rinv[1:2] * self.sign2, self.fill2
+        )  # (2, b, v, 1, H, 32): -sin, +sin
+        return cos_e, sin_pair
 
     def _group_attention(self, li, lay, x, T, st, fw):
         """x: (b, v, s, d). Research: FastCausalSeriesPhaseGroupAttention for v > 1."""
@@ -1706,14 +1751,10 @@ class Basin215M(nn.Module):
             F.rms_norm(qkv[:, :, :, 0:2], (hd,), None, cfg.norm_eps) * lay.g_wqk
         )  # (b, s, v, 2, H, hd)
         val = qkv[:, :, :, 2].permute(0, 1, 3, 2, 4)  # (b, s, H, v, hd)
-        cos_e, sin_e = self._phase(lay, x, T, fw)  # (b, v, 1, H, 32) each
+        cos_e, sin_pair = self._phase(lay, x, T, fw)
         half = hd // 2
         cos_b = cos_e.permute(0, 2, 1, 3, 4).reshape(b, 1, v, 1, H, 1, half)
-        sin_b = (
-            torch.cat((-sin_e, sin_e), dim=-1)
-            .permute(0, 2, 1, 3, 4)
-            .reshape(b, 1, v, 1, H, 2, half)
-        )
+        sin_b = sin_pair.permute(1, 2, 3, 4, 0, 5).reshape(b, 1, v, 1, H, 2, half)
         q6 = qk.view(b, s, v, 2, H, 2, half)
         rot = (q6 * cos_b + q6.flip(-2) * sin_b).view(b, s, v, 2, H, hd)
         q_2d = rot[:, :, :, 0].permute(0, 1, 3, 2, 4).reshape(b * s, H, v, hd)
@@ -1758,15 +1799,15 @@ class Basin215M(nn.Module):
         anc_mase = f.p_mase_c[..., -1:]
         anc_last = f.p_last_val[..., -1:]
         z_last = torch.asinh(
-            ((anc_last - anc_loc) / anc_scale.clamp_min(1e-12)).clamp(-1e5, 1e5)
+            ((anc_last - anc_loc) / anc_scale).clamp(
+                -1e5, 1e5
+            )  # the scale is never below 1e-12
         ).float()
         u_loc, ratio_loc = self._boundary_inputs(f, anc_last, anc_scale, anc_mase)
 
         # patch tokens: causal multi-scale convolution stem + residual MLP
         cs = core.conv_stem
-        c3 = torch.stack((f.val_causal, f.diff_causal, f.val_local), dim=2).view(
-            b * v, 3, n_enc * p
-        )
+        c3 = f.z3.view(b * v, 3, n_enc * p)
         h3 = F.silu(F.conv1d(F.pad(c3, (2, 0)), cs["k3"].weight, cs["k3"].bias))
         h7 = F.silu(F.conv1d(F.pad(c3, (6, 0)), cs["k7"].weight, cs["k7"].bias))
         conv_out = F.conv1d(
@@ -1818,19 +1859,50 @@ class Basin215M(nn.Module):
         qscale = torch.cat(
             (logn.view(r, 1, 1, 1, 1), self.one32.expand(r, 1, 1, 1, 1)), dim=2
         )  # (r, 1, 2, 1, 1)
-        key_valid = torch.cat((f.ctx_valid, self.true_dec(b, v, hp, device)), dim=-1)
-        time_mask = (T.struct[None, None, :, :] & key_valid.view(r, 1, 1, s)) | T.diag
-        buf = self._bias_buf(r, s, device)
-        torch.where(time_mask, self.zero32, self.ninf32, out=buf[..., :s])
+        buf = self._bias_buf(r, T, device)
+        m_enc = (
+            T.struct[None, None, :, :n_enc] & f.ctx_valid.view(r, 1, 1, n_enc)
+        ) | T.diag[..., :n_enc]
+        torch.where(m_enc, self.zero32, self.ninf32, out=buf[..., :n_enc])
         bias = buf[..., :s]
-        fw = SimpleNamespace(ctx_mask_f=ctx_mask_f, tot_v=tot[..., None, None])
+        fw = SimpleNamespace(
+            ctx_mask_f=ctx_mask_f,
+            tot_v=tot[..., None, None],
+            cm=T.clock_stack[:, None, None, :, None, :]
+            * ctx_mask_f[None, :, :, :, None, None]
+            if v > 1
+            else None,
+        )
 
+        # the head's features (history only) are issued between the layers, see CopyTrend._features_iter
+        gen = self.surgical_copy._features_iter(
+            f.xd, f.obs, anc_loc[:, :, -1], anc_scale[:, :, -1], vm, v > 1, f
+        )
+        feats = None
         v_first = None
+        av = None
         for li, lay in enumerate(self.layers):
-            x, v_first = self._time_attention(lay, x, v_first, T, bias, qscale)
+            x, v_first = self._time_attention(
+                lay, x, v_first, T, bias, qscale, None if av is None else av[li - 1]
+            )
+            if li == 0 and 15 * v_first.numel() <= 1 << 22:
+                av = (
+                    self.alpha_all * v_first
+                )  # alpha * v_first of all layers in one product (the same products)
             if lay.ga is not None:
                 x = self._group_attention(li, lay, x, T, st, fw)
             x = self._ffn(lay.blk, x)
+            if gen is not None and li >= self.INTERLEAVE_FROM:
+                try:
+                    next(gen)
+                except StopIteration as stop:
+                    feats, gen = stop.value, None
+
+        while gen is not None:  # whatever the layers did not take
+            try:
+                next(gen)
+            except StopIteration as stop:
+                feats, gen = stop.value, None
 
         # quantile head
         h_dec = F.rms_norm(
@@ -1872,16 +1944,7 @@ class Basin215M(nn.Module):
         h_ori_pool = h_dec[:, :, -1].mean(dim=2)
 
         base_z_last = base_z_all[:, :, -1]  # (b, v, 112, 41)
-        fused = self.surgical_copy(
-            h_ori_pool,
-            base_z_last,
-            f.xd,
-            f.obs,
-            anc_loc[:, :, -1],
-            anc_scale[:, :, -1],
-            vm,
-            pre=f,
-        )
+        fused = self.surgical_copy.fuse(h_ori_pool, base_z_last, feats)
         # decode the 9 reported quantiles of the target variate: sinh(z) * scale + loc
         z9 = fused[:, 0, :, EVAL_Q9]
         loc_t = anc_loc[:, 0, -1][:, None, None]
@@ -1896,14 +1959,6 @@ class Basin215M(nn.Module):
             t = torch.from_numpy(vm2_np.copy()).to(device)
             if len(self._const_cache) > 256:
                 self._const_cache.clear()
-            self._const_cache[key] = t
-        return t
-
-    def true_dec(self, b: int, v: int, hp: int, device) -> torch.Tensor:
-        key = ("true_dec", b, v, hp)
-        t = self._const_cache.get(key)
-        if t is None:
-            t = torch.ones((b, v, hp), dtype=torch.bool, device=device)
             self._const_cache[key] = t
         return t
 
