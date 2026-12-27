@@ -112,6 +112,33 @@ class _Cache(dict):
         super().__setitem__(key, value)
 
 
+_FILL_BLOCKS = _Cache(limit=512)
+
+
+def _fill_block(shape: tuple, dtype: torch.dtype, device, nan: bool) -> torch.Tensor:
+    """A cached block of zeros (False) or NaN: what a constant pad writes into the new columns."""
+    key = (shape, dtype, device, nan)
+    blk = _FILL_BLOCKS.get(key)
+    if blk is None:
+        blk = torch.full(shape, float("nan") if nan else 0, dtype=dtype, device=device)
+        _FILL_BLOCKS[key] = blk
+    return blk
+
+
+def _lpad(x: torch.Tensor, n: int, nan: bool = False) -> torch.Tensor:
+    """`F.pad(x, (n, 0))` as one concatenation with a cached block (F.pad is a fill and a copy: two kernels)."""
+    return torch.cat(
+        (_fill_block((*x.shape[:-1], n), x.dtype, x.device, nan), x), dim=-1
+    )
+
+
+def _rpad(x: torch.Tensor, n: int) -> torch.Tensor:
+    """`F.pad(x, (0, n))` with zeros, see `_lpad`."""
+    return torch.cat(
+        (x, _fill_block((*x.shape[:-1], n), x.dtype, x.device, False)), dim=-1
+    )
+
+
 # ------------------------------------------------------------------------------------------------------------------
 # parameter containers (the research model's module tree, so that the checkpoint loads with strict=True)
 # ------------------------------------------------------------------------------------------------------------------
@@ -520,11 +547,9 @@ class CopyTrend(nn.Module):
         vals, masks, start = [], [], 0
         for gi, (count, span) in enumerate(LOG_LAYOUT):
             reach, size = start + span * (count - 1), span * (count - 1) + 1
-            vals.append(
-                F.pad(mean[:, gi], (reach, 0)).unfold(1, size, 1)[:, :S, ::span]
-            )
+            vals.append(_lpad(mean[:, gi], reach).unfold(1, size, 1)[:, :S, ::span])
             masks.append(
-                F.pad(seen_all[:, gi], (reach, 0)).unfold(1, size, 1)[:, :S, ::span]
+                _lpad(seen_all[:, gi], reach).unfold(1, size, 1)[:, :S, ::span]
             )
             start += count * span
         windows = torch.cat(vals, -1)
@@ -1169,8 +1194,8 @@ class CopyTrend(nn.Module):
 
         z_work = z_bv[:, :v_work].reshape(rows, steps)
         of_work = obs_f_bv[:, :v_work].reshape(rows, steps)
-        ahead = F.pad(z_work, (0, leads * p)).unfold(1, leads * p, 1)
-        ahead_obs = F.pad(of_work, (0, leads * p)).unfold(1, leads * p, 1)
+        ahead = _rpad(z_work, leads * p).unfold(1, leads * p, 1)
+        ahead_obs = _rpad(of_work, leads * p).unfold(1, leads * p, 1)
         ahead_p = ahead.view(rows, S, leads, p)
         complete = (ahead_obs.view(rows, S, leads, p).sum(dim=-1) == p).permute(0, 2, 1)
         ok = us_u[:, None, :] & complete & sb["lead_end"][None, :, :]
@@ -1546,7 +1571,7 @@ class Basin215M(nn.Module):
         pad_left = (-l_raw) % p
         x64 = context.double()
         if pad_left > 0:
-            x64 = F.pad(x64, (pad_left, 0), value=float("nan"))
+            x64 = _lpad(x64, pad_left, nan=True)
         l_pad = x64.shape[-1]
         n_enc = l_pad // p
 
@@ -1557,7 +1582,7 @@ class Basin215M(nn.Module):
         cum_w = obs_d.cumsum(dim=-1)
         den = cum_w.clamp_min(1.0)
         means = (xd * obs_d).cumsum(dim=-1) / den
-        shifted = F.pad(means[..., :-1], (1, 0), value=0.0)
+        shifted = _lpad(means[..., :-1], 1)
         m2 = ((xd - shifted) * (xd - means) * obs_d).cumsum(dim=-1)
         raw_scales = (m2 / (den - 1.0).clamp_min(1.0)).clamp_min(0.0).sqrt()
 
@@ -1566,12 +1591,10 @@ class Basin215M(nn.Module):
         p_cum_obs = cum_w.view(b, v, n_enc, p)[..., -1]
 
         both = obs[..., 1:] & obs[..., :-1]
-        diffs_full = F.pad(
-            torch.where(both, xd[..., 1:] - xd[..., :-1], self.zero64),
-            (1, 0),
-            value=0.0,
+        diffs_full = _lpad(
+            torch.where(both, xd[..., 1:] - xd[..., :-1], self.zero64), 1
         )
-        both_full = F.pad(both, (1, 0), value=False)
+        both_full = _lpad(both, 1)
         both_d = both_full.double()
         p_raw_mase = (
             (diffs_full.abs() * both_d).cumsum(dim=-1)
@@ -1652,18 +1675,10 @@ class Basin215M(nn.Module):
             dw = diffs_full[..., -k_win:][:, :, None, :]
             bw = both_full[..., -k_win:][:, :, None, :]
         else:
-            xw = F.pad(xd, (k_win, 0), value=0.0)[..., l_pad : l_pad + k_win][
-                :, :, None, :
-            ]
-            ow = F.pad(obs, (k_win, 0), value=False)[..., l_pad : l_pad + k_win][
-                :, :, None, :
-            ]
-            dw = F.pad(diffs_full, (k_win, 0), value=0.0)[..., l_pad : l_pad + k_win][
-                :, :, None, :
-            ]
-            bw = F.pad(both_full, (k_win, 0), value=False)[..., l_pad : l_pad + k_win][
-                :, :, None, :
-            ]
+            xw = _lpad(xd, k_win)[..., l_pad : l_pad + k_win][:, :, None, :]
+            ow = _lpad(obs, k_win)[..., l_pad : l_pad + k_win][:, :, None, :]
+            dw = _lpad(diffs_full, k_win)[..., l_pad : l_pad + k_win][:, :, None, :]
+            bw = _lpad(both_full, k_win)[..., l_pad : l_pad + k_win][:, :, None, :]
         n_both = bw.double().sum(dim=-1)
         loc_mae = (dw.abs() * bw.double()).sum(dim=-1) / n_both.clamp_min(1.0)
         s_loc_raw = torch.where((n_both >= 2.0) & (loc_mae > 1e-12), loc_mae, anc_mase)
@@ -1835,13 +1850,13 @@ class Basin215M(nn.Module):
         # patch tokens: causal multi-scale convolution stem + residual MLP
         cs = core.conv_stem
         c3 = f.z3.view(b * v, 3, n_enc * p)
-        h3 = F.silu(F.conv1d(F.pad(c3, (2, 0)), cs["k3"].weight, cs["k3"].bias))
-        h7 = F.silu(F.conv1d(F.pad(c3, (6, 0)), cs["k7"].weight, cs["k7"].bias))
+        h3 = F.silu(F.conv1d(_lpad(c3, 2), cs["k3"].weight, cs["k3"].bias))
+        h7 = F.silu(F.conv1d(_lpad(c3, 6), cs["k7"].weight, cs["k7"].bias))
         conv_out = F.conv1d(
             torch.cat((h3, h7), dim=1), cs["proj"].weight, cs["proj"].bias
         )
-        h15 = F.silu(F.conv1d(F.pad(c3, (14, 0)), cs["k15"].weight, cs["k15"].bias))
-        h31 = F.silu(F.conv1d(F.pad(c3, (30, 0)), cs["k31"].weight, cs["k31"].bias))
+        h15 = F.silu(F.conv1d(_lpad(c3, 14), cs["k15"].weight, cs["k15"].bias))
+        h31 = F.silu(F.conv1d(_lpad(c3, 30), cs["k31"].weight, cs["k31"].bias))
         conv_out = conv_out + F.conv1d(
             torch.cat((h15, h31), dim=1), cs["proj_long"].weight, cs["proj_long"].bias
         )
@@ -2020,9 +2035,9 @@ class Basin215M(nn.Module):
         b, v, m, _, k = u_loc.shape
         n = b * v * m
         u_flat = u_loc.reshape(n, 3, k)
-        c3 = F.silu(F.conv1d(F.pad(u_flat, (2, 0)), lb.conv3.weight, lb.conv3.bias))
-        c7 = F.silu(F.conv1d(F.pad(u_flat, (6, 0)), lb.conv7.weight, lb.conv7.bias))
-        c15 = F.silu(F.conv1d(F.pad(u_flat, (14, 0)), lb.conv15.weight, lb.conv15.bias))
+        c3 = F.silu(F.conv1d(_lpad(u_flat, 2), lb.conv3.weight, lb.conv3.bias))
+        c7 = F.silu(F.conv1d(_lpad(u_flat, 6), lb.conv7.weight, lb.conv7.bias))
+        c15 = F.silu(F.conv1d(_lpad(u_flat, 14), lb.conv15.weight, lb.conv15.bias))
         c_all = torch.cat((c3, c7, c15), dim=1)  # (N, 96, 32)
         feat_cat = torch.cat(
             (

@@ -99,6 +99,11 @@ attention layers 490 (7.9 ms), the 8 cross-variate attention layers 616 includin
     of the time attention (`s + (-s) % 4` columns, e.g. 12 for 64 steps) and of the group attention (`v + (-v) % 4`, i.e. 4 for 2 to 4
     variates) are now padded to a multiple of 8 once.
 
+12. **Constant pads as concatenations** (18 `F.pad` calls: the conv stem and local boundary head, the pattern lookup's
+    poolings, the feature stage; 1,658 -> 1,640 CUDA kernels; paired -0.5%): `F.pad` is a fill and a copy (two kernels) plus five
+    dispatcher calls; `torch.cat` of a cached block of zeros (or NaN, False) and the input is one kernel. The values are the same
+    copies, so the bits cannot differ (the CPU is checked all the same).
+
 ## Measured and not kept
 
 * **Merged matrix products** (qkv + gate weights concatenated): not bit-identical (455 of the 460 tested row counts differ).
