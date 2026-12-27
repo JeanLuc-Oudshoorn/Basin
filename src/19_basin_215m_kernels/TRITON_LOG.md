@@ -50,7 +50,29 @@ only differ in shape, and because the generator carries over to the next stage (
 
 ## Results
 
-*The clean speed test is pending: the GPU was shared with another program while this stage was built. The numbers below are paired ratios from that time; the absolute latency on an idle machine is added when it has been measured.*
+### Clean speed test
+
+2026-12-27, 22:11 to 22:19, nothing else running on the machine (RTX 5070, torch 2.12.0+cu130, WSL2): 120 requests of 64 to 2,048 steps with 0 to 5
+covariates, `bench_latency.py`; the chain is `results/basin_215m_kernels/run_clean_bench_triton.sh` (not in git), its log `clean_bench_triton.log`.
+
+| Run | pure PyTorch | Triton | Triton / pure |
+|---|---|---|---|
+| paired A/B, 12 interleaved passes, median | 21.02 ms | **14.91 ms** | **0.755** (passes 0.735 to 0.769) |
+| stand-alone run A: median (mean, p95, min) | 21.63 (27.61, 58.77, 18.01) | 14.77 (20.99, 53.73, 10.79) | 0.683 |
+| stand-alone run B: median | 21.15 | 14.93 | 0.706 |
+
+Median by history length, stand-alone run A (run B within 0.4 ms):
+
+| History | 64 | 128 | 256 | 512 | 1,024 | 2,048 |
+|---|---|---|---|---|---|---|
+| pure PyTorch | 19.4 | 19.9 | 21.2 | 22.2 | 28.4 | 48.3 |
+| Triton | 11.5 | 11.8 | 13.9 | 16.6 | 23.3 | 43.6 |
+
+(The paired figure is the median of the per-request ratios of the interleaved run, so every request counts the same and the long histories, where the Triton version gains least, weigh as much as the short ones; the ratio of the two medians in that same run is 0.709. The paired figure is the one used throughout this log and in `OPTIMIZATION_LOG.md`.)
+
+**Against Basin-Tiny's Triton version, same chain:** 3.35 and 3.14 ms (pure 22.08 ms). Basin-215M's Triton version is 4.5 times slower, not 10% slower: the
+fp32 matrix products alone take 7.6 ms of GPU time at 256 steps with 3 covariates (see above), more than Basin-Tiny's whole forecast. What launch work could be
+removed is removed; the 10% target was met by the plain PyTorch stage (21.2 to 21.6 ms against Basin-Tiny's 22.1 ms in this chain) and is out of reach for the Triton stage.
 
 ### What each step gave
 
@@ -65,7 +87,7 @@ and pessimistic for the late ones):
 | runs of element-wise operations fused into generated kernels | `94c91a4` | 0.905 |
 | data movement (`cat`, `stack`, `flip`, `clone`, `index_select`) read by the kernels | `94c91a4` | 0.886 |
 | results in one arena, calls without a per-call allocation, builtin torch calls, RoPE and phase without in-place writes | `155350a` | 0.859 (contended; 0.667 on the fastest request) |
-| RoPE and the group rotation as one expression, operations of broadcast shapes in one kernel, 32-bit index arithmetic, dense groups without coordinates | `95ea973` | (clean test pending) |
+| RoPE and the group rotation as one expression, operations of broadcast shapes in one kernel, 32-bit index arithmetic, dense groups without coordinates | `95ea973` | **0.755** (clean machine) |
 
 Launches per forecast at 256 steps with 3 covariates: 1,640 CUDA kernels (pure) -> about 850 launches (130 ATen / cuBLAS matrix products, 66 norms,
 24 attentions, ~110 sums, scans and other reductions, ~240 generated kernels, 50 residual additions, the rest single operations that nothing
@@ -99,7 +121,16 @@ All on the final code, comparing the raw bits of the float32 forecasts against t
 ## Evidence for the next stage (CUDA graphs)
 
 `tape_graph_probe.py` captures the replay of a plan (ATen calls, cuBLAS products and generated kernels together) into a CUDA graph. It works, and
-the replay returns the very bits of the eager replay. (Timings: pending the clean test.) The arena makes the buffers of the fused kernels static, which a graph needs; the
+the replay returns the very bits of the eager replay. Clean timings of the replay of the plan, eager against graph (RTX 5070, one request each, median of 20; the arena keeps the buffers static):
+
+| History / covariates | plan items | eager replay | graph replay | bits |
+|---|---|---|---|---|
+| 64 / 0 | 801 | 10.98 ms | 5.30 ms | identical |
+| 256 / 3 | 853 | 14.13 ms | 10.07 ms | identical |
+| 512 / 5 | 852 | 22.42 ms | 19.71 ms | identical |
+| 1,024 / 3 | 852 | 27.09 ms | 24.25 ms | identical |
+
+The graph removes the launch cost (about 4 ms at 256 / 3 and 5.7 ms at 64 / 0) and leaves the GPU time of the kernels, which grows with the history. The arena makes the buffers of the fused kernels static, which a graph needs; the
 cuBLAS and attention calls are captured as they are. (`graph_probe.py`: the pure module alone, no Triton, captures and replays bit for bit too.)
 
 ## Caveats
