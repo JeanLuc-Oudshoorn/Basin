@@ -72,7 +72,57 @@ attention layers 490 (7.9 ms), the 8 cross-variate attention layers 616 includin
    two read-outs; the four candidate groups of the head clamped and mixed as one tensor; `alpha * v_first` of all layers in one
    product; only the data-dependent columns of the attention bias rewritten per request.
 5. **Interleaving.** The head's feature extraction depends on the history only, so it is issued between the transformer layers
-   (a generator advanced once per layer): the CPU-heavy, GPU-light launches fill the time the GPU needs for the matrix products.
+   (a generator advanced once per layer, from layer 3 on). Bit-safe; measured gain -0.2% on the whole set and -0.7% on the heavy
+   requests (paired). It keeps the GPU's lag behind the CPU under 1 ms through the layers (`lag_timeline.py`), but the
+   forecast stays CPU-bound, so the time hardly changes.
+6. **Hidden launches** (1,729 -> 1,698 CUDA kernels): `torch.cat` of strided 5-D slices is one copy kernel per input (the batched
+   concatenation kernel takes contiguous inputs of at most 4 dimensions only), so the RoPE half swap is an `index_select`, the
+   recombination of the rotated and the unrotated half writes into the output slice (`torch.add(..., out=)`), and the patch
+   channels are one permute-copy before one `cat` (6 kernels -> 2).
+7. **Pattern lookup** (`_pattern_distances`, 89 -> 66 operations): the three poolings (spans 1, 4, 16) of the running sums through one
+   gather and one subtraction of a stacked `(total, number)` tensor, one comparison for the three thresholds; the span-16
+   pooling is also the "level" of the windows and no longer computed twice. The cumulative sums themselves are unchanged.
+8. **Small things:** the calmness of the last 16 and 32 steps through one chain, `self_check` built with one stack instead of a fill
+   and two copies, a cached zero column, a no-op `clamp_min` of the scale dropped (the scale is a standard deviation above 1e-12 or
+   exactly 1).
+9. **CPU path** (bit-identical to the research code on the CPU, 6 threads): the boolean attention mask SDPA gets from the research code,
+   separate sums in the phase and the trend fits (on the CPU the order of the additions depends on the shape, also for stacks of
+   few rows), the research decode of all variates and levels. Everything else (the elementwise merges, the batched solve, the
+   stacked channels) is bit-identical on the CPU as well.
+10. **Start-up:** the 215M random weights that `nn.Module` construction draws and the checkpoint immediately overwrites are skipped
+    (about 4 s); `load_model` takes 6.2 s with the checkpoint in the file cache (3.7 s of it `torch.load`).
+11. **Two hidden copies per attention layer** (1,698 -> 1,658 CUDA kernels at 256 steps / 3 covariates, 1,779 -> 1,676 at 300 steps /
+    1 covariate; paired -1.7%): (a) `F.rms_norm` copies a strided input to contiguous memory before it normalises; the q/k slice
+    of the projection is strided, so the norm now runs on all three parts of the projection (v too, a third more rows, every row
+    independent) and the multiplication by the weights reads the q/k part strided. (b) SDPA pads an attention bias whose row
+    stride is not a multiple of **8 elements** (a `pad` = fill + copy + allocation, on every call, in every layer): the buffers
+    of the time attention (`s + (-s) % 4` columns, e.g. 12 for 64 steps) and of the group attention (`v + (-v) % 4`, i.e. 4 for 2 to 4
+    variates) are now padded to a multiple of 8 once.
+
+## Measured and not kept
+
+* **Merged matrix products** (qkv + gate weights concatenated): not bit-identical (455 of the 460 tested row counts differ).
+* **Stacked sums beyond the safe region**: differ for lengths 129, 255, 257 and every length above 256, and for more than 15 outputs.
+* **Head features first** (issued before the layers while the GPU is idle): +3.6% slower (paired), most at 512 steps and above, where
+  the GPU then has nothing to overlap its work with. Head features after the layers (the research order) and interleaved: equal.
+* **`F.pad` as `cat` with cached zeros**: saves a few microseconds per call (17 calls), not worth another change.
+* **Two CPU threads issuing launches** (the history-only head on a side stream beside the layers): measured with tiny kernels on two
+  streams, two threads need 1.78x the time of one thread for twice the launches (same stream: 2.5x), and with matrix products running
+  beside them 23.3 ms instead of 20.2 ms (tiny launches alone) or 26.4 ms (sum). The WSL2 driver serialises submissions, so the most one
+  could gain is about 12% of the submission time; not worth the cross-stream synchronisation.
+* `torch.cat` of strided inputs, `out=` multiplications to avoid the copy of the attention output: the attention kernels already
+  return their output in the (seq, heads, dim) layout, so there was no copy to remove.
+* Python interpreter time is about 3% of a forecast (py-spy with native frames); about 70% is the kernel-submission path (libc and
+  libcuda, i.e. a system call per launch on WSL2), 8-10% the PyTorch dispatcher.
+
+## What the platform does to a launch (WSL2, RTX 5070)
+
+A tiny kernel costs the CPU **6.0 us** to launch on an idle GPU, **16 us** when the same stream has a long kernel queued ahead of
+it, and **24-26 us** while large matrix products run (also from another stream). The forecast therefore costs more CPU time per
+operation in the 16 layers (their matrix products keep the GPU busy) than in the head (tiny kernels, idle GPU), and the more
+covariates, the longer the matrix products and the slower every launch beside them. This is why the median over the benchmark set
+(which mixes 0 to 5 covariates) sits above the 21 ms of a 3-covariate, 256-step request. Only fewer launches help; CUDA graphs
+(the next stage) take the launches out of the CPU's path altogether.
 
 ## Verification
 

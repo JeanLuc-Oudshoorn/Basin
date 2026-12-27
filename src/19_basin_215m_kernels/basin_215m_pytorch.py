@@ -1439,7 +1439,8 @@ class Basin215M(nn.Module):
                 rope_sin_signed=sin_signed.view(1, s, 1, 1, sin_signed.shape[-1]),
                 clock_stack=torch.stack((clock_cos, clock_sin)).contiguous(),  # (2, N, 32)
                 is_dec=(torch.arange(s, device=device) >= n_enc),
-                pad=(-s) % 4,
+                pad=(-s) % 8,
+                swap_idx=torch.cat((torch.arange(half, 2 * half, device=device), torch.arange(0, half, device=device))),
             )  # fmt: skip
         self._tables_cache[key] = t
         return t
@@ -1455,7 +1456,7 @@ class Basin215M(nn.Module):
         buf = self._bias_bufs.get(key)
         if buf is None:
             buf = torch.zeros(
-                rows, 1, s, s + (-s) % 4, dtype=torch.float32, device=device
+                rows, 1, s, s + (-s) % 8, dtype=torch.float32, device=device
             )
             dec_cols = T.struct[:, n_enc:] | T.diag[0, 0][:, n_enc:]
             buf[..., n_enc:s] = torch.where(dec_cols, self.zero32, self.ninf32)
@@ -1505,7 +1506,9 @@ class Basin215M(nn.Module):
                     (b * s, 1, v, v), dtype=torch.float32, device=device
                 ).masked_fill(~vmask_grp, -1e4)
                 is_dec = torch.arange(s, device=device) >= n_enc
-                v_pad = (-v) % 4
+                v_pad = (
+                    (-v) % 8
+                )  # SDPA pads a bias whose row stride is not a multiple of 8 elements, on every call
                 gb = []
                 for lay in self.layers:
                     if lay.ga is None:
@@ -1689,9 +1692,9 @@ class Basin215M(nn.Module):
         x2 = x.view(r, s, d)
         h = F.rms_norm(x2, (d,), ta.norm.weight, cfg.norm_eps)
         qkv = F.linear(h, ta.qkv.weight).view(r, s, 3, H, hd)
-        qk = (
-            F.rms_norm(qkv[:, :, 0:2], (hd,), None, cfg.norm_eps) * lay.wqk
-        )  # q and k in one pass: (r, s, 2, H, hd)
+        # q and k in one pass: (r, s, 2, H, hd). rms_norm copies a strided input to contiguous memory first; normalising
+        # all three parts of the projection (v too: a third more rows) takes that copy away, every row is independent
+        qk = F.rms_norm(qkv, (hd,), None, cfg.norm_eps)[:, :, 0:2] * lay.wqk
         val = qkv[:, :, 2].transpose(1, 2)  # (r, H, s, hd)
         if v_first is None:
             v_first = val
@@ -1700,12 +1703,14 @@ class Basin215M(nn.Module):
                 lay.alpha * v_first if alpha_vfirst is None else alpha_vfirst
             )
         # partial RoPE on the first half of the head dimension, both q and k at once
+        # (torch.cat of strided 5-D slices is one copy kernel per input; index_select and a write into the output slice are one)
         half = T.rope_cos.shape[-1]
-        quarter = half // 2
         xr = qk[..., :half]
-        swapped = torch.cat((qk[..., quarter:half], qk[..., :quarter]), dim=-1)
-        rot = xr * T.rope_cos + swapped * T.rope_sin_signed
-        qk = torch.cat((rot, qk[..., half:]), dim=-1) * qscale
+        swapped = xr.index_select(-1, T.swap_idx)  # (x2, x1)
+        qk_new = torch.empty_like(qk)
+        torch.add(xr * T.rope_cos, swapped * T.rope_sin_signed, out=qk_new[..., :half])
+        qk_new[..., half:] = qk[..., half:]
+        qk = qk_new.mul_(qscale)
         attended = F.scaled_dot_product_attention(
             qk[:, :, 0].transpose(1, 2),
             qk[:, :, 1].transpose(1, 2),
@@ -1770,8 +1775,8 @@ class Basin215M(nn.Module):
         h = F.rms_norm(xs, (d,), ga.norm.weight, cfg.norm_eps)
         qkv = F.linear(h, ga.qkv.weight).view(b, s, v, 3, H, hd)
         qk = (
-            F.rms_norm(qkv[:, :, :, 0:2], (hd,), None, cfg.norm_eps) * lay.g_wqk
-        )  # (b, s, v, 2, H, hd)
+            F.rms_norm(qkv, (hd,), None, cfg.norm_eps)[:, :, :, 0:2] * lay.g_wqk
+        )  # (b, s, v, 2, H, hd), see _time_attention
         val = qkv[:, :, :, 2].permute(0, 1, 3, 2, 4)  # (b, s, H, v, hd)
         cos_e, sin_pair = self._phase(lay, x, T, fw)
         half = hd // 2
@@ -1845,10 +1850,10 @@ class Basin215M(nn.Module):
             .permute(0, 1, 3, 2, 4)
             .reshape(b, v, n_enc, 3 * p)
         )
-        patches_in = torch.cat(
-            (f.val_causal, f.diff_causal, f.val_local, f.obs_f, conv_f, f.frame_stats),
-            dim=-1,
-        )
+        z48 = f.z3.permute(0, 1, 3, 2, 4).reshape(
+            b, v, n_enc, 3 * p
+        )  # val_causal, diff_causal, val_local
+        patches_in = torch.cat((z48, f.obs_f, conv_f, f.frame_stats), dim=-1)
         pe = core.patch_embed
         x_enc = F.linear(patches_in, pe.skip.weight, pe.skip.bias) + F.linear(
             F.silu(F.linear(patches_in, pe.fc1.weight, pe.fc1.bias)),
