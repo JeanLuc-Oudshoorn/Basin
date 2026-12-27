@@ -5,9 +5,11 @@ changing a single forecast value. This folder is stage 19; the research code it 
 (model, copy/trend head, boundary head) with the pipeline of `src/15_basin_tiny/infer_v9.py` and the benchmark's history bound of
 `src/18_basin_220m/eval_utils_220m.py`. It is built in the same three levels as Basin-Tiny (`src/16_basin_tiny_kernels`):
 
-* **`basin_215m_pytorch.py`: plain eager PyTorch, CPU or GPU (this is what exists so far; log: `OPTIMIZATION_LOG.md`)**;
-* custom Triton kernels on top of it (to do);
-* the Triton kernels replayed from CUDA graphs (to do).
+* **`basin_215m_pytorch.py`: plain eager PyTorch, CPU or GPU** (log: `OPTIMIZATION_LOG.md`);
+* **`basin_215m_triton.py`: the same forecasts with generated Triton kernels** for everything element-wise (log: `TRITON_LOG.md`; needs
+  `basin_215m_pytorch.py`, `tape.py`, `fuse.py`, `fuse_group.py`; `load_model` and `forecast_one` work as in the pure module);
+* the Triton version replayed from CUDA graphs (to do; `graph_probe.py` shows that the pure module is capturable as it is, and the
+  Triton plan is capturable too, bit for bit).
 
 ```python
 import torch
@@ -72,7 +74,10 @@ The reported Basin-215M scores come from `eval_220m_full.py --no-up128`, and thi
 | `profile_stages.py`, `profile_research.py` | Launching operations and CPU time per stage of the module / of the research code. |
 | `kernel_inventory.py`, `cpu_ops.py` | GPU kernels by kind and time; ATen operations by CPU time. |
 | `lag_timeline.py`, `tail_timeline.py` | Where the GPU is behind the CPU (CUDA events at stage boundaries; profiler timeline). |
-| `OPTIMIZATION_LOG.md` | Every change: what it was, what it measured, what was found about the platform. |
+| `basin_215m_triton.py`, `tape.py`, `fuse.py`, `fuse_group.py` | The Triton version: `tape.py` records the ATen operations of a forward per shape and replays them as straight-line Python; `fuse.py` / `fuse_group.py` fuse the element-wise operations and the data movement into generated Triton kernels (written to `_generated/`, or `BASIN_KERNEL_DIR`); `basin_215m_triton.py` is the model that does it and checks every shape against the pure forward. |
+| `tape_check.py`, `triton_unit.py` | The Triton model against the pure one: every plan (`--sections` shows its items), and the layer methods call by call. |
+| `graph_probe.py`, `triton_gemm_probe.py` | Measurements for the next stage: CUDA-graph capture of the module; a Triton float32 product against cuBLAS. |
+| `OPTIMIZATION_LOG.md`, `TRITON_LOG.md` | Every change: what it was, what it measured, what was found about the platform. |
 
 ## Workflow
 
@@ -85,6 +90,11 @@ python src/19_basin_215m_kernels/fuzz.py --device cuda --n 300
 python src/19_basin_215m_kernels/edge_cases.py --device cuda
 python src/19_basin_215m_kernels/bench_latency.py --device cuda --ref-module src/19_basin_215m_kernels/research.py   # paired A/B
 python src/19_basin_215m_kernels/full_eval.py --device cuda --sets nasa ops val5 --reproduce
+# the Triton version: a shape is compiled on its second call and replayed from its third, so call each request 3 times
+python src/19_basin_215m_kernels/fuzz.py --module src/19_basin_215m_kernels/basin_215m_triton.py --n 300 --repeat 3
+python src/19_basin_215m_kernels/edge_cases.py --module src/19_basin_215m_kernels/basin_215m_triton.py --repeat 3
+python src/19_basin_215m_kernels/full_eval.py --module src/19_basin_215m_kernels/basin_215m_triton.py --sets nasa ops val5 --repeat 3
+python src/19_basin_215m_kernels/bench_latency.py --module src/19_basin_215m_kernels/basin_215m_triton.py --ref-module src/19_basin_215m_kernels/basin_215m_pytorch.py
 ```
 
 GPU numbers are launch-bound for histories up to about 256 steps (the GPU is idle most of the time) and compute-bound beyond: the

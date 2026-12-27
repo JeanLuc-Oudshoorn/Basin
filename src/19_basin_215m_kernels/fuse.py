@@ -238,6 +238,7 @@ def gen_source(
     ops: list[GOp],
     outs: list[tuple[int, torch.dtype]],
     out_dtypes_reg: dict[int, torch.dtype],
+    flat_layout: bool = False,
 ) -> str:
     """Source of one kernel. Kernel arguments: a pointer per load, a pointer per index vector, a pointer per output, `meta`
     (int64 sizes, strides, offsets), `kf` (float64 constants), `n` (elements), BLOCK."""
@@ -261,33 +262,44 @@ def gen_source(
     lines.append("    flat = pid * BLOCK + tl.arange(0, BLOCK)")
     lines.append("    ok = flat < n")
     lines.append("    rem = flat")
-    for d in range(nd - 1, -1, -1):
-        lines.append(f"    sz{d} = tl.load(meta + {d})")
+    for d in range(nd - 1, -1, -1) if not flat_layout else ():
+        lines.append(f"    sz{d} = tl.load(meta + {d}).to(tl.int32)")
         lines.append(f"    c{d} = rem % sz{d}")
         lines.append(f"    rem = rem // sz{d}")
     base = nd
     for i, ld in enumerate(loads):
-        lines.append(f"    off{i} = tl.load(meta + {base})")
-        terms = " + ".join(f"c{d} * tl.load(meta + {base + 1 + d})" for d in range(nd))
+        lines.append(f"    off{i} = tl.load(meta + {base}).to(tl.int32)")
+        if flat_layout:  # every input and output is a dense array in the layout of the group: no coordinates
+            lines.append(f"    p{i} = off{i} + flat")
+            lines.append(f"    m{i} = ok")
+            base += meta_width(nd, ld)
+            continue
+        terms = " + ".join(
+            f"c{d} * tl.load(meta + {base + 1 + d}).to(tl.int32)" for d in range(nd)
+        )
         pos = base + 1 + nd
         expr = f"off{i} + {terms}"
         if ld.gdim is not None:
-            lines.append(f"    g{i} = tl.load(ix{i} + c{ld.gdim})")
-            expr += f" + g{i} * tl.load(meta + {pos})"
+            lines.append(f"    g{i} = tl.load(ix{i} + c{ld.gdim}).to(tl.int32)")
+            expr += f" + g{i} * tl.load(meta + {pos}).to(tl.int32)"
             pos += 1
         lines.append(f"    p{i} = {expr}")
         mask = "ok"
         for rd in ld.rdims:
-            lines.append(f"    lo{i}_{rd} = tl.load(meta + {pos})")
-            lines.append(f"    hi{i}_{rd} = tl.load(meta + {pos + 1})")
+            lines.append(f"    lo{i}_{rd} = tl.load(meta + {pos}).to(tl.int32)")
+            lines.append(f"    hi{i}_{rd} = tl.load(meta + {pos + 1}).to(tl.int32)")
             mask += f" & (c{rd} >= lo{i}_{rd}) & (c{rd} < hi{i}_{rd})"
             pos += 2
         lines.append(f"    m{i} = {mask}")
         base += meta_width(nd, ld)
     out_base = base
     for j in range(len(outs)):
+        if flat_layout:
+            lines.append(f"    q{j} = flat")
+            continue
         terms = " + ".join(
-            f"c{d} * tl.load(meta + {out_base + j * nd + d})" for d in range(nd)
+            f"c{d} * tl.load(meta + {out_base + j * nd + d}).to(tl.int32)"
+            for d in range(nd)
         )
         lines.append(f"    q{j} = {terms}")
     for i, ld in enumerate(loads):

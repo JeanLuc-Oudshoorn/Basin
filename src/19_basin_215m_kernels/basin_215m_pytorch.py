@@ -1468,6 +1468,9 @@ class Basin215M(nn.Module):
                 is_dec=(torch.arange(s, device=device) >= n_enc),
                 pad=(-s) % 8,
                 swap_idx=torch.cat((torch.arange(half, 2 * half, device=device), torch.arange(0, half, device=device))),
+                cos7=torch.cat((rope_cos.view(1, s, 1, 1, 1, 2, half), torch.ones(1, s, 1, 1, 1, 2, half, device=device)), dim=4),
+                sin7=torch.cat((sin_signed.view(1, s, 1, 1, 1, 2, half), torch.zeros(1, s, 1, 1, 1, 2, half, device=device)), dim=4),
+                part0=torch.tensor([True, False], device=device).view(1, 1, 1, 1, 2, 1, 1),
             )  # fmt: skip
         self._tables_cache[key] = t
         return t
@@ -1711,7 +1714,7 @@ class Basin215M(nn.Module):
         qkv = F.linear(h, ta.qkv.weight).view(r, s, 3, H, hd)
         # q and k in one pass: (r, s, 2, H, hd). rms_norm copies a strided input to contiguous memory first; normalising
         # all three parts of the projection (v too: a third more rows) takes that copy away, every row is independent
-        qk = F.rms_norm(qkv, (hd,), None, cfg.norm_eps)[:, :, 0:2] * lay.wqk
+        qn = F.rms_norm(qkv, (hd,), None, cfg.norm_eps)[:, :, 0:2]
         val = qkv[:, :, 2].transpose(1, 2)  # (r, H, s, hd)
         if v_first is None:
             v_first = val
@@ -1722,15 +1725,19 @@ class Basin215M(nn.Module):
         # partial RoPE on the first half of the head dimension, both q and k at once
         # (torch.cat of strided 5-D slices is one copy kernel per input; index_select and a write into the output slice are one)
         half = T.rope_cos.shape[-1]
-        xr = qk[..., :half]
-        if (
-            self.FUNCTIONAL_OPS
-        ):  # the same arithmetic without in-place writes (what a tape fuses best)
-            quarter = half // 2
-            swapped = torch.cat((qk[..., quarter:half], qk[..., :quarter]), dim=-1)
-            rot = xr * T.rope_cos + swapped * T.rope_sin_signed
-            qk = torch.cat((rot, qk[..., half:]), dim=-1) * qscale
+        if self.FUNCTIONAL_OPS:
+            # the same arithmetic as one expression over equal shapes (what a tape fuses best): a head is read as
+            # (part, pair, half / 2), the rotation acts on part 0 (the first `half` values) and part 1 passes through
+            q7 = qn.view(r, s, 2, H, 2, 2, half // 2)
+            w7 = lay.wqk.view(1, 1, 2, 1, 2, 2, half // 2)
+            a7 = q7 * w7
+            rot7 = a7 * T.cos7 + (q7.flip(-2) * w7.flip(-2)) * T.sin7
+            qk = (
+                torch.where(T.part0, rot7, a7) * qscale.view(r, 1, 2, 1, 1, 1, 1)
+            ).view(r, s, 2, H, hd)
         else:
+            qk = qn * lay.wqk
+            xr = qk[..., :half]
             swapped = xr.index_select(-1, T.swap_idx)  # (x2, x1)
             qk_new = torch.empty_like(qk)
             torch.add(
@@ -1811,16 +1818,25 @@ class Basin215M(nn.Module):
         xs = x.permute(0, 2, 1, 3)  # (b, s, v, d)
         h = F.rms_norm(xs, (d,), ga.norm.weight, cfg.norm_eps)
         qkv = F.linear(h, ga.qkv.weight).view(b, s, v, 3, H, hd)
-        qk = (
-            F.rms_norm(qkv, (hd,), None, cfg.norm_eps)[:, :, :, 0:2] * lay.g_wqk
-        )  # (b, s, v, 2, H, hd), see _time_attention
+        qn = F.rms_norm(qkv, (hd,), None, cfg.norm_eps)[
+            :, :, :, 0:2
+        ]  # (b, s, v, 2, H, hd), see _time_attention
         val = qkv[:, :, :, 2].permute(0, 1, 3, 2, 4)  # (b, s, H, v, hd)
         cos_e, sin_pair = self._phase(lay, x, T, fw)
         half = hd // 2
         cos_b = cos_e.permute(0, 2, 1, 3, 4).reshape(b, 1, v, 1, H, 1, half)
         sin_b = sin_pair.permute(1, 2, 3, 4, 0, 5).reshape(b, 1, v, 1, H, 2, half)
-        q6 = qk.view(b, s, v, 2, H, 2, half)
-        rot = (q6 * cos_b + q6.flip(-2) * sin_b).view(b, s, v, 2, H, hd)
+        if (
+            self.FUNCTIONAL_OPS
+        ):  # the same arithmetic as one expression over equal shapes
+            q7 = qn.view(b, s, v, 2, H, 2, half)
+            w7 = lay.g_wqk.view(1, 1, 1, 2, 1, 2, half)
+            rot = ((q7 * w7) * cos_b + (q7.flip(-2) * w7.flip(-2)) * sin_b).view(
+                b, s, v, 2, H, hd
+            )
+        else:
+            q6 = (qn * lay.g_wqk).view(b, s, v, 2, H, 2, half)
+            rot = (q6 * cos_b + q6.flip(-2) * sin_b).view(b, s, v, 2, H, hd)
         q_2d = rot[:, :, :, 0].permute(0, 1, 3, 2, 4).reshape(b * s, H, v, hd)
         k_2d = rot[:, :, :, 1].permute(0, 1, 3, 2, 4).reshape(b * s, H, v, hd)
         val_2d = val.reshape(b * s, H, v, hd)

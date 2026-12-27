@@ -25,6 +25,12 @@ def main():
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--module", default=str(HERE / "basin_215m_pytorch.py"))
+    ap.add_argument(
+        "--repeat",
+        type=int,
+        default=1,
+        help="calls of the module per case (the Triton model replays a shape from its third call)",
+    )
     args = ap.parse_args()
     device = torch.device(args.device)
     if args.threads:
@@ -44,6 +50,8 @@ def main():
 
     def check(name, ctx, cov):
         want, e1 = attempt(lambda: research.forecast_one(orig, device, ctx, cov))
+        for _ in range(args.repeat - 1):
+            attempt(lambda: mod.forecast_one(model, device, ctx, cov))
         got, e2 = attempt(lambda: mod.forecast_one(model, device, ctx, cov))
         if e1 or e2:
             ok = bool(e1) and bool(e2)

@@ -15,6 +15,31 @@ BLOCK = 256
 SUPPORTED_LOAD = (torch.float32, torch.float64, torch.bool, torch.int64, torch.int32)
 
 
+def _bcast(a: tuple, b: tuple):
+    """The right-aligned broadcast of two shapes, or None if they do not broadcast."""
+    n = max(len(a), len(b))
+    a2 = (1,) * (n - len(a)) + tuple(a)
+    b2 = (1,) * (n - len(b)) + tuple(b)
+    out = []
+    for x, y in zip(a2, b2):
+        if x == y or y == 1:
+            out.append(x)
+        elif x == 1:
+            out.append(y)
+        else:
+            return None
+    return tuple(out)
+
+
+def _dense_strides(shape) -> tuple:
+    """The strides of a contiguous (row-major) array of this shape."""
+    out, acc = [], 1
+    for n in reversed(shape):
+        out.append(acc)
+        acc *= max(n, 1)
+    return tuple(reversed(out))
+
+
 class _Slot:
     __slots__ = ("sid",)
 
@@ -385,10 +410,13 @@ class Grouper:
                 elif o[0] == "L":
                     if self.owner[o[1]] in produced:
                         bad = True
-            if cur and (shape != cur_shape or len(cur) >= MAX_GROUP or bad):
+            joint = _bcast(cur_shape, shape) if cur else shape
+            if cur and (
+                joint is None or len(joint) > 8 or len(cur) >= MAX_GROUP or bad
+            ):
                 flush()
-            if not cur:
-                cur_shape = shape
+                joint = shape
+            cur_shape = joint
             cur.append((pos, k, p))
             produced.add(p.out_sid)
         flush()
@@ -396,7 +424,9 @@ class Grouper:
 
     def _make_group(self, cur):
         geom, owner = self.geom, self.owner
-        shape = geom[cur[0][2].out_sid][0]
+        shape = ()
+        for _, _, p in cur:
+            shape = _bcast(shape, geom[p.out_sid][0])
         nd = max(len(shape), 1)
         reg_of = {}  # slot -> register index
         loads: list[LoadSpec] = []
@@ -412,6 +442,9 @@ class Grouper:
 
         for ridx, (pos, k, p) in enumerate(cur):
             opds = []
+            lead = nd - max(
+                len(geom[p.out_sid][0]), 1
+            )  # dims that the group has in front of this operation's
             for o in p.operands:
                 if o[0] == "t":
                     s = o[1]
@@ -425,11 +458,15 @@ class Grouper:
                     t = o[2]
                     ls = LoadSpec(
                         o[1],
-                        shift=tuple(t.get("shift", ())),
-                        flip=tuple(t.get("flip", ())),
-                        ranges=tuple(t.get("ranges", ())),
-                        stack_dim=t.get("stack_dim", -1),
-                        gather=tuple(t.get("gather", ())),
+                        shift=tuple((d + lead, v) for d, v in t.get("shift", ())),
+                        flip=tuple(d + lead for d in t.get("flip", ())),
+                        ranges=tuple(
+                            (d + lead, lo, hi) for d, lo, hi in t.get("ranges", ())
+                        ),
+                        stack_dim=t["stack_dim"] + lead if "stack_dim" in t else -1,
+                        gather=(t["gather"][0], t["gather"][1] + lead)
+                        if "gather" in t
+                        else (),
                     )
                     opds.append(Operand("load", load_index(ls), geom[o[1]][3]))
                 else:
@@ -442,6 +479,8 @@ class Grouper:
                         )
                     )
             attrs = dict(p.attrs)
+            if "dim" in attrs:
+                attrs["dim"] += lead
             attrs["compute"] = p.compute
             gops.append(GOp(p.name, opds, p.out_dtype, attrs))
             reg_of[p.out_sid] = ridx
@@ -513,7 +552,7 @@ class GroupRun:
             rel = 0 if const[ls.slot] else loff - geom[owner[ls.slot]][2]
             # which dim of the group does each dim of the input correspond to?
             if ls.stack_dim >= 0:
-                dims = [d for d in range(nd) if d != ls.stack_dim]
+                dims = [d for d in range(nd) if d != ls.stack_dim][-len(lshape) :]
             else:
                 dims = [nd - len(lshape) + i for i in range(len(lshape))]
             st = [0] * nd
@@ -554,13 +593,38 @@ class GroupRun:
             oshape, ostrides, _, odt = geom[sid]
             st = [0] * nd
             for i in range(len(oshape)):
-                st[nd - len(oshape) + i] = ostrides[i]
+                d = nd - len(oshape) + i
+                # an output that is smaller than the group is written by every element along the dims it lacks (the same value)
+                st[d] = 0 if (oshape[i] == 1 and shape[d] != 1) else ostrides[i]
             meta += st
             self.out_specs.append((oshape, ostrides, odt))
         self.meta = torch.tensor(meta, dtype=torch.int64, device=dev)
         self.kf = torch.tensor(spec.consts or [0.0], dtype=torch.float64, device=dev)
         outs_dt = [(reg, geom[sid][3]) for reg, sid in spec.outs]
-        self.source = fuse.gen_source(nd, infos, spec.gops, outs_dt, {})
+        # a group whose inputs and outputs are all dense arrays of the group's own shape needs no coordinates
+        dense = [
+            tuple(ls.shift) == ()
+            and not ls.flip
+            and not ls.ranges
+            and ls.stack_dim < 0
+            and not ls.gather
+            and tuple(geom[ls.slot][0]) == tuple(shape)
+            and tuple(geom[ls.slot][1]) == _dense_strides(shape)
+            for ls in spec.loads
+        ]
+        dense_out = [
+            tuple(geom[sid][0]) == tuple(shape)
+            and tuple(geom[sid][1]) == _dense_strides(shape)
+            for _, sid in spec.outs
+        ]
+        flat = (
+            all(dense)
+            and all(dense_out)
+            and not any(g.name == "select" for g in spec.gops)
+        )
+        self.source = fuse.gen_source(
+            nd, infos, spec.gops, outs_dt, {}, flat_layout=flat
+        )
         self.fn = fuse.load_kernel(self.source)
         self.device = dev
         self.grid = ((self.n + BLOCK - 1) // BLOCK, 1, 1)
