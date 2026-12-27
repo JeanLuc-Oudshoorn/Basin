@@ -152,7 +152,7 @@ Basin-Tiny ships through a single entry point, [`src/16_basin_tiny_kernels/basin
 
 ## 6. Headline Benchmark Summary
 
-Basin-Tiny achieves the lowest geometric-mean error on both strictly held-out operational benchmarks against all published tiny-class peers and classical baselines:
+Basin-Tiny achieves the lowest geometric-mean error on both the NASA benchmark and the operational sensor benchmark against all published tiny-class peers and classical baselines:
 
 | Benchmark | Datasets / Cases | Basin-Tiny nMASE | Next-Best TSFM nMASE | Basin-Tiny nCRPS | Full Report |
 |---|---:|---:|---:|---:|---|

@@ -4999,17 +4999,23 @@ def _added_readers():
     `real_battery_sources.py`: the batteries of collection real_add_v4_batteries.
     `real_cps_sources.py`: capacitors and power electronics, engines, composite
     fatigue, machining, bearings and gears (collection real_add_v5_cps).
+    `real_drone_welding_sources.py`: delivery-drone flights and two-wire arc
+    welding (collection real_add_v6_drone_welding).
     """
     here = str(Path(__file__).resolve().parent)
     if here not in sys.path:
         sys.path.insert(0, here)
     from real_battery_sources import READERS as BATTERIES
     from real_cps_sources import READERS as CPS
+    from real_drone_welding_sources import READERS as DRONE_WELDING
 
-    twice = sorted(set(BATTERIES) & set(CPS))
-    if twice:
-        raise ValueError(f"Sources named twice: {twice}")
-    return {**BATTERIES, **CPS}
+    readers = {}
+    for group in (BATTERIES, CPS, DRONE_WELDING):
+        twice = sorted(set(readers) & set(group))
+        if twice:
+            raise ValueError(f"Sources named twice: {twice}")
+        readers.update(group)
+    return readers
 
 
 def pieces(rows):
