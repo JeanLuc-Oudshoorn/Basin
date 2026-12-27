@@ -1336,6 +1336,7 @@ class CopyTrend(nn.Module):
 # ------------------------------------------------------------------------------------------------------------------
 class Basin215M(nn.Module):
     INTERLEAVE_FROM = 3  # the layer after which the head's feature sections start to be issued (one per layer)
+    PRECOMPUTE_ALPHA_VFIRST = True  # alpha * v_first of all layers in one product (the Triton version does it inside its kernel)
 
     def __init__(self, cfg: Basin215MConfig = Basin215MConfig()):
         super().__init__()
@@ -1933,7 +1934,11 @@ class Basin215M(nn.Module):
             x, v_first = self._time_attention(
                 lay, x, v_first, T, bias, qscale, None if av is None else av[li - 1]
             )
-            if li == 0 and 15 * v_first.numel() <= 1 << 22:
+            if (
+                li == 0
+                and self.PRECOMPUTE_ALPHA_VFIRST
+                and 15 * v_first.numel() <= 1 << 22
+            ):
                 av = (
                     self.alpha_all * v_first
                 )  # alpha * v_first of all layers in one product (the same products)
@@ -2228,8 +2233,8 @@ def _skip_weight_init():
             setattr(nn.init, n, f)
 
 
-def load_model(ckpt_path, device: torch.device) -> Basin215M:
-    """Load the Basin-215M checkpoint (EMA weights) as an eval-mode model on `device`."""
+def load_model(ckpt_path, device: torch.device, model_class=None) -> Basin215M:
+    """Load the Basin-215M checkpoint (EMA weights) as an eval-mode model on `device` (of `model_class`, a subclass of `Basin215M`)."""
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)  # nosec B614 - this project's own checkpoint
     cfg_d = {
         k: (tuple(v) if isinstance(v, list) else v) for k, v in ckpt["config"].items()
@@ -2237,7 +2242,7 @@ def load_model(ckpt_path, device: torch.device) -> Basin215M:
     valid = {f.name for f in fields(Basin215MConfig)}
     cfg = Basin215MConfig(**{k: v for k, v in cfg_d.items() if k in valid})
     with _skip_weight_init():
-        model = Basin215M(cfg)
+        model = (model_class or Basin215M)(cfg)
     model.load_state_dict(ckpt.get("ema_state_dict") or ckpt["state_dict"], strict=True)
     model = model.to(device).eval()
     model.prepare(device)
