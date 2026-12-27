@@ -67,6 +67,12 @@ def main():
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--sets", nargs="+", default=["nasa", "ops", "val5"])
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument(
+        "--repeat",
+        type=int,
+        default=1,
+        help="calls of the module per request, the last one is compared (the Triton model replays a shape from its third call)",
+    )
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--module", default=str(HERE / "basin_215m_pytorch.py"))
     ap.add_argument(
@@ -106,7 +112,8 @@ def main():
             cov = np.asarray(covs[i], dtype=np.float32).reshape(k, n) if k else None
             contexts.append(ctx)
             want[i] = research.forecast_one(orig, device, ctx, cov)
-            got[i] = mod.forecast_one(model, device, ctx, cov)
+            for _ in range(args.repeat):
+                got[i] = mod.forecast_one(model, device, ctx, cov)
             if not compare(got[i], want[i])[1].all():
                 n_bad += 1
                 if n_bad <= 5:

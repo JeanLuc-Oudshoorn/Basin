@@ -24,9 +24,9 @@ import torch
 from torch.utils import _pytree as pytree
 from torch.utils._python_dispatch import TorchDispatchMode
 
-REGION = [
-    None
-]  # a label that the model sets while it issues a group of operations that can be moved as a whole
+# a label that the model sets while it issues a group of operations that can be moved as a whole
+REGION = [None]
+SECTION = [None]  # the method of the model that issues the operations (for statistics)
 
 
 class _C:
@@ -57,6 +57,7 @@ class OpRec:
     writes: list  # slots the operation writes into
     is_view: bool
     region: object = None
+    section: object = None
 
 
 class Tracer(TorchDispatchMode):
@@ -138,26 +139,27 @@ class Tracer(TorchDispatchMode):
                 for leaf in pytree.tree_leaves(val):
                     if isinstance(leaf, torch.Tensor):
                         writes.append(self._slot(leaf))
-        may_alias = (
-            any(
-                r.alias_info is not None and not r.alias_info.is_write
-                for r in schema.returns
-            )
-            and not writes
-        )
-        # `to`, `contiguous`, ... may return a view or a copy: a view is what shares the storage of an argument
+        # a view is what shares the storage of an argument, whatever the schema says (`to` or `contiguous` may return
+        # their argument, `_unsafe_view` is declared as a copy): the storage decides, an empty tensor has none
         is_view = False
-        if may_alias:
-            in_storage = {_storage(a) for a in leaves if isinstance(a, torch.Tensor)}
+        if not writes:
+            in_storage = {
+                _storage(a)
+                for a in leaves
+                if isinstance(a, torch.Tensor) and a.numel() > 0
+            }
             outs_t = [o for o in oleaves if isinstance(o, torch.Tensor)]
-            is_view = bool(outs_t) and all(_storage(o) in in_storage for o in outs_t)
-        self.ops.append(OpRec(func, enc, spec, oenc, ospec, writes, is_view, REGION[0]))
+            is_view = bool(outs_t) and all(
+                o.numel() > 0 and _storage(o) in in_storage for o in outs_t
+            )
+        self.ops.append(
+            OpRec(func, enc, spec, oenc, ospec, writes, is_view, REGION[0], SECTION[0])
+        )
         return out
 
 
 @dataclass
 class Plan:
-    fn: object  # the replay function
     source: str
     n_ops: int
     n_live: int
@@ -165,6 +167,119 @@ class Plan:
     n_views: int
     n_dead: int
     stats: dict = field(default_factory=dict)
+    arena_specs: list = field(
+        default_factory=list
+    )  # (name, shape, strides, dtype, byte offset)
+    arena_bytes: int = 0
+    arena_gen: int = -1
+    device: object = None
+    ns: object = None
+    raw: object = None
+
+    def bind(self) -> None:
+        """Views of this plan's tensors in the shared arena (again, if the arena was replaced)."""
+        ARENA.ensure(self.arena_bytes, self.device)
+        by_dtype = {}
+        for name, shape, strides, dt, off in self.arena_specs:
+            v = by_dtype.get(dt)
+            if v is None:
+                v = by_dtype[dt] = ARENA.buf.view(dt)
+            self.ns[name] = v.as_strided(shape, strides, off // dt.itemsize)
+        self.arena_gen = ARENA.gen
+
+    def fn(self, *inputs):
+        if self.arena_gen != ARENA.gen:
+            self.bind()
+        return self.raw(*inputs)
+
+
+class Arena:
+    """One buffer shared by all plans (a forward pass runs at a time): the results of fused kernels live in it, at offsets
+    that a plan chose from the lifetimes of its tensors, so that a forward allocates nothing for them."""
+
+    def __init__(self):
+        self.buf = None
+        self.gen = 0  # grows with every new buffer: a plan binds its views again when it changed
+
+    def ensure(self, nbytes: int, device) -> None:
+        if self.buf is None or self.buf.numel() < nbytes or self.buf.device != device:
+            size = max(nbytes + nbytes // 4, 1 << 20)
+            size = (size + 511) // 512 * 512
+            self.buf = None  # free the old one first
+            self.buf = torch.empty(size, dtype=torch.uint8, device=device)
+            self.gen += 1
+
+
+ARENA = Arena()
+
+
+def _plan_arena(items, last_use, geom, owner):
+    """Offsets (bytes, 512-aligned) in the arena for the results of the fused kernels that do not leave the plan:
+    first fit over the lifetimes (first write .. last read, in plan positions)."""
+    cands = []
+    for idx, (kind, x) in enumerate(items):
+        if kind != "group":
+            continue
+        for _, sid in x.outs:
+            end = last_use.get(owner[sid])
+            if end is None or end >= len(items):
+                continue  # returned, or never read
+            shape, strides, _, dt = geom[sid]
+            span = 1 + sum((n - 1) * st for n, st in zip(shape, strides))
+            nbytes = (span * dt.itemsize + 511) // 512 * 512
+            cands.append((idx, end, sid, nbytes))
+    placed = []  # (offset, size, end)
+    offsets = {}
+    top = 0
+    for start, end, sid, nbytes in cands:
+        placed = [
+            b for b in placed if b[2] >= start
+        ]  # a block is free after its last read
+        placed.sort()
+        off = 0
+        for b_off, b_size, _ in placed:
+            if b_off - off >= nbytes:
+                break
+            off = max(off, b_off + b_size)
+        offsets[sid] = off
+        placed.append((off, nbytes, end))
+        top = max(top, off + nbytes)
+    return offsets, top
+
+
+def _fast_table() -> dict:
+    """OpOverload -> the builtin that takes the same positional arguments (about 1.5 us cheaper per call)."""
+    A = torch.ops.aten
+    pairs = [
+        (A.mul.Tensor, torch.mul),
+        (A.add.Tensor, torch.add),
+        (A.sub.Tensor, torch.sub),
+        (A.div.Tensor, torch.div),
+        (A.sum.dim_IntList, torch.sum),
+        (A.mean.dim, torch.mean),
+        (A.cat.default, torch.cat),
+        (A.stack.default, torch.stack),
+        (A.rms_norm.default, torch.rms_norm),
+        (A.linear.default, torch._C._nn.linear),
+        (A.index_select.default, torch.index_select),
+        (A.clamp_min.default, torch.clamp_min),
+        (A.square.default, torch.square),
+        (A.silu.default, torch.nn.functional.silu),
+        (A.sigmoid.default, torch.sigmoid),
+        (A.rsqrt.default, torch.rsqrt),
+        (A.neg.default, torch.neg),
+        (A.abs.default, torch.abs),
+        (A.sqrt.default, torch.sqrt),
+        (A.where.self, torch.where),
+        (A.bmm.default, torch.bmm),
+        (A.cumsum.default, torch.cumsum),
+        (A.softmax.int, torch.softmax),
+        (A.flip.default, torch.flip),
+    ]
+    return {str(o): f for o, f in pairs}
+
+
+_FAST = _fast_table()
 
 
 def _forget(by_id: dict, key: int, sid: int):
@@ -210,6 +325,7 @@ def build(
     fuse=None,
     debug=None,
     order=None,
+    use_arena: bool = True,
 ) -> Plan:
     """The replay plan of a traced call. `inputs` maps the parameter names of the replay function to the traced input tensors;
     `outputs` are the tensors the call returned."""
@@ -285,6 +401,9 @@ def build(
                 last_use[owner[x]] = idx
     for sid in out_slots:
         last_use[owner[sid]] = len(items)  # returned
+    arena_offsets, arena_top = (
+        _plan_arena(items, last_use, geom, owner) if use_arena else ({}, 0)
+    )
     names: dict = {}
     lines: list[str] = []
     defined = set(input_slots)  # owners that exist as variables in the replay function
@@ -309,7 +428,12 @@ def build(
         base = base_of(sid)
         if sid == owner[sid]:
             return _Expr(base)
-        shape, strides, off, _ = geom[sid]
+        shape, strides, off, dt = geom[sid]
+        o = owner[sid]
+        if (
+            o in arena_offsets
+        ):  # the storage offset is absolute: the owner sits at its place in the arena
+            off = arena_offsets[o] // dt.itemsize + (off - geom[o][2])
         return _Expr(f"{base}.as_strided({shape}, {strides}, {off})")
 
     def dying_after(idx: int, reads: list[int]) -> list[int]:
@@ -324,15 +448,20 @@ def build(
             }
         )
 
+    arena_specs = []
     n_ops_live = 0
     n_groups = 0
     n_fused = 0
     for idx, item in enumerate(items):
         kind, x = item
         reads = reads_of(item)
+        if debug is not None and hasattr(debug, "live") and idx > 0:
+            names["_dbg_live"] = debug.live
+            lines.append(f"    _dbg_live({idx}, locals())")
         if kind == "group":
             spec = x
-            run = fuse.GroupRun(spec, geom, owner, const, tr.meta, None)
+            static = [j for j, (_, sid) in enumerate(spec.outs) if sid in arena_offsets]
+            run = fuse.GroupRun(spec, geom, owner, const, tr.meta, static)
             gname = f"G{n_groups}"
             names[gname] = run
             n_groups += 1
@@ -340,11 +469,25 @@ def build(
             ins = ", ".join(
                 f"c{s}" if const[s] else base_of(s) for s in spec.read_slots
             )
+            for j in static:
+                sid = spec.outs[j][1]
+                shape, strides, _, dt = geom[sid]
+                arena_specs.append((f"a{sid}", shape, strides, dt, arena_offsets[sid]))
+                ins += (", " if ins else "") + f"a{sid}"
             for s in spec.read_slots:
                 if const[s]:
                     names[f"c{s}"] = tr.tensors[s]
             outs = [sid for _, sid in spec.outs]
-            lines.append(f"    ({', '.join(f't{o}' for o in outs)},) = {gname}({ins})")
+            if len(static) == len(
+                outs
+            ):  # all results are arena buffers that the call fills
+                lines.append(f"    {gname}({ins})")
+                for o in outs:
+                    lines.append(f"    t{o} = a{o}")
+            else:
+                lines.append(
+                    f"    ({', '.join(f't{o}' for o in outs)},) = {gname}({ins})"
+                )
             defined.update(outs)
             dying = dying_after(idx, reads)
             if dying:
@@ -361,7 +504,7 @@ def build(
         exprs = [access(v) if isinstance(v, int) else v for v in op.leaves]
         args, kwargs = pytree.tree_unflatten(exprs, op.spec)
         fname = f"f{k}"
-        names[fname] = op.func
+        names[fname] = _FAST.get(str(op.func), op.func) if not kwargs else op.func
         parts = [_render(a, names) for a in args] + [
             f"{kk}={_render(v, names)}" for kk, v in kwargs.items()
         ]
@@ -413,14 +556,30 @@ def build(
     src = "\n".join([header] + lines)
     ns = dict(names)
     exec(compile(src, "<tape>", "exec"), ns)  # nosec B102 - the source is generated from the trace above
-    return Plan(
-        fn=ns["replay"],
+    plan = Plan(
+        raw=ns["replay"],
         source=src,
         n_ops=len(tr.ops),
         n_live=n_ops_live + n_groups,
         stats={
             "groups": n_groups,
             "ops_in_groups": n_fused,
+            "seq": [
+                (
+                    (tr.ops[x].section if kind == "op" else tr.ops[x.ks[-1]].section),
+                    str(tr.ops[x].func).replace("aten.", "")
+                    if kind == "op"
+                    else "G" + str(len(x.ks)),
+                )
+                for kind, x in items
+            ],
+            "by_section": dict(
+                Counter(
+                    (tr.ops[x].section if kind == "op" else tr.ops[x.ks[-1]].section)
+                    or "other"
+                    for kind, x in items
+                )
+            ),
             "by_op": dict(
                 Counter(str(tr.ops[x].func) for kind, x in items if kind == "op")
             ),
@@ -431,7 +590,14 @@ def build(
         - n_ops_live
         - sum(c for c, op in zip(op_const, tr.ops) if not op.is_view)
         - sum(op.is_view for op in tr.ops),
+        arena_specs=arena_specs,
+        arena_bytes=arena_top,
+        device=next(iter(inputs.values())).device,
+        ns=ns,
     )
+    ARENA.ensure(plan.arena_bytes, plan.device)
+    plan.bind()
+    return plan
 
 
 def move_region(region: str, where: str):

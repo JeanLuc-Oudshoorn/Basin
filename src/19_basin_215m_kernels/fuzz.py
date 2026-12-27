@@ -89,6 +89,12 @@ def main():
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--module", default=str(HERE / "basin_215m_pytorch.py"))
     ap.add_argument("--n", type=int, default=200)
+    ap.add_argument(
+        "--repeat",
+        type=int,
+        default=1,
+        help="calls of the module per request (the Triton model compiles a shape on its second call and replays it from the third)",
+    )
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument(
@@ -160,11 +166,12 @@ def main():
                 n_both += 1  # both fail: fine
             continue
         try:
-            got = (
-                mod.forecast_one(model, device, ctx[0, 0], c0)
-                if single
-                else mod.predict_batch(model, ctx, cov, device, var_mask_np=vm)
-            )
+            for _ in range(args.repeat):
+                got = (
+                    mod.forecast_one(model, device, ctx[0, 0], c0)
+                    if single
+                    else mod.predict_batch(model, ctx, cov, device, var_mask_np=vm)
+                )
         except Exception as exc:
             n_err += 1
             print(f"{label}: MODULE RAISED {type(exc).__name__}: {str(exc)[:100]}")

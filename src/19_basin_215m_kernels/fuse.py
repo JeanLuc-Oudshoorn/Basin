@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import os
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,7 +20,11 @@ from pathlib import Path
 import numpy as np
 import torch
 
-KERNEL_DIR = Path(__file__).resolve().parent / "_generated"
+# where the generated kernels are written (Triton needs their source in a file); BASIN_KERNEL_DIR overrides it
+KERNEL_DIR = Path(
+    os.environ.get("BASIN_KERNEL_DIR")
+    or (Path(__file__).resolve().parent / "_generated")
+)
 
 TL = {
     torch.float32: "tl.float32",
@@ -330,7 +335,7 @@ def load_kernel(source: str):
     key = hashlib.sha256(source.encode()).hexdigest()[:16]
     mod = _MODULES.get(key)
     if mod is None:
-        KERNEL_DIR.mkdir(exist_ok=True)
+        KERNEL_DIR.mkdir(parents=True, exist_ok=True)
         path = KERNEL_DIR / f"k_{key}.py"
         if not path.exists():
             path.write_text(source)

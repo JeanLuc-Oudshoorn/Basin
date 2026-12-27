@@ -27,6 +27,7 @@ def main():
     ap.add_argument("--n", type=int, default=40)
     ap.add_argument("--stride", type=int, default=1)
     ap.add_argument("--mem", action="store_true")
+    ap.add_argument("--sections", nargs="*", default=[])
     ap.add_argument(
         "--show", action="store_true", help="print the replay source of the first plan"
     )
@@ -80,6 +81,13 @@ def main():
         print(
             f"last plan: {p.n_ops} traced ops -> {p.n_live} replayed ({p.n_const} constant, {p.n_views} views, {p.n_dead} dead); groups {p.stats.get('groups')} holding {p.stats.get('ops_in_groups')} ops"
         )
+        print(
+            "items by section:",
+            dict(sorted(p.stats.get("by_section", {}).items(), key=lambda kv: -kv[1])),
+        )
+        for sec in args.sections:
+            seq = [n for sname, n in p.stats.get("seq", []) if sname == sec]
+            print(f"section {sec} ({len(seq)} items):", " ".join(seq[:60]))
         by = sorted(p.stats.get("by_op", {}).items(), key=lambda kv: -kv[1])
         print(
             "unfused operations:",

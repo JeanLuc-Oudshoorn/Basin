@@ -1336,6 +1336,7 @@ class CopyTrend(nn.Module):
 # ------------------------------------------------------------------------------------------------------------------
 class Basin215M(nn.Module):
     INTERLEAVE_FROM = 3  # the layer after which the head's feature sections start to be issued (one per layer)
+    FUNCTIONAL_OPS = False  # RoPE and the phase without in-place writes (the Triton version records them)
     PRECOMPUTE_ALPHA_VFIRST = True  # alpha * v_first of all layers in one product (the Triton version does it inside its kernel)
 
     def __init__(self, cfg: Basin215MConfig = Basin215MConfig()):
@@ -1722,11 +1723,21 @@ class Basin215M(nn.Module):
         # (torch.cat of strided 5-D slices is one copy kernel per input; index_select and a write into the output slice are one)
         half = T.rope_cos.shape[-1]
         xr = qk[..., :half]
-        swapped = xr.index_select(-1, T.swap_idx)  # (x2, x1)
-        qk_new = torch.empty_like(qk)
-        torch.add(xr * T.rope_cos, swapped * T.rope_sin_signed, out=qk_new[..., :half])
-        qk_new[..., half:] = qk[..., half:]
-        qk = qk_new.mul_(qscale)
+        if (
+            self.FUNCTIONAL_OPS
+        ):  # the same arithmetic without in-place writes (what a tape fuses best)
+            quarter = half // 2
+            swapped = torch.cat((qk[..., quarter:half], qk[..., :quarter]), dim=-1)
+            rot = xr * T.rope_cos + swapped * T.rope_sin_signed
+            qk = torch.cat((rot, qk[..., half:]), dim=-1) * qscale
+        else:
+            swapped = xr.index_select(-1, T.swap_idx)  # (x2, x1)
+            qk_new = torch.empty_like(qk)
+            torch.add(
+                xr * T.rope_cos, swapped * T.rope_sin_signed, out=qk_new[..., :half]
+            )
+            qk_new[..., half:] = qk[..., half:]
+            qk = qk_new.mul_(qscale)
         attended = F.scaled_dot_product_attention(
             qk[:, :, 0].transpose(1, 2),
             qk[:, :, 1].transpose(1, 2),
@@ -1764,6 +1775,16 @@ class Basin215M(nn.Module):
                 dim=3, keepdim=True
             )  # (2, b, v, 1, H, 32): sum of u*cos, of u*sin
             ri = sums / fw.tot_v
+            if self.FUNCTIONAL_OPS:  # the same arithmetic without in-place writes
+                re = ri[0] + 1.0
+                im = -ri[1]
+                r2 = re * re + im * im
+                inv = torch.rsqrt(r2.clamp_min(1e-12))
+                cos_e = torch.where(ga.turned & (r2 > 0.0), re * inv, self.one32)
+                sin_pair = torch.where(
+                    ga.turned, (im * inv)[None] * self.sign2, self.fill2
+                )
+                return cos_e, sin_pair
             ri[0].add_(1.0)  # re = 1 + re_tot / tot
             ri[1].neg_()  # im = -(im_tot) / tot
         sq = ri * ri

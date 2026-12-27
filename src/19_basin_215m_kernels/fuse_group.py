@@ -497,7 +497,10 @@ class GroupSpec:
 class GroupRun:
     """The launcher of one group at replay: allocates the outputs, launches the kernel."""
 
-    def __init__(self, spec: GroupSpec, geom, owner, const, meta_of, load_bases):
+    def __init__(self, spec: GroupSpec, geom, owner, const, meta_of, static=()):
+        self.static = tuple(
+            static
+        )  # outputs that the caller provides (they live in the arena)
         nd = spec.nd
         shape = list(spec.shape) or [1]
         self.n = 1
@@ -562,6 +565,7 @@ class GroupRun:
         self.device = dev
         self.grid = ((self.n + BLOCK - 1) // BLOCK, 1, 1)
         self.run = None
+        self.all_static = len(self.static) == len(self.out_specs)
 
     def _compile(self, args):
         ck = self.fn.warmup(
@@ -576,10 +580,38 @@ class GroupRun:
         self.run, self.func, self.pk = ck.run, ck.function, ck.packed_metadata
 
     def __call__(self, *ins):
-        outs = [
-            torch.empty_strided(sh, st, dtype=dt, device=self.device)
-            for sh, st, dt in self.out_specs
-        ]
+        if self.all_static:  # every result goes to a buffer of the arena that the caller passes in: nothing to allocate
+            args = (*ins, self.meta, self.kf, self.n)
+            if self.run is None:
+                self._compile(args)
+            self.run(
+                self.grid[0],
+                1,
+                1,
+                STREAM[0],
+                self.func,
+                self.pk,
+                None,
+                None,
+                None,
+                *args,
+            )
+            return None
+        n_given = len(self.static)
+        if n_given:
+            given = iter(ins[len(ins) - n_given :])
+            ins = ins[: len(ins) - n_given]
+            outs = [
+                next(given)
+                if j in self.static
+                else torch.empty_strided(sh, st, dtype=dt, device=self.device)
+                for j, (sh, st, dt) in enumerate(self.out_specs)
+            ]
+        else:
+            outs = [
+                torch.empty_strided(sh, st, dtype=dt, device=self.device)
+                for sh, st, dt in self.out_specs
+            ]
         args = (*ins, *outs, self.meta, self.kf, self.n)
         if self.run is None:
             self._compile(args)
