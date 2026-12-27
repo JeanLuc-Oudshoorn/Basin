@@ -210,6 +210,8 @@ follow below, under the dataset's title. Simulated datasets are marked in
 | `ferrara_bearing` | Three self-aligning ball bearings run to failure, 5-min snapshots (Ferrara) | Mendeley zz8hpyx939 | CC BY 4.0 | `real_add_v5_cps` | 193 |
 | `ferrara_planetary_gearbox` | Three-stage planetary gearbox run to sun-gear failure over 1,006 h (Ferrara) | Mendeley 3n94byb6fk, Mendeley w76ff4r2jh, Mendeley 4kbmt4ht46 | CC BY 4.0 | `real_add_v5_cps` | 225 |
 | `journal_bearing_pump` | Vertical motor-pump with journal-bearing clearance faults, 16 channels | Mendeley x2hrn4vfrt | CC BY 4.0 | `real_add_v5_cps` | 476 |
+| `eurobin_nancy` | 52 flights of a delivery drone with two arms (University of Seville) | Zenodo 14978353 | CC BY 4.0 | `real_add_v6_drone_welding` | 233 |
+| `tandem_gmaw` | Arc current and voltage of two-wire (tandem) gas metal arc welding, 30 welds | Zenodo 21824586 | CC BY 4.0 | `real_add_v6_drone_welding` | 330 |
 
 ## Credit required by the licence
 
@@ -1356,6 +1358,20 @@ operating hour of the 1,006 hours is used.
 (2026). Mendeley Data, V1. <https://doi.org/10.17632/x2hrn4vfrt.1>. Licensed
 under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
+The two datasets of the collection `real_add_v6_drone_welding` (2026-12-22):
+
+**euROBIN Nancy Competition Flight Dataset.** Suarez, A., Pozas-Guerra, J. and
+Ollero, A., University of Seville (2025). Zenodo, version 2025.03.
+<https://doi.org/10.5281/zenodo.14978353>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Cut to the flight
+time and put on an even 0.1 s grid.
+
+**Tandem-GMAW: advanced pulsed and short-circuiting process mode experimental
+data.** Chaurasia, P.K., Fabry, Ç., Pittner, A. and Rethmeier, M. (2026).
+Zenodo, version v2.0.0. <https://doi.org/10.5281/zenodo.21824586>. Licensed
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Only the
+arc current and voltage are used, in pieces.
+
 ## Credit requested, not required
 
 **Mesa del Sol microgrid.** Bashir, A., Leap, C., Blumenthal, A. et al.
@@ -1453,7 +1469,15 @@ some of them resampled; this sentence is the indication of changes.
 | `cmu_vtol` | Package delivery VTOL drone (Carnegie Mellon University) | KiltHub 21997787 | CC BY 4.0 | `val_add_v3`, `val_add_v4` |
 | `cmu_m100` | Package delivery quadcopter (Carnegie Mellon University) | KiltHub 12683453 | CC BY 4.0 | `val_add_v3`, `val_add_v4` |
 | `surge_transistors` | Surge-current tests of modern power transistors | Zenodo 14024651 | CC BY 4.0 | `val_add_v4` |
-| `gan_dpt_s50` | GaN double-pulse calibration captures | Zenodo 23397156 | CC BY 4.0 (data) | `val_add_v4` |
+| `gan_dpt_s50` | GaN double-pulse calibration captures | Zenodo 23397156 | CC BY 4.0 (data) | `val_add_v4`, `val_add_v5` |
+| `alfa` | ALFA: UAV fault and anomaly detection (Carnegie Mellon University) | KiltHub 12707963 | CC BY 4.0 | `val_add_v5` |
+
+`val_add_v5` holds every case of `val_add_v4`, plus `alfa`.
+
+**ALFA: A Dataset for UAV Fault and Anomaly Detection.** Keipour, A.,
+Mousaei, M. and Scherer, S., Carnegie Mellon University (2020). KiltHub,
+version 1. <https://doi.org/10.1184/R1/12707963.v1>. Licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 **Drone onboard multi-modal sensor dataset for complex outdoor scenarios.**
 Grigoriou, Y., Souli, N., Kardaras, P. and Kolios, P. (2024). Zenodo,

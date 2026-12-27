@@ -4,7 +4,7 @@ One list of all data that goes into the model, for anyone who wants to know.
 The licence of each real dataset is explained in [README.md](README.md); the
 credit lines are in [ATTRIBUTIONS.md](ATTRIBUTIONS.md).
 
-State: 2026-12-21.
+State: 2026-12-22.
 
 ## The two phases
 
@@ -40,7 +40,8 @@ real data:
 - **CATS and the UCR anomaly archive** (stage 11).
 - **The validation sources of BasinNext** (README.md, "Validation sources
   of BasinNext, added on 2026-12-16"): `kios_m300`, `kios_m300_vo`,
-  `cmu_vtol`, `cmu_m100`, `surge_transistors` and `gan_dpt_s50`, and the
+  `cmu_vtol`, `cmu_m100`, `surge_transistors`, `gan_dpt_s50` and, since
+  2026-12-22 (`val_add_v5`), the drone flights `alfa`; and the
   SNS converter pulses checked beside them. BasinNext also leaves out the
   eight sources of its validation set `val_add_v2` (see "BasinNext"
   below); the collections of the original Basin do contain them.
@@ -355,6 +356,16 @@ deleted after the build; see README.md, "Cyber-physical datasets, added on
 | Three self-aligning ball bearings run to failure, 5-min snapshots (Ferrara) | `ferrara_bearing` | Mendeley zz8hpyx939 | CC BY 4.0 | 193 |
 | Three-stage planetary gearbox run to sun-gear failure over 1,006 h (Ferrara) | `ferrara_planetary_gearbox` | Mendeley 3n94byb6fk, Mendeley w76ff4r2jh, Mendeley 4kbmt4ht46 | CC BY 4.0 | 225 |
 | Vertical motor-pump with journal-bearing clearance faults, 16 channels | `journal_bearing_pump` | Mendeley x2hrn4vfrt | CC BY 4.0 | 476 |
+
+### `real_add_v6_drone_welding` (2026-12-22, 563 tables, at most five covariates)
+
+Two datasets that came out of the search for new validation sources; see
+README.md, "Drone and welding datasets, added on 2026-12-22".
+
+| Dataset | Source | From | Licence | Tables |
+|---|---|---|---|---:|
+| 52 flights of a delivery drone with two arms (University of Seville) | `eurobin_nancy` | Zenodo 14978353 | CC BY 4.0 | 233 |
+| Arc current and voltage of two-wire (tandem) gas metal arc welding, 30 welds | `tandem_gmaw` | Zenodo 21824586 | CC BY 4.0 | 330 |
 
 ## BasinNext (`src/15_basin_tiny`)
 

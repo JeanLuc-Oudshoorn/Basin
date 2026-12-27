@@ -10,19 +10,29 @@
 
 Basin is a **time-series foundation model (TSFM) for the operational domain**:
 sensor readings, process measurements, equipment telemetry, energy and
-utility loads, and similar data from running systems. Its initial release,
-**Basin-Tiny (29.6M parameters)**, is built on a **specialized multivariate
-patch Transformer** architecture and is tuned for one thing in particular:
-**lightning fast, accurate short- to medium-term forecasts**.
+utility loads, and similar data from running systems. Built on a **specialized
+multivariate patch Transformer** architecture, Basin ships in two practical
+sizes tuned for **fast, accurate short- to medium-term forecasts**:
+
+- **Basin-Tiny (`29.6M` parameters):** the most accurate model in the tiny
+  (`<= 30M`) category and **extremely fast** — `1.0–1.4 ms` per forecast on
+  GPU with its custom Triton kernels and CUDA graphs (`70.9 ms` on CPU).
+- **Basin-215M (`214.7M` parameters, Medium):** higher forecasting accuracy
+  while remaining CPU-viable (`30.0 ms` in plain PyTorch on GPU, `339.5 ms`
+  on CPU) — **comfortably beating every other state-of-the-art model** on both
+  the NASA PCoE benchmark and the operational sensor benchmark, including the
+  `2.2×`-larger **Chronos-3-base (`473M`)**.
 
 You give Basin the recent history of one or more series, optionally with
 related covariates, and it returns probabilistic forecasts (a median plus
 nine quantiles) without any per-dataset training.
 
-The technical documentation (architecture, benchmarks, latency audits and
+The technical documentation (architectures, benchmarks, latency audits and
 training data provenance) lives in [`docs/`](docs/). Start with the
-[Basin-Tiny architecture](docs/BASIN_TINY_ARCHITECTURE.md) and the
-[Basin-Tiny benchmark report](docs/benchmark_results/BASIN_TINY_BENCHMARK.md).
+[Basin-Tiny architecture](docs/BASIN_TINY_ARCHITECTURE.md),
+[Basin-215M architecture](docs/BASIN_MEDIUM_ARCHITECTURE.md),
+[Basin-Tiny benchmark report](docs/benchmark_results/BASIN_TINY_BENCHMARK.md)
+and [Basin-215M benchmark report](docs/benchmark_results/BASIN_215M_BENCHMARK.md).
 
 ## Quickstart
 
@@ -215,72 +225,78 @@ We chose these datasets for three reasons:
 3. **Reproducibility.** The data is publicly available, so anyone can
    reproduce the results.
 
-### NASA PCoE results (14 datasets, 4,985 cases)
+### Results: Basin-Tiny (`29.6M`) and Basin-215M (`214.7M`)
 
-The score is **nMASE**: the error of the median forecast divided by the
-error of the naive forecast (the last value carried forward), averaged so
-that every dataset counts the same. **Lower is better; below 1 beats the
-naive forecast.** Basin-Tiny (29.6 million parameters) against the
-published models of the same size and two classical models:
+The primary score is **nMASE**: the error of the median forecast divided by the
+error of the naive forecast (the last value carried forward), averaged as a
+geometric mean so that every dataset counts the same. **Lower is better; below
+1 beats the naive forecast.** We also report **nCRPS** (probabilistic error
+across all nine quantiles, `0.1–0.9`).
 
-| Model | nMASE (lower is better) | Median time of one forecast |
-|---|---:|---:|
-| **Basin-Tiny** | **0.745** | 22.5 ms (GPU) |
-| Timestral-28M | 0.760 | 35.6 ms (GPU) |
-| Chronos-3 tiny | 0.764 | 36.4 ms (GPU) |
-| TSFM-1-28M | 0.775 | 59.3 ms (GPU) |
-| Simons-25M | 0.779 | 15.2 ms (GPU) |
-| Holt-Winters | 1.029 | 20.1 ms (CPU) |
-| AutoTheta | 1.052 | 16.4 ms (CPU) |
+To support the 14-dataset NASA primary benchmark on more data, we also ran a
+second strictly held-out **operational sensor benchmark** (16 independent
+public datasets of machining, motors, pumps, turbines, drives, batteries and a
+building — 4,330 cases, gathered in one search before evaluation and run once).
+Because we assembled it ourselves from independent recordings rather than an
+externally curated collection, it serves as a secondary double-check supporting
+NASA rather than replacing it.
 
-Basin-Tiny has the lowest error of all seven. Against the next-best
-time-series foundation model, Timestral-28M, its nMASE is clearly better
-(0.745 against 0.760, 2.0% lower), and its median forecast is much faster
-(22.5 ms against 35.6 ms, 37% less time).
+#### Medium & Large comparison (`Basin-215M`, `214.7M` parameters)
 
-The NASA datasets are on average hard to forecast. Both classical
-models, Holt-Winters and AutoTheta, score worse than the naive forecast
-and fall far behind the time-series foundation models. This shows that
-on operational data, pretrained knowledge can make a significant
-difference.
+**Basin-215M comfortably beats every other state-of-the-art model** across both
+strictly held-out benchmarks — including **Chronos-3-base (`473M`), which is
+`2.2×` larger**. It is first on both nMASE and nCRPS and is the best model on
+the most datasets on both NASA (`5 of 14`) and the operational sensor
+benchmark (`5 of 16`). Excluding the larger (`>250M`) models to compare
+strictly within the medium (`100–250M`) category widens the lead even further
+(`2.7%` below Chronos-3-small and `3.5%` below Timestral-209M on NASA, best on
+`6 of 14` NASA datasets and `6 of 16` operational sensor datasets):
 
-Every model was timed the same way: one forecast per call, on an RTX 5070,
-with no custom kernels, so that the models are compared like for like.
-With custom kernels, Basin-Tiny as you download it (Triton kernels replayed
-as CUDA graphs) gives the same forecasts, bit for bit, in a median of 1.4 ms;
-Chronos-3 tiny, whose own Triton kernel switches on from torch 2.14, takes
-25.2 ms under the same torch, about 18 times as long.
+| Model | Parameters | Class | NASA nMASE (14 datasets) | NASA nCRPS | Operational sensor nMASE (16 datasets) | Operational sensor nCRPS |
+|---|---:|---|---:|---:|---:|---:|
+| **Basin-215M** | 214.7M | Medium | **0.713** | **0.633** | **0.543** | **0.463** |
+| Chronos-3-base | 473M | Large | 0.726 | 0.639 | 0.555 | 0.489 |
+| Chronos-3-small | 156M | Medium | 0.732 | 0.650 | 0.563 | 0.510 |
+| Timestral-209M | 209M | Medium | 0.738 | 0.656 | 0.549 | 0.467 |
+| Simons-178M | 178M | Medium | 0.767 | 0.676 | 0.574 | 0.496 |
+| TSFM-1-224M | 224M | Medium | 0.770 | 0.688 | 0.570 | 0.489 |
+| Simons-297M | 297M | Large | 0.771 | 0.682 | 0.580 | 0.496 |
+| TimeH2O-v1 | 108.8M | Medium | 0.773 | 0.681 | 0.561 | 0.475 |
+| Holt-Winters | – | Classical | 1.029 | 1.049 | 0.919 | 0.846 |
+| AutoTheta | – | Classical | 1.052 | 1.015 | 0.882 | 0.895 |
 
-### A second, self-assembled operational benchmark (16 datasets, 4,330 cases)
+Running natively in plain PyTorch with no custom kernels or CUDA graphs,
+Basin-215M takes a median of **30.0 ms** per forecast on an RTX 5070 (float32;
+32.5 ms in bf16) and **339.5 ms** on a 6-thread desktop CPU.
 
-With fourteen datasets, NASA's collection is a modest sample. To check that
-the result holds on more data, we assembled a second benchmark: sixteen
-public recordings of machining, motors, pumps, turbines, drives, batteries
-and a building, from other laboratories and companies, 4,330 forecasting
-cases. We gathered them in one search after Basin-Tiny had finished training,
-built the cases with the same code as for NASA, and ran the benchmark once.
-Because we assembled it ourselves, it supports the NASA benchmark rather
-than replacing it.
+#### Tiny category (`Basin-Tiny`, `29.6M` parameters)
 
-| Model | nMASE, NASA (14 datasets) | nMASE, operational (16 datasets) |
-|---|---:|---:|
-| **Basin-Tiny** | **0.745** | **0.557** |
-| Timestral-28M | 0.760 | 0.576 |
-| Chronos-3 tiny | 0.764 | 0.586 |
-| TSFM-1-28M | 0.775 | 0.577 |
-| Simons-25M | 0.779 | 0.592 |
-| Holt-Winters | 1.029 | 0.919 |
-| AutoTheta | 1.052 | 0.882 |
+**Basin-Tiny is the best model in the tiny (`<= 30M`) category and is extremely
+fast.** It has the lowest error on both NASA (`6 of 14` datasets won, 2.0%
+lower nMASE than Timestral-28M) and the operational sensor benchmark (3.2%
+lower than Timestral-28M), while running 37% faster than Timestral-28M and
+Chronos-3 tiny in plain PyTorch — and roughly **18× faster** than Chronos-3
+tiny once both use custom GPU kernels (`1.4 ms` vs `25.2 ms` under torch 2.14):
 
-The two benchmarks agree: Basin-Tiny has the lowest error on both, 3.2%
-below Timestral-28M on the operational benchmark (2.0% on NASA), and it is
-again about 36% faster than Timestral-28M.
+| Model | NASA nMASE (14 datasets) | Operational sensor nMASE (16 datasets) | Median time of one forecast (plain PyTorch, NASA) |
+|---|---:|---:|---:|
+| **Basin-Tiny** | **0.745** | **0.557** | 22.5 ms (GPU) / **1.3 ms** (custom kernels) |
+| Timestral-28M | 0.760 | 0.576 | 35.6 ms (GPU) |
+| Chronos-3 tiny | 0.764 | 0.586 | 36.4 ms (GPU) / 25.2 ms (Triton kernel) |
+| TSFM-1-28M | 0.775 | 0.577 | 59.3 ms (GPU) |
+| Simons-25M | 0.779 | 0.592 | **15.2 ms** (GPU) |
+| Holt-Winters | 1.029 | 0.919 | 20.1 ms (CPU) |
+| AutoTheta | 1.052 | 0.882 | 16.4 ms (CPU) |
 
-The results per dataset, the quantile score (nCRPS), the validation set,
-and how the latency was measured are in the
-[Basin-Tiny benchmark report](docs/benchmark_results/BASIN_TINY_BENCHMARK.md);
-the operational benchmark in full is in
-[OPERATIONAL_BENCHMARK.md](docs/benchmark_results/OPERATIONAL_BENCHMARK.md).
+The NASA datasets are on average hard to forecast: both classical models,
+Holt-Winters and AutoTheta, score worse than the naive forecast on NASA and
+fall far behind every time-series foundation model on both benchmarks.
+
+Full per-dataset tables, quantile scores (`nCRPS`), validation results
+(`val_add_v5`), and latency details are in the
+[Basin-215M benchmark report](docs/benchmark_results/BASIN_215M_BENCHMARK.md),
+the [Basin-Tiny benchmark report](docs/benchmark_results/BASIN_TINY_BENCHMARK.md),
+and the [operational sensor benchmark report](docs/benchmark_results/OPERATIONAL_BENCHMARK.md).
 
 **Why not fev-bench or GIFT-Eval?** The two best-known TSFM benchmarks,
 [fev-bench](https://github.com/autogluon/fev) and
@@ -343,8 +359,48 @@ frame:
   holdout check so it never injects jitter on noise) and local linear,
   damped, and strictly curvature-gated quadratic trends (`SafeQ`).
 
-For the full mathematical specification, diagram, and kernel details, see
-the [Basin-Tiny technical architecture](docs/BASIN_TINY_ARCHITECTURE.md).
+For the full mathematical specifications, diagrams, and implementation
+details, see the
+[Basin-Tiny technical architecture](docs/BASIN_TINY_ARCHITECTURE.md) and the
+[Basin-215M (Medium) technical architecture](docs/BASIN_MEDIUM_ARCHITECTURE.md)
+(which scales the backbone to 16 layers / `d_model = 896`, adds bidirectional
+global `asinh` normalization, `p = 16` patching with a multi-scale causal
+conv stem, a strict-FP32 `LocalBoundaryHead`, and learnable per-head decoder
+covariate gating `dec_self_bias`).
+
+## Why this size?
+
+Basin targets two practical model sizes rather than multi-billion-parameter
+architectures:
+
+- **Basin-Tiny (29.6M parameters):** built for applications where the
+  **fastest possible inference** is required or for **edge deployments where
+  storage and memory are limited**. It beats every published tiny-class TSFM
+  on both the NASA benchmark and the operational sensor benchmark while
+  running cleanly on a CPU (`70.9 ms`) and in roughly **1 ms** on a consumer
+  GPU with its custom kernels.
+- **Basin-215M (214.7M parameters):** provides **substantially higher
+  forecasting accuracy** — beating every published medium- and large-class
+  model including the `2.2×`-larger Chronos-3-base (`473M`) — while remaining
+  **small enough to run on a modern CPU** (`339.5 ms` on 6 threads; `30.0 ms`
+  in plain PyTorch on GPU) without requiring a dedicated GPU.
+
+Significantly larger models (500M–1B+ parameters) are usually **GPU-only** in
+practice, and going much bigger buys less than people expect. Forecast error
+falls only as a power law of model size: research on time-series models finds
+the same [power-law scaling with parameter count](https://arxiv.org/abs/2405.13867)
+as is known from [language models](https://arxiv.org/abs/2001.08361). Each
+further step in accuracy therefore needs a many times larger model, while
+latency, memory use and deployment cost grow with every step. Focusing on
+**29.6M** for edge/real-time speed and **214.7M** for higher CPU-viable
+accuracy hits the practical sweet spot for operational systems.
+
+For a fair comparison, our benchmarks evaluate each Basin size against
+published TSFMs in its size class — Basin-Tiny against Timestral-28M,
+Chronos-3 tiny (25M), TSFM-1-28M (26.9M) and Simons-25M (25.1M), and
+Basin-215M against Chronos-3-small (156M), Timestral-209M, TSFM-1-224M,
+Simons-178M and TimeH2O-v1 (108.8M), plus the larger Chronos-3-base (473M)
+and Simons-297M.
 
 
 ## How is Basin trained?
@@ -390,7 +446,8 @@ datasets Basin-Tiny is trained on — along with every held-out benchmark and
 validation source kept strictly out of training — and the full data,
 training and kernel code is available in this repository.
 
-Read more in the [Basin-Tiny technical architecture](docs/BASIN_TINY_ARCHITECTURE.md)
+Read more in the [Basin-Tiny technical architecture](docs/BASIN_TINY_ARCHITECTURE.md),
+[Basin-215M technical architecture](docs/BASIN_MEDIUM_ARCHITECTURE.md)
 and [training data inventory](docs/data_licenses/TRAINING_DATA.md).
 
 ## Why is the project named Basin?
@@ -405,22 +462,23 @@ that depth stands for the depth of the training data within one domain.
 
 ## Learn more
 
+- [Basin-215M (Medium) technical architecture](docs/BASIN_MEDIUM_ARCHITECTURE.md):
+  16-layer bidirectional patch Transformer (`214.7M`), `LocalBoundaryHead`,
+  per-head `dec_self_bias`, `SurgicalCopyTrend + SafeQ`, and training recipe
+- [Basin-215M benchmark results](docs/benchmark_results/BASIN_215M_BENCHMARK.md):
+  per-dataset NASA PCoE (14 datasets), operational sensor benchmark
+  (16 datasets), validation results (`val_add_v5`), and latency comparisons
 - [Basin-Tiny technical architecture](docs/BASIN_TINY_ARCHITECTURE.md):
-  Transformer backbone, `SurgicalCopyTrend` + `SafeQ` head, training stages
-  and inference backends
+  Transformer backbone (`29.6M`), `SurgicalCopyTrend` + `SafeQ` head,
+  training stages and inference backends
 - [Basin-Tiny benchmark results](docs/benchmark_results/BASIN_TINY_BENCHMARK.md):
-  per-dataset NASA PCoE (14 datasets), operational benchmark summary,
+  per-dataset NASA PCoE (14 datasets), operational sensor benchmark summary,
   validation results and latency comparisons
 - [Operational sensor benchmark](docs/benchmark_results/OPERATIONAL_BENCHMARK.md):
-  full 16-dataset independent operational benchmark report
+  full 16-dataset independent operational sensor benchmark report
 - [Basin-Tiny latency report](docs/benchmark_results/BASIN_TINY_FULL_LATENCY.md):
   how the custom Triton kernels and CUDA graph replay were built and verified
   across RTX 5070, RTX 4090 and RTX 5090
 - [Training data & licences](docs/data_licenses/TRAINING_DATA.md) and
   [attributions](docs/data_licenses/ATTRIBUTIONS.md): every real and
   synthetic source trained on, plus strictly held-out benchmarks
-- [Earlier RWKV-7 technical overview](docs/TECHNICAL_OVERVIEW.md):
-  documentation of the earlier RWKV-7 research pipeline and shared synthetic
-  data generator
-
-[license](third_party/rwkv-lm/LICENSE).

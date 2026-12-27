@@ -990,6 +990,31 @@ Notes:
 - The raw downloads (about 70 GB in `D:\Basin\claude_scratch\cps_raw`)
   were deleted after the build.
 
+### Drone and welding datasets, added on 2026-12-22 (collection `real_add_v6_drone_welding`)
+
+Six datasets were compared as possible validation sources on 2026-12-22. ALFA
+went into the validation set `val_add_v5` (next section). The user chose two
+of the others for training: every table of euROBIN and a few hundred of the
+tandem welding.
+
+| Dataset | Record | Licence | What it is | Tables |
+|---|---|---|---|---:|
+| euROBIN Nancy Competition Flight Dataset | Zenodo 14978353, version 2025.03 | CC BY 4.0 | 52 flight recordings of a delivery drone with two arms at a robotics competition: turn rates, vibration, height, speed, acceleration, battery voltage, motor outputs; 0.1 s | 233 |
+| Tandem-GMAW | Zenodo 21824586, version v2.0.0 | CC BY 4.0 | arc current and voltage of 30 welds on five steel workpieces (25 with two wires, five single-wire root passes), pulsed and short-circuiting modes; 10,000 values per second | 330 |
+
+The collection: `data/01_real_tables/real_add_v6_drone_welding`, 563 tables,
+0.98 million rows, at most five covariates per table. The readers are in
+`src/01_data_generation/real_drone_welding_sources.py`.
+
+- **euROBIN:** every flight whole, cut to the time the motors run plus five
+  seconds either side, on an even 0.1 s grid. The motor outputs and the
+  throttle are covariates only, never the forecast column.
+- **Tandem welding:** eight pieces spread over each weld, at the recorded
+  rate, from the part where the arc burns. The robot, power-source, surface
+  scan and video files are not used.
+- The raw downloads were deleted; the converted recordings are in
+  `D:/Basin/claude_scratch/val_new/<source>/tables`.
+
 ### Validation sources of BasinNext, added on 2026-12-16 (not for training)
 
 Found while looking for public recordings that resemble two NASA datasets
@@ -1020,9 +1045,17 @@ never their values (`experiments/neon/build_val_add_v3.py`).
 | Surge-current tests of modern power transistors (Imperial College London, University of Patras) | Zenodo 14024651, `ENRICH_EXD_001_v1.0.7z` in `data/00_public` | 876 DC, AC and switching captures of nine transistors, 3 or 4 channels | `surge_transistors` | 300 |
 | GaN double-pulse calibration captures (Tsinghua University) | Zenodo 23397156, `GaN_Calibration_Waveforms.zip` and `GaN_Data_and_Code.zip` in `data/00_public` | Vgs, Vds, Is and IL at 0.08 ns; every 50th point kept | `gan_dpt_s50` | 300 |
 
+Added on 2026-12-22, in `data/05_benchmarks/val_add_v5` (every case of
+`val_add_v4`, unchanged, plus this source). It must stay out of every
+training collection too:
+
+| Dataset | Where from (what was fetched) | What it is | Source name | Cases |
+|---|---|---|---|---|
+| ALFA, UAV fault and anomaly detection (Carnegie Mellon University) | KiltHub 12707963, version 1, `processed.zip` | 44 fixed-wing flights with engine or control-surface faults, on a 0.1 s grid: attitude, speed, acceleration, pressure (battery not recorded) | `alfa` | 933 |
+
 Notes:
 
-- **Licences.** All six are CC BY 4.0 on their records.
+- **Licences.** All seven are CC BY 4.0 on their records.
 - **The GaN record has three licences.** Its `LICENSES.md` puts the
   authors' data (among it the `Calibration_Waveforms/` CSVs, the only files
   read) under CC BY 4.0, the authors' code under MIT, and excludes

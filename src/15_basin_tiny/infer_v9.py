@@ -91,6 +91,23 @@ def _upsample_2x_tensor(t: torch.Tensor) -> torch.Tensor:
     return out
 
 
+def _lin_upsample_ctx_tensor(t: torch.Tensor, r: int) -> torch.Tensor:
+    """Zero-leakage smooth linear upsampling by factor r in {2, 4} (exact training grid parity!).
+    Last sample t[..., -1] lands at exact index r*L - 1; indices [0 .. r-2] are NaN.
+    """
+    if r <= 1:
+        return t
+    b, v, seq_len = t.shape
+    out = torch.full((b, v, seq_len * r), float("nan"), dtype=t.dtype, device=t.device)
+    out[..., r - 1 :: r] = t
+    a = t[..., :-1]
+    b_t = t[..., 1:]
+    for k in range(1, r):
+        w = k / float(r)
+        out[..., r - 1 + k : seq_len * r - 1 : r] = (1.0 - w) * a + w * b_t
+    return out
+
+
 @torch.inference_mode()
 def predict_v9_batch(
     model: torch.nn.Module,
@@ -109,6 +126,12 @@ def predict_v9_batch(
     | None = None,  # (B, 1+K) bool; False = variate absent (as padded rows in training)
     upsample_one_call: bool = False,  # up128 in ONE model call: plain view left-padded with NaN in the same batch,
     # upsampled forecast for the first half of the horizon only (no second call)
+    repeat_factor: int = 1,  # Chronos-3-style repeat_interleave(factor) multi-horizon (2 or 4, needs max_output_patches>=14/28)
+    repeat_max_len: int = 1024,  # Apply repeat_factor for histories <= repeat_max_len
+    repeat_blend_w: float = 1.0,  # 1.0 = pure repeat_factor pass (1 call!), 0.5 = 50/50 blend with 1x native pass
+    lin_factor: int = 1,  # Smooth linear-interpolated multi-horizon (2 or 4, strictly L*r <= 2048!)
+    lin_max_len: int = 1024,  # Apply lin_factor for histories <= lin_max_len (capped by 2048//lin_factor)
+    lin_blend_w: float = 1.0,  # 1.0 = pure lin_factor pass (1 call!), <1.0 blends with 1x pass
 ) -> np.ndarray:
     """Return quantiles (B, 9, 112) float32 with optional Single-Pass Diff-View TTA + Multi-Scale 2x Upsampling!"""
     b, _, l_len = ctx_np.shape
@@ -133,6 +156,46 @@ def predict_v9_batch(
         if (use_bf16 and device.type == "cuda")
         else torch.amp.autocast("cpu", enabled=False)
     )
+
+    # 0a. Optional smooth linear-interpolated multi-scale pass (v8+, exact stride-r full-horizon 1..112 in ONE call!)
+    max_ctx_len = int(model.cfg.max_context_patches * model.cfg.patch_size)
+    if lin_factor > 1 and l_len <= min(lin_max_len, max_ctx_len // lin_factor):
+        x_lin = _lin_upsample_ctx_tensor(inp, lin_factor)
+        hp_lin = (112 * lin_factor) // model.cfg.patch_size
+        with amp_ctx:
+            q_lin_all = model(
+                torch.cat([x_lin, -x_lin], dim=0),
+                roles=roles.repeat(2, 1),
+                var_mask=vmask.repeat(2, 1),
+                num_output_patches=hp_lin,
+            )["base_quantiles"][:, 0]  # (2B, 112*r, 9)
+        q_lin_sym = 0.5 * (q_lin_all[:b] - q_lin_all[b:].flip(dims=[-1]))
+        q_lin_down = q_lin_sym[:, lin_factor - 1 :: lin_factor, :]  # exact h=1..112!
+        if lin_blend_w >= 1.0:
+            q_lin_down = q_lin_down.cummax(dim=-1).values
+            return q_lin_down.permute(0, 2, 1).float().cpu().numpy()
+    else:
+        q_lin_down = None
+
+    # 0b. Optional Chronos-3-style single-pass repeat_interleave(factor) multi-horizon inference (v6+)!
+    if repeat_factor > 1 and l_len <= repeat_max_len:
+        x_rep = inp.repeat_interleave(repeat_factor, dim=-1)
+        hp_rep = (112 * repeat_factor) // model.cfg.patch_size
+        with amp_ctx:
+            q_rep_all = model(
+                torch.cat([x_rep, -x_rep], dim=0),
+                roles=roles.repeat(2, 1),
+                var_mask=vmask.repeat(2, 1),
+                num_output_patches=hp_rep,
+            )["base_quantiles"][:, 0]  # (2B, 112*r, 9)
+        q_rep_sym = 0.5 * (q_rep_all[:b] - q_rep_all[b:].flip(dims=[-1]))
+        q_rep_down = q_rep_sym.view(b, 112, repeat_factor, 9).mean(dim=2)
+        if repeat_blend_w >= 1.0:
+            q_rep_down = q_rep_down.cummax(dim=-1).values
+            return q_rep_down.permute(0, 2, 1).float().cpu().numpy()
+        # Else fall through to compute 1x (with optional up128) and blend at the end!
+    else:
+        q_rep_down = None
 
     # 1. Single-pass Mirror (+ optional Diff-View packed in the EXACT SAME GPU batch!)
     tr_idx = None
@@ -181,7 +244,12 @@ def predict_v9_batch(
         )  # (B, 112, 9) at half steps
         half = q1.shape[1] // 2
         q_up = torch.cat([q1[:, 1::2], q[:, half:]], dim=1)
-        q = ((1.0 - upsample_w) * q + upsample_w * q_up).cummax(dim=-1).values
+        q = (1.0 - upsample_w) * q + upsample_w * q_up
+        if q_rep_down is not None:
+            q = (1.0 - repeat_blend_w) * q + repeat_blend_w * q_rep_down
+        if q_lin_down is not None:
+            q = (1.0 - lin_blend_w) * q + lin_blend_w * q_lin_down
+        q = q.cummax(dim=-1).values
         return q.permute(0, 2, 1).float().cpu().numpy()
     else:
         pack_x = torch.cat([inp, -inp], dim=0)
@@ -217,6 +285,10 @@ def predict_v9_batch(
         q_up = torch.cat([q1_true[:, 0], q2_true], dim=1)  # (B, 112, 9)
         q = (1.0 - upsample_w) * q + upsample_w * q_up
 
+    if q_rep_down is not None:
+        q = (1.0 - repeat_blend_w) * q + repeat_blend_w * q_rep_down
+    if q_lin_down is not None:
+        q = (1.0 - lin_blend_w) * q + lin_blend_w * q_lin_down
     q = q.cummax(dim=-1).values
     return q.permute(0, 2, 1).float().cpu().numpy()
 
