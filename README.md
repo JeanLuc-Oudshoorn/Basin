@@ -330,7 +330,7 @@ horizon of 1,000+ steps adds nothing there.
 
 ## Architecture
 
-Basin-Tiny (`29.62M` parameters) is a **specialized multivariate patch
+Basin is a **specialized multivariate patch
 Transformer**, built to combine historical covariates with the target series.
 With custom Triton kernels and CUDA graphs it reaches **1.0–1.3 ms** per
 forecast. It combines four components in the same strictly causal coordinate
@@ -394,13 +394,6 @@ further step in accuracy therefore needs a many times larger model, while
 latency, memory use and deployment cost grow with every step. Focusing on
 **29.6M** for edge/real-time speed and **214.7M** for higher CPU-viable
 accuracy hits the practical sweet spot for operational systems.
-
-For a fair comparison, our benchmarks evaluate each Basin size against
-published TSFMs in its size class — Basin-Tiny against Timestral-28M,
-Chronos-3 tiny (25M), TSFM-1-28M (26.9M) and Simons-25M (25.1M), and
-Basin-215M against Chronos-3-small (156M), Timestral-209M, TSFM-1-224M,
-Simons-178M and TimeH2O-v1 (108.8M), plus the larger Chronos-3-base (473M)
-and Simons-297M.
 
 
 ## How is Basin trained?
