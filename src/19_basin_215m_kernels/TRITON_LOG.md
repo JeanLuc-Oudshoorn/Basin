@@ -136,8 +136,8 @@ cuBLAS and attention calls are captured as they are. (`graph_probe.py`: the pure
 ## Caveats
 
 * **First calls of a shape.** The first forecast of a shape runs the pure model (it builds the shape's caches), the second records, compiles and
-  checks the plan (0.3 to 1.5 s with the kernels compiled; the first run on a new machine also compiles about 200 different generated kernels,
-  a few minutes, and keeps them in `_generated/` and in Triton's own cache), from the third on the plan is replayed. A service can run the
+  checks the plan (0.3 to 1.5 s with the kernels compiled; the first run on a new machine also compiles about 140 different generated kernels,
+  25 to 70 s, and keeps them in `_generated/` and in Triton's own cache), from the third on the plan is replayed. A service can run the
   common shapes at start-up. The plans of the 256 most recently used shapes are kept.
 * One request at a time per process: the plans share one arena and Triton's stream handle is a module-level variable.
 * GPU only (an NVIDIA GPU with Triton); on a CPU the model is the pure PyTorch one.

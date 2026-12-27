@@ -75,6 +75,13 @@ def main():
         "errors:",
         getattr(m_tri, "compile_errors", [])[:3],
     )
+    if hasattr(m_tri, "graph_stats"):  # the graph module: what its graphs did
+        print(
+            "graphs:",
+            m_tri.graph_stats,
+            "failures:",
+            dict(list(m_tri.graph_failures.items())[:3]),
+        )
     last = [p for p in m_tri._plans.values() if not isinstance(p, str)]
     if last:
         p = last[-1]

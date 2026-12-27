@@ -3,23 +3,41 @@
 Inference code for Basin-215M (`basin_215m_v9_grand/best_head.pt`, 214.7M parameters), optimized for forecast latency without
 changing a single forecast value. This folder is stage 19; the research code it must reproduce is `src/18_basin_220m/model_220m.py`
 (model, copy/trend head, boundary head) with the pipeline of `src/15_basin_tiny/infer_v9.py` and the benchmark's history bound of
-`src/18_basin_220m/eval_utils_220m.py`. It is built in the same three levels as Basin-Tiny (`src/16_basin_tiny_kernels`):
+`src/18_basin_220m/eval_utils_220m.py`. It is built in the same three levels as Basin-Tiny (`src/16_basin_tiny_kernels`) and ships as one model that picks the fastest level the machine can run:
 
 * **`basin_215m_pytorch.py`: plain eager PyTorch, CPU or GPU** (log: `OPTIMIZATION_LOG.md`);
 * **`basin_215m_triton.py`: the same forecasts with generated Triton kernels** for everything element-wise (log: `TRITON_LOG.md`; needs
   `basin_215m_pytorch.py`, `tape.py`, `fuse.py`, `fuse_group.py`; `load_model` and `forecast_one` work as in the pure module);
-* the Triton version replayed from CUDA graphs (to do; `graph_probe.py` shows that the pure module is capturable as it is, and the
-  Triton plan is capturable too, bit for bit).
+* **`basin_215m_full.py`: the Triton version replayed from CUDA graphs**, one graph per request shape (log: `FULL_LOG.md`);
+* **`basin_215m.py`: the entry point**: `load_model(path)` takes a release folder (`config.json` + `model.safetensors`) or the `.pt` checkpoint, tries
+  `full`, `triton`, `pytorch` in that order, checks each against plain PyTorch on the same device at load time (six synthetic requests, same bits), and returns the first that passes.
+  `make_release.py` builds the folder that is published (Hugging Face) from the checkpoint.
+
+```python
+import sys
+
+sys.path.insert(0, "path/to/basin-215m")  # the release folder, or this folder
+from basin_215m import load_model
+
+model = load_model("path/to/basin-215m")  # the GPU if there is one, else the CPU
+print(model.backend)  # "full", "triton" or "pytorch"
+quantiles = model.forecast(
+    context, covariates
+)  # (9, 112): quantiles 0.1 ... 0.9 of the next 112 steps
+```
+
+Without the entry point, one level at a time (what the tools below use):
 
 ```python
 import torch
-from basin_215m_pytorch import load_model, forecast_one
+from basin_215m_pytorch import (
+    load_model,
+    forecast_one,
+)  # or basin_215m_triton, basin_215m_full
 
 device = torch.device("cuda")  # or "cpu"
 model = load_model("results/basin_220m/basin_215m_v9_grand/best_head.pt", device)
-quantiles = forecast_one(
-    model, device, context, covariates
-)  # (9, 112): quantiles 0.1 ... 0.9 of the next 112 steps
+quantiles = forecast_one(model, device, context, covariates)  # (9, 112)
 ```
 
 `context` is a float32 vector (NaN = missing); `covariates` is a float32 array of shape (K, L) on the same time axis, or `None`.
@@ -31,6 +49,12 @@ published scores were made: **31% less time** (paired, interleaved A/B: 0.689), 
 on the CPU (260 + 64 parity requests, 1,000+ fuzzed requests, the NASA, operational and validation sets). Measured in the same run,
 Basin-Tiny's pure-PyTorch module takes 23.0 ms: Basin-215M is 9 to 10% slower. Details, the per-length table and the verification:
 `docs/benchmark_results/BASIN_215M_PYTORCH_LATENCY.md`; what was tried, kept and rejected: `OPTIMIZATION_LOG.md`.
+
+## Result of levels 2 and 3 (Triton, CUDA graphs)
+
+RTX 5070 (WSL2, float32), nothing else running: on the 120 real requests of the bench set one forecast takes a median of **22.3 ms** in plain PyTorch, **16.0 ms** with the generated Triton kernels and **10.9 ms** with the kernels replayed from CUDA graphs (interleaved against plain PyTorch: 0.520 of its time); over the 4,985 NASA cases 22.5, 17.0 and **13.0 ms**, against 31.9 ms for the research code on 250 of them. On a rented RTX 4090 and RTX 5090 the graph version takes 5.7 and 6.2 ms on those 250 cases. Across three GPU types (RTX 5070, and a rented RTX 4090 and RTX 5090) every implementation gave the
+research code's forecasts bit for bit on 250 NASA cases each. Details, per-length tables and the verification: `docs/benchmark_results/BASIN_215M_FULL_LATENCY.md`;
+what was tried, kept and rejected: `TRITON_LOG.md`, `FULL_LOG.md`.
 
 ## The recipe being timed
 
@@ -77,7 +101,10 @@ The reported Basin-215M scores come from `eval_220m_full.py --no-up128`, and thi
 | `basin_215m_triton.py`, `tape.py`, `fuse.py`, `fuse_group.py` | The Triton version: `tape.py` records the ATen operations of a forward per shape and replays them as straight-line Python; `fuse.py` / `fuse_group.py` fuse the element-wise operations and the data movement into generated Triton kernels (written to `_generated/`, or `BASIN_KERNEL_DIR`); `basin_215m_triton.py` is the model that does it and checks every shape against the pure forward. |
 | `tape_check.py`, `triton_unit.py` | The Triton model against the pure one: every plan (`--sections` shows its items), and the layer methods call by call. |
 | `graph_probe.py`, `triton_gemm_probe.py` | Measurements for the next stage: CUDA-graph capture of the module; a Triton float32 product against cuBLAS. |
-| `OPTIMIZATION_LOG.md`, `TRITON_LOG.md` | Every change: what it was, what it measured, what was found about the platform. |
+| `basin_215m_full.py` | The graph version: `Basin215MFull` records one CUDA graph per request shape (upload, plan, mirror combination, download), compares the first replay with the eager run, keeps 64 graphs. |
+| `basin_215m.py`, `make_release.py` | The entry point (`load_model`, `Basin215Forecaster`: backend choice and load-time check) and the builder of the release folder (`--code-only` refreshes the code files). |
+| `cross_gpu_check.py`, `score_cross_gpu.py`, `cold_start.py` | The release on another machine: 250 NASA cases through the research code and the three implementations (`cases`, `check`, `compare`), their nMASE / nCRPS, and the start-up cost with empty kernel caches. |
+| `OPTIMIZATION_LOG.md`, `TRITON_LOG.md`, `FULL_LOG.md` | Every change: what it was, what it measured, what was found about the platform. |
 
 ## Workflow
 
@@ -95,8 +122,19 @@ python src/19_basin_215m_kernels/fuzz.py --module src/19_basin_215m_kernels/basi
 python src/19_basin_215m_kernels/edge_cases.py --module src/19_basin_215m_kernels/basin_215m_triton.py --repeat 3
 python src/19_basin_215m_kernels/full_eval.py --module src/19_basin_215m_kernels/basin_215m_triton.py --sets nasa ops val5 --repeat 3
 python src/19_basin_215m_kernels/bench_latency.py --module src/19_basin_215m_kernels/basin_215m_triton.py --ref-module src/19_basin_215m_kernels/basin_215m_pytorch.py
+# the graph version and the entry point: the third call of a shape replays its graph
+python src/19_basin_215m_kernels/tape_check.py --module src/19_basin_215m_kernels/basin_215m_full.py --set parity --n 260
+python src/19_basin_215m_kernels/fuzz.py --module src/19_basin_215m_kernels/basin_215m_full.py --n 300 --repeat 3
+python src/19_basin_215m_kernels/edge_cases.py --module src/19_basin_215m_kernels/basin_215m.py --repeat 3
+python src/19_basin_215m_kernels/full_eval.py --module src/19_basin_215m_kernels/basin_215m.py --sets nasa ops val5 --repeat 3
+python src/19_basin_215m_kernels/bench_latency.py --module src/19_basin_215m_kernels/basin_215m_full.py --ref-module src/19_basin_215m_kernels/basin_215m_pytorch.py
+# the release folder and another machine
+python src/19_basin_215m_kernels/make_release.py                  # results/basin_215m_release/basin-215m
+python src/19_basin_215m_kernels/cross_gpu_check.py cases         # once: 250 NASA cases (use --all for all 4,985)
+python src/19_basin_215m_kernels/cross_gpu_check.py check --release results/basin_215m_release/basin-215m --save fc.npz --report report.json   # on each GPU
+python src/19_basin_215m_kernels/cold_start.py                    # start-up with empty kernel caches, then with the caches filled
 ```
 
-GPU numbers are launch-bound for histories up to about 256 steps (the GPU is idle most of the time) and compute-bound beyond: the
-float32 matrix products of the 16 layers take 17 ms at 512 steps with 5 covariates. Timings are only comparable when nothing else
-uses the CPU; the interleaved A/B ratio is the figure to trust.
+GPU numbers of the plain-PyTorch and Triton versions are launch-bound for histories up to about 256 steps (the GPU is idle most of the time); the graph version is bound by the
+GPU: the float32 cuBLAS matrix products and the attention take 76 to 85% of a replay (`FULL_LOG.md`). Timings are only comparable when nothing else uses the CPU; the interleaved
+A/B ratio is the figure to trust.

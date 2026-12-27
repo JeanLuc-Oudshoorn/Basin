@@ -205,10 +205,22 @@ class Arena:
     def __init__(self):
         self.buf = None
         self.gen = 0  # grows with every new buffer: a plan binds its views again when it changed
+        # weak references to callables that run before the buffer is replaced: a CUDA graph holds addresses in it, so the
+        # graphs of a model have to go first (basin_215m_full.py registers `clear_graphs`)
+        self.before_replace: list = []
 
     def ensure(self, nbytes: int, device) -> None:
         if self.buf is None or self.buf.numel() < nbytes or self.buf.device != device:
-            size = max(nbytes + nbytes // 4, 1 << 20)
+            if self.buf is not None:
+                for ref in list(self.before_replace):
+                    fn = ref()
+                    if fn is None:
+                        self.before_replace.remove(ref)
+                    else:
+                        fn()
+            # 128 MB at least: the plans of the largest histories (2,048 steps, 5 covariates) need about 100 MB, so that a model that
+            # sees them late does not have to replace the buffer (which drops every recorded CUDA graph)
+            size = max(nbytes + nbytes // 4, 128 << 20)
             size = (size + 511) // 512 * 512
             self.buf = None  # free the old one first
             self.buf = torch.empty(size, dtype=torch.uint8, device=device)
