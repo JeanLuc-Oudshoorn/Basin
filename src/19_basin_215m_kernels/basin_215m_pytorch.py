@@ -16,6 +16,7 @@ research code's shapes, so the order of the additions, and therefore every bit, 
 
 from __future__ import annotations
 
+import contextlib
 import math
 from dataclasses import dataclass, fields
 from types import SimpleNamespace
@@ -355,6 +356,8 @@ class CopyTrend(nn.Module):
             ia=i64([0, 0, 1]), ib=i64([0, 1, 1]), ia_s=i64([0, 0]), ib_s=i64([1, 0]),
             lo2=f64([-2.5, -2.0]), hi2=f64([2.5, 2.0]), lo_q=f64([-25.0, -12.0]), hi_q=f64([25.0, 12.0]),
         )  # fmt: skip
+        self._cpu = device.type != "cuda"
+        self.zero32 = torch.zeros((), dtype=torch.float32, device=device)
         self.zero64 = torch.zeros((), dtype=torch.float64, device=device)
         self.two64 = torch.full((), 2.0, dtype=torch.float64, device=device)
         self.hg2 = torch.cat(
@@ -389,6 +392,8 @@ class CopyTrend(nn.Module):
             buf = {
                 "pos": pos, "back": (steps - pos).float(), "firsts": firsts, "lead_end": lead_end, "idx_t": idx_t,
                 "t_idx": t_idx, "win_masks": win_masks, "ts": ts, "wm_s": wm_s,
+                "firsts_all": torch.stack([firsts[sp] for _, sp in LOG_LAYOUT]),  # (3, S): one gather for the three spans
+                "seen_min": torch.tensor([[sp * 0.5] for _, sp in LOG_LAYOUT], dtype=torch.float32, device=device),
             }  # fmt: skip
             # constants of the stacked trend fits (the products with a 0/1 mask are exact, so u^3 and u^4 are formed once)
             ones = torch.ones_like(t_idx)
@@ -446,16 +451,13 @@ class CopyTrend(nn.Module):
             .clamp_min(0.0)
             .sqrt()
         )
-        calm16 = (sd16 / asw).clamp(0.0, 10.0).float()
-        calm32 = (sd32 / asw).clamp(0.0, 10.0).float()
+        calm = (
+            (torch.stack((sd16, sd32), dim=1) / asw[:, None]).clamp(0.0, 10.0).float()
+        )  # (rows, 2): the 16 and the 32 step calmness
+        calm32 = calm[:, 1]
         not_calm_plateau = calm32 >= 0.06
-        calm_feats = torch.stack(
-            (
-                calm16.clamp_max(2.0),
-                calm32.clamp_max(2.0),
-                torch.log1p(calm32 * 20.0) / 3.0,
-            ),
-            dim=-1,
+        calm_feats = torch.cat(
+            (calm.clamp_max(2.0), (torch.log1p(calm32 * 20.0) / 3.0)[:, None]), dim=1
         )
         return not_calm_plateau, calm_feats, sd32
 
@@ -498,28 +500,32 @@ class CopyTrend(nn.Module):
         p = self.patch
         pos = sb["pos"]
         S = y_in.shape[1] + 1
-        device = y_in.device
         nr = y_in.shape[0]
-        zero = torch.zeros(nr, 1, dtype=torch.float32, device=device)
+        zero = self.zero32.expand(nr, 1)
         total = torch.cat((zero, y_in.cumsum(1)), 1)
         number = torch.cat((zero, of_in.cumsum(1)), 1)
 
-        def pooled(span: int):
-            first = sb["firsts"][span]
-            cnt = number - number[:, first]
-            return (total - total[:, first]) / cnt.clamp_min(1.0), cnt
-
+        # the three poolings (spans 1, 4, 16) of the running sums with one gather and one subtraction
+        tn = torch.stack((total, number))  # (2, nr, S)
+        diff = (
+            tn[:, :, None, :] - tn[:, :, sb["firsts_all"]]
+        )  # (2, nr, 3, S): total - total[first], number - number[first]
+        cnt = diff[1]  # (nr, 3, S)
+        mean = diff[0] / cnt.clamp_min(1.0)
+        seen_all = (cnt >= sb["seen_min"]).float()
+        level = mean[
+            :, 2
+        ].contiguous()  # pooled over one patch (span 16): the level of every window
+        recent = cnt[:, 2]  # and the count of recent values
         vals, masks, start = [], [], 0
-        for count, span in LOG_LAYOUT:
-            mean, seen = pooled(span)
-            if (
-                span == p
-            ):  # pooled over one patch: the level of the window and the count of recent values
-                level, recent = mean, seen
-            seen = (seen >= span * 0.5).float()
+        for gi, (count, span) in enumerate(LOG_LAYOUT):
             reach, size = start + span * (count - 1), span * (count - 1) + 1
-            vals.append(F.pad(mean, (reach, 0)).unfold(1, size, 1)[:, :S, ::span])
-            masks.append(F.pad(seen, (reach, 0)).unfold(1, size, 1)[:, :S, ::span])
+            vals.append(
+                F.pad(mean[:, gi], (reach, 0)).unfold(1, size, 1)[:, :S, ::span]
+            )
+            masks.append(
+                F.pad(seen_all[:, gi], (reach, 0)).unfold(1, size, 1)[:, :S, ::span]
+            )
             start += count * span
         windows = torch.cat(vals, -1)
         mask = torch.cat(masks, -1)
@@ -594,7 +600,6 @@ class CopyTrend(nn.Module):
         device = z_work.device
         pos = sb["pos"]
         steps = z_work.shape[-1]
-        self_check = torch.zeros(rows, 2, device=device)
         if steps >= 2 * self.horizon:
             q_sc = steps - self.horizon
             g_sc = f_u[:, q_sc : q_sc + 1, :]
@@ -632,12 +637,18 @@ class CopyTrend(nn.Module):
                 .clamp_min(1e-4)
             )
             err_sc = (pred_sc - true_sc).abs().mean(dim=-1) / naive_sc
-            self_check[:, 0] = torch.where(
-                has_sc, torch.log1p(err_sc.clamp(0.0, 10.0)), torch.zeros_like(err_sc)
+            self_check = torch.stack(
+                (
+                    torch.where(
+                        has_sc, torch.log1p(err_sc.clamp(0.0, 10.0)), self.zero32
+                    ),
+                    has_sc.float(),
+                ),
+                dim=1,
             )
-            self_check[:, 1] = has_sc.float()
             sc_pass_analog = (has_sc & (err_sc < 0.90)) | (mean_sc_u[:, 0, -1] < 0.08)
         else:
+            self_check = torch.zeros(rows, 2, device=device)
             sc_pass_analog = mean_sc_u[:, 0, -1] < 0.12
         return self_check, sc_pass_analog
 
@@ -666,9 +677,8 @@ class CopyTrend(nn.Module):
 
     def _trends(self, sb, xw, ow, alw, asw, sd32, pre=None):
         rows = xw.shape[0]
-        if (
-            rows > 2
-        ):  # stacked sums are bit-identical to separate ones only below 16 outputs per reduction (OPTIMIZATION_LOG)
+        if rows > 2 or self._cpu:
+            # stacked sums are bit-identical to separate ones on the GPU only below 16 outputs per reduction, and not on the CPU
             return self._trends_ref(sb, xw, ow, alw, asw, sd32)
         return self._trends_fast(sb, xw, ow, alw, asw, sd32, pre)
 
@@ -1377,6 +1387,8 @@ class Basin215M(nn.Module):
         self.fill2 = torch.tensor([-0.0, 0.0], device=dev).view(2, 1, 1, 1, 1, 1)
         self.zero_i = torch.zeros((), dtype=torch.long, device=dev)
         self.surgical_copy.prepare(device)
+        self._cpu = device.type != "cuda"
+        self.eval_q_idx = torch.arange(4, 37, 4, device=device)
         self._prepared = True
 
     # --------------------------------------------------------------------------------------------------------------
@@ -1717,12 +1729,22 @@ class Basin215M(nn.Module):
         lin = F.linear(xf * rms, ga.signal)  # (b, v, N, H)
         # (lin * mask) * clock == lin * (mask * clock) for a 0/1 mask, including the sign of zeros: the product with the mask
         # is part of fw.cm, formed once per forward
-        sums = (lin[None, ..., None] * fw.cm).sum(
-            dim=3, keepdim=True
-        )  # (2, b, v, 1, H, 32): sum of u*cos, of u*sin
-        ri = sums / fw.tot_v
-        ri[0].add_(1.0)  # re = 1 + re_tot / tot
-        ri[1].neg_()  # im = -(im_tot) / tot
+        if self._cpu:  # the research code's separate sums (on the CPU the order of the additions depends on the shape)
+            u = lin * fw.ctx_mask_f[..., None]
+            re_tot = (u[..., None] * T.clock_stack[0][None, None, :, None, :]).sum(
+                dim=2, keepdim=True
+            )
+            im_tot = -(u[..., None] * T.clock_stack[1][None, None, :, None, :]).sum(
+                dim=2, keepdim=True
+            )
+            ri = torch.stack((1.0 + re_tot / fw.tot_v, im_tot / fw.tot_v))
+        else:
+            sums = (lin[None, ..., None] * fw.cm).sum(
+                dim=3, keepdim=True
+            )  # (2, b, v, 1, H, 32): sum of u*cos, of u*sin
+            ri = sums / fw.tot_v
+            ri[0].add_(1.0)  # re = 1 + re_tot / tot
+            ri[1].neg_()  # im = -(im_tot) / tot
         sq = ri * ri
         r2 = sq[0] + sq[1]
         inv = torch.rsqrt(r2.clamp_min(1e-12))
@@ -1859,12 +1881,18 @@ class Basin215M(nn.Module):
         qscale = torch.cat(
             (logn.view(r, 1, 1, 1, 1), self.one32.expand(r, 1, 1, 1, 1)), dim=2
         )  # (r, 1, 2, 1, 1)
-        buf = self._bias_buf(r, T, device)
-        m_enc = (
-            T.struct[None, None, :, :n_enc] & f.ctx_valid.view(r, 1, 1, n_enc)
-        ) | T.diag[..., :n_enc]
-        torch.where(m_enc, self.zero32, self.ninf32, out=buf[..., :n_enc])
-        bias = buf[..., :s]
+        if self._cpu:  # the research code hands SDPA the boolean mask
+            key_valid = torch.cat(
+                (f.ctx_valid, torch.ones((b, v, hp), dtype=torch.bool)), dim=-1
+            )
+            bias = (T.struct[None, None, :, :] & key_valid.view(r, 1, 1, s)) | T.diag
+        else:
+            buf = self._bias_buf(r, T, device)
+            m_enc = (
+                T.struct[None, None, :, :n_enc] & f.ctx_valid.view(r, 1, 1, n_enc)
+            ) | T.diag[..., :n_enc]
+            torch.where(m_enc, self.zero32, self.ninf32, out=buf[..., :n_enc])
+            bias = buf[..., :s]
         fw = SimpleNamespace(
             ctx_mask_f=ctx_mask_f,
             tot_v=tot[..., None, None],
@@ -1945,6 +1973,18 @@ class Basin215M(nn.Module):
 
         base_z_last = base_z_all[:, :, -1]  # (b, v, 112, 41)
         fused = self.surgical_copy.fuse(h_ori_pool, base_z_last, feats)
+        if self._cpu:  # decode every variate and every level as the research code does (the vector width of sinh matters here)
+            if v > 1:
+                full = base_z_last.clone()
+                full[:, :1] = fused
+            else:
+                full = fused
+            q41 = (
+                torch.sinh(full.double().clamp(-12.0, 12.0))
+                * anc_scale[:, :, -1][..., None, None]
+                + anc_loc[:, :, -1][..., None, None]
+            ).float()
+            return q41.index_select(-1, self.eval_q_idx).cummax(dim=-1).values[:, 0]
         # decode the 9 reported quantiles of the target variate: sinh(z) * scale + loc
         z9 = fused[:, 0, :, EVAL_Q9]
         loc_t = anc_loc[:, 0, -1][:, None, None]
@@ -2154,6 +2194,20 @@ def forecast_one(
     return guard_np(q[0], ctx)
 
 
+@contextlib.contextmanager
+def _skip_weight_init():
+    """Building the modules draws 215M random weights that the checkpoint then overwrites (about 4 s of start-up): skip it."""
+    names = ("kaiming_uniform_", "uniform_", "normal_")
+    saved = {n: getattr(nn.init, n) for n in names}
+    try:
+        for n in names:
+            setattr(nn.init, n, lambda tensor, *args, **kwargs: tensor)
+        yield
+    finally:
+        for n, f in saved.items():
+            setattr(nn.init, n, f)
+
+
 def load_model(ckpt_path, device: torch.device) -> Basin215M:
     """Load the Basin-215M checkpoint (EMA weights) as an eval-mode model on `device`."""
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)  # nosec B614 - this project's own checkpoint
@@ -2162,7 +2216,8 @@ def load_model(ckpt_path, device: torch.device) -> Basin215M:
     }
     valid = {f.name for f in fields(Basin215MConfig)}
     cfg = Basin215MConfig(**{k: v for k, v in cfg_d.items() if k in valid})
-    model = Basin215M(cfg)
+    with _skip_weight_init():
+        model = Basin215M(cfg)
     model.load_state_dict(ckpt.get("ema_state_dict") or ckpt["state_dict"], strict=True)
     model = model.to(device).eval()
     model.prepare(device)
