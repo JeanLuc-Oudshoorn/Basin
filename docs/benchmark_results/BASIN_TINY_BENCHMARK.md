@@ -187,6 +187,8 @@ worst results are on composites and lap_joint_cracks (nMASE 1.98 and 2.16, about
 
 ### Median time of one forecast
 
+> Measured on 2026-12-18. All models were timed again on 2026-12-28 by one script, on a CPU, with plain PyTorch on the GPU and with custom kernels; the Basin numbers changed little (Basin-Tiny 19.9 ms plain, 1.4 ms with kernels, 72 ms on a CPU): see [LATENCY_COMPARISON.md](LATENCY_COMPARISON.md).
+
 | Model | Runs on | Precision | Median time of one forecast |
 |---|---|---|---:|
 | Basin-Tiny (plain PyTorch) | GPU | bf16 | 22.5 ms |

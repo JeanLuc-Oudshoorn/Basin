@@ -15,10 +15,11 @@ same model, in three levels:
 built by `make_release.py`) or the training checkpoint, takes the fastest of the three implementations that loads on this machine
 (`full`, then `triton`, then `pytorch`), and checks it at load time: six synthetic requests (three-call and one-call histories,
 a history longer than the model reads, 0 to 5 covariates, gaps) must give the same bits as the plain-PyTorch pipeline on the same
-device, or it moves on to the next implementation. On another GPU type than the RTX 5070 the kernels were written on, the bits
-differ (plain PyTorch's too), and this check and the per-shape check of the Triton forward accept differences within
-`TOLERANCE` instead: the typical forecast value agrees to 3 significant digits (median difference <= 5e-3 and 99th percentile
-<= 5e-2 of the history's standard deviation; `tolerance=None` asks for the same bits only, `model.exact` says which happened;
+device, or it moves on to the next implementation. There is no tolerance: the forecasts are the bits of plain PyTorch on the GPU
+they run on, whichever GPU that is. The kernels copy the order of the additions of the RTX 5070 they were written on; another GPU
+type adds up in another order (plain PyTorch's own bits differ there too), so every new request shape is checked once: the
+Triton forward must give plain PyTorch's bits for it on this GPU, else that shape runs plain PyTorch, recorded as a CUDA graph as
+well (exact by construction, about 2 to 4 times slower than the kernels, `model.shape_modes` counts the shapes of each kind;
 results on an RTX 4090 and an RTX 5090 in `docs/benchmark_results/BASIN_TINY_FULL_LATENCY.md`). `model.forecast(context, covariates)` returns the (9, 112) quantiles;
 `model.backend` says what runs; `model.warmup(lengths, covariates)` records graphs ahead of time. The first start on a machine
 compiles the Triton kernels (30–50 s on an RTX 5070; Triton keeps them on disk, every later start takes about 5 s). CUDA graphs
@@ -56,8 +57,8 @@ quantiles = forecast_one(
 | `basin_tiny.py` | The entry point that ships: `load_model` (release folder or checkpoint; `backend="auto"` picks the fastest implementation that passes the load-time check), `forecast`, `warmup`, `write_release`. Also has `forecast_one` / `predict_batch` with the interface of the implementation files, so every test tool below runs on it (`--module basin_tiny.py`). |
 | `make_release.py` | Builds the release folder `results/basin_tiny_release/basin-tiny/`: config.json, model.safetensors (checked tensor by tensor against the checkpoint), the four code files, a README. |
 | `cold_start.py` | First start of the release in fresh processes (empty Triton cache, then warm): time to a loaded model, first and later request of every benchmark length, GPU memory, cache size. |
-| `cross_gpu_check.py` | 250 random NASA cases: `make` stores them with this machine's forecasts, `check` forecasts them on another machine and compares the released model with the research code there and with the reference machine (identical forecasts, differences in units of the history's standard deviation, the checks' counts, latency). |
-| `tolerance_test.py` | The tolerance rule: perturbations added to the forecasts imitate another GPU type; small ones must be accepted, large ones, ones that change from call to call, and any with tolerance 0 rejected. |
+| `cross_gpu_check.py` | 250 random NASA cases and 250 random operational-benchmark cases: `make` stores them with this machine's forecasts, `check` forecasts them on another machine and compares the released model with the research code there (the guarantee: identical bits) and with the reference machine (identical forecasts, differences in units of the history's standard deviation), and reports how the request shapes ran (`shape_modes`), the graphs and the latency. `score_cross_gpu.py` scores the saved forecasts (nMASE, nCRPS). |
+| `modes_test.py` | The exactness rule: shapes forced onto plain PyTorch (`force_pure`, as after a failed shape check), one flipped bit in the kernels' output, and forecasts that are one bit off or that do not repeat themselves in the start-up check: the forecasts must be plain PyTorch's bits in every case, the faulty ones must be found. |
 | `basin_tiny_pytorch.py` | The model and the forecast pipeline in one file. Eager PyTorch only (`torch`, `numpy`), CPU or GPU. |
 | `basin_tiny_triton.py` | The same model with the layers, the copy/trend head, the prelude and the decode as Triton kernels (about 60), GPU only; imports `basin_tiny_pytorch.py` for the pipeline and for the configurations it was not verified for. |
 | `basin_tiny_full.py` | The full custom version: the forward of the Triton module recorded as a CUDA graph per request shape (upload, kernels, download in one graph), the part of the copy/trend head that needs the history only beside the layers, the first of the three calls of a short history beside the other two, zero-copy host I/O. Needs `basin_tiny_triton.py`; falls back to it for everything it cannot replay. |
@@ -80,7 +81,7 @@ quantiles = forecast_one(
 | `deep_parity.py` | Compares the internal tensors of the research code and the module (blocks, attention and feed-forward outputs, features, the copy/trend head's functions), not only the forecast: a last-bit difference inside the model usually does not reach the forecast. The most sensitive check. |
 | `head_fuzz.py` | The copy/trend head alone: random inputs of many shapes (rows, variates, steps, wide dynamic range) through the research head and the module's, every function compared bit for bit (`--final-only`: its result only, for the Triton head, whose functions are not the research code's). Much faster than whole-model runs at finding shape-dependent differences in sums, scans and rounding; the most sensitive test of the Triton version. |
 | `edge_cases.py` | Float64 and non-contiguous arrays, 1- and 2-step contexts, all-NaN contexts, infinities, a context over the model's maximum length. |
-| `full_eval.py` | Every NASA benchmark case (4,985) and validation case (3,058), forecast by both, compared bit for bit, with the benchmark scores of both. |
+| `full_eval.py` | Every NASA benchmark case (4,985), operational-benchmark case (4,330) and validation case (3,058), forecast by both, compared bit for bit (`--repeat N`: every one of N calls, the later ones replay graphs), with the benchmark scores of both. Run with `BASIN_TINY_FORCE_PURE=all` (or `some`) to test the plain-PyTorch path of shapes on which the kernels would not match. |
 | `unit_head.py` | Replays real inputs of one function of the copy/trend head through the committed version and the working tree; localises a mismatch to one function. |
 | `bench_latency.py` | Latency of one forecast (history in, forecast out, including transfers and the guard); A/B mode against any git revision (`--ref`, `--ref-file` for another file of that revision), `--module` for the Triton file. |
 | `profile_stages.py` | Operations and CPU time per stage of one forecast (where the launches go). |
