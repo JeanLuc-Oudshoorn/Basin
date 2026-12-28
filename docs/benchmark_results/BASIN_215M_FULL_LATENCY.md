@@ -18,6 +18,8 @@ the very forecasts of the research code (the code the reported benchmark scores 
 | RTX 5090 (rented, RunPod), 250 random NASA cases | 39.7 ms | 26.1 ms | 16.1 ms | **6.2 ms** |
 | CPU only (Ryzen 5 7600X3D, 6 threads), 120 requests | – | 254 ms | – | – |
 
+Timed again on 2026-12-28 by the script of `src/20_latency_study` (all 4,985 cases, an idle machine): 21.5 ms in plain PyTorch, 16.8 ms with the Triton kernels, 12.9 ms with the graphs, 268 ms on the CPU (1,000 evenly spaced cases); see [LATENCY_COMPARISON.md](LATENCY_COMPARISON.md).
+
 On the 120 real requests of the protocol used for the earlier stages (`bench_latency.py`, histories of 64 to 2,048 steps, 0 to 5 covariates), RTX 5070, nothing else running:
 plain PyTorch 22.3 ms, Triton kernels 16.0 ms, Triton kernels + CUDA graphs **10.9 ms** (two runs: 10.91 and 10.85 ms); paired and interleaved against plain PyTorch the graph version
 takes **0.520** of its time (10 passes, 0.509 to 0.530). By history length (median, ms):
@@ -85,7 +87,7 @@ Triton (3.7.0) as the RTX 5070: RunPod secure cloud, RTX 4090 in EUR-IS-2 (drive
 
 The release folder the two rented machines ran differs from the final release folder only in comments, docstrings and formatting (the seven code files compared by syntax tree).
 
-Unlike Basin-Tiny, whose kernels copy the order of PyTorch's sums on the RTX 5070 and therefore needed a 3-digit tolerance elsewhere, Basin-215M's fast implementations do not depend on the
+Unlike Basin-Tiny, whose kernels copy the order of PyTorch's sums on the RTX 5070 and so are used on another GPU type only for the request shapes where a check shows plain PyTorch's bits (the others run plain PyTorch recorded as a CUDA graph), Basin-215M's fast implementations do not depend on the
 GPU: its matrix products and sums are PyTorch's own calls on that GPU. A GPU type rounds differently from another (plain PyTorch included), so the forecasts of one GPU type differ
 slightly from those of another; each GPU type reproduces itself.
 
