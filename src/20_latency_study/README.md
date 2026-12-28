@@ -152,6 +152,7 @@ base 1,032 / 1,076; TSFM-1-28M 154 / 178 (bf16 92 / 114), TSFM-1-224M 925 / 1,01
 | Model | Configuration | Device | Venv | Cases | Role | Default? | Est. minutes | What it is |
 |---|---|---|---|---:|---|---|---:|---|
 | Basin-Tiny | `basin_tiny__cpu_plain` | CPU | default | 4,985 | plain | default | 8 | float32, 6 threads |
+| Basin-Tiny | `basin_tiny__cpu_split` | CPU | default | 4,985 | extra | extra | 8 | backend pytorch-split: large products of histories of 1,024 steps or more on two thread teams |
 | Basin-Tiny | `basin_tiny__gpu_plain` | GPU | default | 4,985 | plain | default | 4 | backend pytorch |
 | Basin-Tiny | `basin_tiny__gpu_triton` | GPU | default | 4,985 | extra | extra | 2 | backend triton: Triton kernels launched one by one |
 | Basin-Tiny | `basin_tiny__gpu_custom` | GPU | default | 4,985 | custom | default | 1 | backend full: Triton kernels replayed from CUDA graphs |
@@ -170,6 +171,7 @@ base 1,032 / 1,076; TSFM-1-28M 154 / 178 (bf16 92 / 114), TSFM-1-224M 925 / 1,01
 | Simons-25M | `simons_25m__gpu_plain` | GPU | default | 4,985 | plain | default | 2 | bf16 autocast trunk (package default) |
 | Simons-25M | `simons_25m__gpu_fp32` | GPU | default | 4,985 | extra | extra | 4 | `mixed=False` |
 | Basin-215M | `basin_215m__cpu_plain` | CPU | default | 2,000 | plain | default | 12 | |
+| Basin-215M | `basin_215m__cpu_split` | CPU | default | 1,000 | extra | extra | 11 | backend pytorch-split: large products on two thread teams (what `load_model` picks on a CPU with SMT) |
 | Basin-215M | `basin_215m__gpu_plain` | GPU | default | 4,985 | plain | default | 4 | backend pytorch |
 | Basin-215M | `basin_215m__gpu_triton` | GPU | default | 4,985 | extra | extra | 4 | backend triton |
 | Basin-215M | `basin_215m__gpu_custom` | GPU | default | 4,985 | custom | default | 3 | backend full |

@@ -73,7 +73,14 @@ def column(data, key):
         d = data.get(f"{key}__{device}_{name}")
         return None if d is None else d["median_ms"]
 
-    return median("cpu", "plain"), median("gpu", "plain"), median("gpu", "custom")
+    # The CPU column is what the package does by itself on this CPU. For the Basin models that can be the `split` implementation that
+    # `load_model` picks (large products on two thread teams); it is shown where it moves the median by more than 5%, the drift
+    # between runs of this machine (Basin-215M), and the plain number where it does not (Basin-Tiny).
+    cpu = median("cpu", "plain")
+    split = median("cpu", "split")
+    if split is not None and (cpu is None or split < 0.95 * cpu):
+        cpu = split
+    return cpu, median("gpu", "plain"), median("gpu", "custom")
 
 
 def readme(data):
@@ -94,7 +101,9 @@ def readme(data):
             v = cols[key][i]
             s = ms(v)
             peers = sum(1 for r in ROWS if r[2] == group and cols[r[0]][i] is not None)
-            if v is not None and peers > 1 and abs(best[(group, i)] - v) < 1e-9:
+            if (
+                v is not None and peers > 1 and v <= best[(group, i)] * 1.01
+            ):  # within 1% of the best of the group: a tie
                 s = f"**{s}**"
             cells.append(s)
         print(

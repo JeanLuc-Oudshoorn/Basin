@@ -4,7 +4,7 @@
 
     model = load_model("path/to/basin-tiny")          # a release folder (config.json + model.safetensors) or the .pt checkpoint
     quantiles = model.forecast(context, covariates)   # (9, 112): quantiles 0.1 ... 0.9 of the next 112 steps
-    model.backend                                     # "full", "triton" or "pytorch"
+    model.backend                                     # "full", "triton", "pytorch" or (on a CPU) "pytorch-split"
 
 `context` is a 1-D float array (NaN = missing), `covariates` a (K, L) float array on the same time axis, or None.
 
@@ -14,6 +14,11 @@ run on: on an RTX 5070, on any other NVIDIA GPU, and on the CPU. There is no tol
 * ``full``: Triton kernels replayed from CUDA graphs, one graph per request shape (`basin_tiny_full.py`). NVIDIA GPU, Linux / WSL2.
 * ``triton``: the same Triton kernels launched one by one (`basin_tiny_triton.py`). NVIDIA GPU, Linux / WSL2.
 * ``pytorch``: plain PyTorch operations (`basin_tiny_pytorch.py`). CPU or GPU, any operating system.
+* ``pytorch-split``: the same plain PyTorch on a CPU, with every large matrix product cut in two and run by two thread teams
+  (`cpu_split.py`), for histories of 1,024 steps or more (shorter ones have no product large enough and run plain PyTorch). On a CPU
+  whose cores run two threads each, MKL with one thread per core leaves about half of a core unused, and the second team uses it:
+  2,048 steps take 10 to 20% less time. The bits are the same: each product shape is compared once with the whole product, and a
+  timing at load decides whether the split pays on this CPU. ``BASIN_CPU_SPLIT=0`` turns it off.
 
 ``backend="auto"`` (the default) takes the first of these that loads and passes the start-up check. The check forecasts a fixed set of
 synthetic requests (short histories that take three model calls, long ones, histories longer than the model reads, 0 to 5 covariates,
@@ -29,7 +34,9 @@ the plain-PyTorch forward instead, recorded as a CUDA graph as well (`model.shap
 exact by construction and about 2 to 4 times slower than the kernels but far faster than launching the operations one by one.
 
 The GPU runs in bf16 (the precision the model was trained and evaluated in), the CPU in float32, so a forecast made on the CPU
-differs slightly from the same forecast made on the GPU.
+differs slightly from the same forecast made on the GPU. On the CPU the last bits of every forecast, plain PyTorch's and the
+research code's included, also depend on the number of threads PyTorch uses (`silu`, `sigmoid` and `softmax` are cut into one
+chunk per thread); the implementations give the bits of plain PyTorch at the same number of threads (checked at 1, 6 and 12).
 
 The graphs cannot be shipped: a CUDA graph holds addresses in the memory of the process that recorded it. They are recorded on
 the first request of every shape (about 70 ms; `warmup` records chosen shapes ahead of time) and kept in GPU memory (about 16 MiB
@@ -54,8 +61,17 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import basin_tiny_pytorch as pt  # noqa: E402
+import cpu_split  # noqa: E402
 
 BACKENDS = ("full", "triton", "pytorch")
+CPU_BACKENDS = ("pytorch-split", "pytorch")  # the order `auto` tries on a CPU
+SPLIT_MIN_FLOPS = 200e6  # the products of a request that the split takes over (smaller ones run whole)
+SPLIT_MIN_LENGTH = 1024  # shorter histories have no product that large: they run plain PyTorch, with nothing to pay for the split
+SPLIT_SHAPE = (
+    256,
+    384,
+    1984,
+)  # (rows, K, columns) of the product the timing at load runs
 QUANTILE_LEVELS = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
 HORIZON = 112
 CONFIG_FILE = "config.json"
@@ -135,10 +151,12 @@ def _module(backend: str):
         import basin_tiny_full as module
     elif backend == "triton":
         import basin_tiny_triton as module
-    elif backend == "pytorch":
+    elif backend in ("pytorch", "pytorch-split"):
         module = pt
     else:
-        raise ValueError(f"backend {backend!r}: one of {BACKENDS} or 'auto'")
+        raise ValueError(
+            f"backend {backend!r}: one of {BACKENDS + CPU_BACKENDS[:1]} or 'auto'"
+        )
     return module
 
 
@@ -154,11 +172,31 @@ def _build(
         "full": getattr(module, "BasinTinyFull", None),
         "triton": getattr(module, "BasinTinyTriton", None),
         "pytorch": pt.BasinTiny,
+        "pytorch-split": pt.BasinTiny,
     }[backend]
+    if backend == "pytorch-split":
+        if device.type != "cpu":
+            raise RuntimeError("pytorch-split is an implementation for CPUs")
+        split = cpu_split.install(pt, SPLIT_MIN_FLOPS)
+        gain, same = split.calibrate(SPLIT_SHAPE)
+        if not same or gain < cpu_split.MIN_SPEEDUP:
+            raise RuntimeError(
+                f"splitting the products over two thread teams does not pay on this CPU (x{gain:.2f}, same bits: {same})"
+            )
     model = cls(cfg).to(device)
     model.load_state_dict(state, strict=True)
     model.eval()
     model.prepare(device)
+    if backend == "pytorch-split":
+        model._cpu_split = split
+
+        def forecast_split(model_, device_, ctx, cov, _split=split):
+            if len(ctx) < SPLIT_MIN_LENGTH:
+                return pt.forecast_one(model_, device_, ctx, cov)
+            with _split.active():
+                return pt.forecast_one(model_, device_, ctx, cov)
+
+        return model, forecast_split
     if backend != "pytorch" and not getattr(model, "tri", False):
         raise RuntimeError(f"the {backend} implementation needs an NVIDIA GPU")
     if backend == "full":
@@ -258,6 +296,13 @@ class BasinTinyForecaster:
         the bits of plain PyTorch whichever way it ran."""
         return dict(getattr(self.model, "mode_counts", {}))
 
+    @property
+    def cpu_split(self) -> dict | None:
+        """On the `pytorch-split` implementation: how many products ran split / whole so far, how many shapes were verified (and
+        how many rejected: they run whole), and why the second team was given up, if it was. None on the other implementations."""
+        split = getattr(self.model, "_cpu_split", None)
+        return None if split is None else {**split.counts, "failure": split.failure}
+
     def forecast(self, context, covariates=None) -> np.ndarray:
         """Quantiles 0.1 ... 0.9 of the next 112 steps, (9, 112) float32, bounded by the range of the history.
 
@@ -305,7 +350,8 @@ def load_model(
     """Load Basin-Tiny from a release folder or a training checkpoint.
 
     device: "cuda", "cpu" or a torch.device; default the GPU when there is one.
-    backend: "auto" (the fastest implementation that loads and passes the start-up check), or "full", "triton", "pytorch".
+    backend: "auto" (the fastest implementation that loads and passes the start-up check), or "full", "triton", "pytorch",
+    "pytorch-split" (CPU only).
     check: run the start-up check (recommended; it takes about a second, and compiles the Triton kernels on a first start)."""
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -316,10 +362,17 @@ def load_model(
     cfg = make_config(config)
     cfg.check_supported()
     if backend == "auto":
-        order = BACKENDS if device.type == "cuda" else ("pytorch",)
+        if device.type == "cuda":
+            order = BACKENDS
+        else:
+            order = (
+                ("pytorch",) if cpu_split.disabled_by_environment() else CPU_BACKENDS
+            )
     else:
-        if backend not in BACKENDS:
-            raise ValueError(f"backend {backend!r}: one of {BACKENDS} or 'auto'")
+        if backend not in BACKENDS + CPU_BACKENDS[:1]:
+            raise ValueError(
+                f"backend {backend!r}: one of {BACKENDS + CPU_BACKENDS[:1]} or 'auto'"
+            )
         order = (backend,)
     tried = []
     ref = None
@@ -335,6 +388,12 @@ def load_model(
                 ref = _build("pytorch", cfg, state, device)[0]
             try:
                 report = self_check(forecast_fn, model, pt.forecast_one, ref, device)
+                if (
+                    report["passed"]
+                    and name == "pytorch-split"
+                    and not model._cpu_split.counts["split"]
+                ):  # the check ran, but no product was split: nothing is gained, take plain PyTorch
+                    report = {**report, "passed": False, "slow": "no product ran split"}
             except Exception as exc:  # noqa: BLE001
                 report = {"passed": False, "error": f"{type(exc).__name__}: {exc}"}
             if not report["passed"]:
@@ -363,7 +422,11 @@ def forecast_one(
 
 def predict_batch(model: BasinTinyForecaster, *args, **kwargs):
     """`predict_batch` of the chosen implementation (batched calls, before the guard)."""
-    return _module(model.backend).predict_batch(model.model, *args, **kwargs)
+    split = getattr(model.model, "_cpu_split", None)
+    if split is None:
+        return _module(model.backend).predict_batch(model.model, *args, **kwargs)
+    with split.active():
+        return pt.predict_batch(model.model, *args, **kwargs)
 
 
 def _release(model):

@@ -18,7 +18,7 @@ the very forecasts of the research code (the code the reported benchmark scores 
 | RTX 5090 (rented, RunPod), 250 random NASA cases | 39.7 ms | 26.1 ms | 16.1 ms | **6.2 ms** |
 | CPU only (Ryzen 5 7600X3D, 6 threads), 120 requests | – | 254 ms | – | – |
 
-Timed again on 2026-12-28 by the script of `src/20_latency_study` (all 4,985 cases, an idle machine): 21.5 ms in plain PyTorch, 16.8 ms with the Triton kernels, 12.9 ms with the graphs, 268 ms on the CPU (1,000 evenly spaced cases); see [LATENCY_COMPARISON.md](LATENCY_COMPARISON.md).
+Timed again on 2026-12-28 by the script of `src/20_latency_study` (all 4,985 cases, an idle machine): 21.5 ms in plain PyTorch, 16.8 ms with the Triton kernels, 12.9 ms with the graphs, 268 ms on the CPU in plain PyTorch (1,000 evenly spaced cases; 272 ms that evening) and 213 ms on the CPU with the `pytorch-split` implementation (see "On a CPU" below); see [LATENCY_COMPARISON.md](LATENCY_COMPARISON.md).
 
 On the 120 real requests of the protocol used for the earlier stages (`bench_latency.py`, histories of 64 to 2,048 steps, 0 to 5 covariates), RTX 5070, nothing else running:
 plain PyTorch 22.3 ms, Triton kernels 16.0 ms, Triton kernels + CUDA graphs **10.9 ms** (two runs: 10.91 and 10.85 ms); paired and interleaved against plain PyTorch the graph version
@@ -40,6 +40,7 @@ issues kernel launches (about 1,640 and 850 per forecast), so their times follow
 | `pytorch` | plain PyTorch operations: the formulation of the research code with the launches trimmed (about 1,640 kernels per forecast) | any device |
 | `triton` | records the ATen operations of one forward per request shape, fuses the element-wise work around the matrix products, sums and attention into generated Triton kernels (about 850 launches per forecast) and replays the rest as straight-line Python | NVIDIA GPU, Linux or WSL2 |
 | `full` | the plan of `triton`, recorded once per request shape as a CUDA graph together with the upload of the history, the mirror combination and the download of the result, replayed with one call | the same |
+| `pytorch-split` | `pytorch` on a CPU, with every large float32 matrix product cut in two and run by two thread teams (`cpu_split.py`); the same bits | a CPU with two hardware threads per core |
 
 What stays identical: the float32 matrix products are PyTorch's own cuBLAS calls (a Triton GEMM that matches cuBLAS's bits was found impossible: it matched for some shapes only and
 was 1.5 to 2.3 times slower), as are the sums, scans, softmax, normalisations and attention; the generated kernels reproduce the rounding of the PyTorch operations they replace
@@ -91,6 +92,27 @@ Unlike Basin-Tiny, whose kernels copy the order of PyTorch's sums on the RTX 507
 GPU: its matrix products and sums are PyTorch's own calls on that GPU. A GPU type rounds differently from another (plain PyTorch included), so the forecasts of one GPU type differ
 slightly from those of another; each GPU type reproduces itself.
 
+## On a CPU: plain PyTorch, and a second thread team for the large products
+
+On a CPU Basin-215M runs plain PyTorch in float32: 262 ms median on the 120 requests of `bench_latency.py`, 272 ms on 1,000 NASA cases (Ryzen 5 7600X3D, WSL2, 6 threads).
+`aten::mm` is 84% of that time, running at about half of what the cores can do (400 to 450 GFLOP/s; with 12 threads MKL gets 700 to 760). The thread count of the process
+cannot be raised for the whole forward, because it decides the last bits of a CPU forecast (the research code's too: `silu`, `sigmoid` and `softmax` are cut into one chunk
+per thread, and the vectorised body and the scalar tail of a chunk round differently; with 1, 2, 3, 4 and 12 threads only 2, 22, 11, 16 and 22 of 40 forecasts equal the
+6-thread ones, and the module equals the research code at 1, 6 and 12 threads). The bits of MKL's products themselves do not depend on the thread count, so
+`cpu_split.py` cuts every product of 100 MFLOP or more in two (at a multiple of 64 rows or columns) and runs the halves on two teams of 6 threads, one on the calling
+thread and one on a helper thread. Each product shape is compared once with the whole product and split only if the bits are equal, `load_model` times the split first
+(at least 1.15 times faster, else plain PyTorch), and `BASIN_CPU_SPLIT=0` turns it off.
+
+| 1,000 NASA cases, 6 threads | Median | Mean | 95th percentile | 64 steps | 128 | 256 | 512 | 1,024 | 2,048 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| plain PyTorch | 272.3 ms | 493.9 | 1,835 | 199.5 | 191.7 | 262.2 | 411.9 | 835.5 | 1,578.6 |
+| `pytorch-split` | **213.1 ms** | 362.5 | 1,328 | 147.3 | 157.8 | 189.0 | 312.4 | 606.9 | 1,117.1 |
+
+22% less at the median, 27% on the mean, 18 to 29% at every history length. Not exact and therefore not used: 12 threads for the process (198 ms against 231 ms on 40 requests, other bits),
+bf16 on the CPU (32% faster, forecasts 0.75% of the history's standard deviation off at the median per request and up to 7.8%), oneDNN products (not faster, 90% of the elements differ in the
+last bit), switching the thread count around each product (bit-identical, 5.5 times slower). The other things that were measured are in `src/19_basin_215m_kernels/FULL_LOG.md`, section
+"CPU". Basin-Tiny's products are smaller and the split gives it nothing at the median (`BASIN_TINY_FULL_LATENCY.md`).
+
 ## Verification: the forecasts do not change
 
 | Check | What | Result |
@@ -100,6 +122,7 @@ slightly from those of another; each GPU type reproduces itself.
 | `fuzz.py --repeat 3` | random requests (2 to 2,600 steps, 0 to 7 covariates, gaps, batches, masks) against the research code | 300 of 300 and 150 of 150 single requests identical (graph module); 150 of 150 (entry point) |
 | `parity.py --device cpu` | entry point on a CPU (plain PyTorch) | 260 of 260 and 64 of 64 batched identical |
 | `full_eval.py --repeat 3` through `basin_215m.py` | every forecast of the benchmark sets, the research code against the entry point (the third call of each request is a graph replay), raw bits and scores | **NASA 4,985 of 4,985**, **operational 4,330 of 4,330**, **validation 3,991 of 3,991 identical**; nMASE / nCRPS 0.712782 / 0.632957, 0.542489 / 0.463087 and 0.541890 / 0.470757 from both |
+| CPU: `parity.py --batched`, `edge_cases.py --repeat 2`, `fuzz.py --repeat 2`, `full_eval.py --repeat 3` through `basin_215m.py` (implementation `pytorch-split`, 6 threads) | 260 parity requests and 64 batched calls, edge cases, 120 fuzz requests, 40 NASA and 40 operational cases against the live research code (three calls each) | **260 of 260, 64 of 64, all identical, 120 of 120, 80 of 80 identical in every raw bit**; `cpu_split_test.py` (300 random product shapes) passes; at 1 and 12 threads the module equals the research code (12 NASA cases each) |
 | `cross_gpu_check.py` | 250 random NASA cases on a rented RTX 4090 and a rented RTX 5090 (and on the RTX 5070), the research code against each implementation of the release folder | 250 of 250 identical for each implementation on each of the three GPUs |
 
 Run-time checks that stay on in the shipped model: the load-time check (six synthetic requests, four calls each, against a plain-PyTorch model that shares the weights), the check of every new request shape
@@ -113,5 +136,7 @@ python src/19_basin_215m_kernels/make_release.py                       # results
 python src/19_basin_215m_kernels/cross_gpu_check.py cases              # 250 NASA cases
 python src/19_basin_215m_kernels/cross_gpu_check.py check --release results/basin_215m_release/basin-215m --save forecasts.npz --report report.json   # on each GPU
 python src/19_basin_215m_kernels/cold_start.py                         # start-up with empty kernel caches, then with the caches filled
+python src/16_basin_tiny_kernels/cpu_split_test.py                      # the CPU split (cpu_split.py is the same file in both folders)
+python src/19_basin_215m_kernels/parity.py --device cpu --threads 6 --batched --module src/19_basin_215m_kernels/basin_215m.py
 python src/19_basin_215m_kernels/bench_latency.py --module src/19_basin_215m_kernels/basin_215m_full.py --ref-module src/19_basin_215m_kernels/basin_215m_pytorch.py
 ```

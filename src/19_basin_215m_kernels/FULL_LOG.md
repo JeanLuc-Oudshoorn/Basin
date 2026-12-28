@@ -106,3 +106,68 @@ check on a rented RTX 4090 and RTX 5090 (250 NASA cases, identical to the resear
 * Graphs live in the process (device addresses): nothing to ship.
 * Verified on the RTX 5070 (sm120), RTX 4090 (sm89), RTX 5090 (sm120), torch 2.12.0 and Triton 3.7.0; another GPU or version is covered by the checks at load time and per shape, which move to a slower
   implementation instead of changing a bit.
+
+
+## CPU: large products on two thread teams (`cpu_split.py`, implementation `pytorch-split`)
+
+2026-12-28, on the development desktop (Ryzen 5 7600X3D, 6 cores / 12 threads, WSL2), torch 2.12.0 with MKL 2024.0, 6 torch threads, float32,
+one NASA case per call. The question was whether the CPU forecast (plain PyTorch, 262 ms median on the 120-request set, 272 ms on the NASA cases) can
+be made faster without changing a bit.
+
+**Where the time goes** (torch profiler, 40 requests): `aten::mm` 84.4%, flash attention 3.8%, every other operation under 3%. The 130 matrix products
+run at 400 to 450 GFLOP/s, about half of what six cores can do (about 860 GFLOP/s at 4.5 GHz, 32 FLOP per cycle and core). MKL with one thread per core
+does not fill a core: the same products with 12 threads run at 700 to 760 GFLOP/s (816x384x1984: 3,356 us at 6 threads, 1,733 us at 12).
+
+**The thread count is part of the forecast.** The last bits of a forecast depend on the number of threads, the research code's as well as ours: with 1, 2, 3,
+4 and 12 threads only 2, 22, 11, 16 and 22 of 40 requests equal the 6-thread forecast bit for bit. The cause is not the matrix products (the bits of MKL's
+`linear` were identical at 1 to 12 threads for every shape tried, apart from products with a K of 5 at 1 and 4 threads) but the element-wise functions that use
+`exp` (`silu`, `sigmoid`, `softmax`: re-running every operation of real forwards at another thread count with the same inputs found only these): ATen cuts
+them into one chunk per thread, and the vectorised body and the scalar tail of a chunk round differently, so the chunk boundaries decide some last bits. What holds is that the module gives the research code's bits at the same number of threads (12 NASA cases each at 12 and at 1
+thread: identical; 6 threads: parity and the full evaluations, below). So the thread count of the process must not change, and "use all 12 threads" is not an
+exact option (it was 14% faster at the median and 23% on 2,048 steps, with other bits).
+
+**Tried and rejected, all with bits identical to plain PyTorch unless said otherwise:**
+
+| Idea | Result |
+|---|---|
+| 12 threads for the whole process | 198 ms against 231 ms (median of 40), other bits |
+| 12 threads for the products only (`torch.set_num_threads` around each `linear`) | bits identical, but the OpenMP team is resized twice per product: 5.5x slower on Basin-Tiny (381 ms against 69 ms) |
+| `OMP_WAIT_POLICY=PASSIVE`, `GOMP_SPINCOUNT=2000` | 3.0x and 2.4x slower (thread wake-ups cost 50 to 100 us under WSL2) |
+| oneDNN matrix products (`torch.ops.mkldnn._linear_pointwise`) | 0.9 to 1.07x of MKL's speed, 90% of the elements differ in the last bit |
+| MKL pre-packed weights (`torch.ops.mkl._mkl_linear`), MKL instruction sets (`MKL_ENABLE_INSTRUCTIONS` AVX2, AVX512, AVX512_E1, AVX512_E4) | same bits, no speed-up (+10% on products of 12 to 24 rows only) |
+| bf16 autocast on the CPU | 32% faster (152 ms against 224 ms), forecasts differ by 0.75% of the history's standard deviation (median per request), up to 7.8% |
+
+**What does work: a second team for the large products.** The thread count of the process stays what it is (so every element-wise function and
+reduction chunks as before), and every product of at least 100 MFLOP is cut in two at a multiple of 64 rows (columns when there are fewer than 256
+rows): one half runs on the calling thread, the other on a helper thread that has its own OpenMP team of the same size (the team size is a setting of each
+thread), and the halves are written into one output. Two teams of 6 fill the 12 hardware threads. Alone, a product of 816x384x1984 takes 3,191 us and
+split 1,762 us (1.81x), 512x1024x4096 10,566 and 6,401 us (1.65x), 128x1024x5120 4,183 and 2,764 us (1.51x); below 100 MFLOP the hand-off to the helper (50 to
+100 us) costs as much as it saves (24x384x1984: 160 us against 239 us). The helper is a Python thread; the 50 to 100 us is the wake-up of a thread that waits on a queue.
+
+**Why it is exact.** The bits of a product do not depend on how the rows and columns are divided between threads: 120 random model-like shapes cut at a
+multiple of 4 or more rows or columns reproduced the whole product in every bit (cut at arbitrary points 45 of 600 split results differed: a tile that
+is cut is computed by another kernel, hence the multiple of 64). The code does not rely on that. The first time a product shape comes up,
+the whole product is computed (`F.linear`, which is what is returned), then the split one, and the two are compared bit for bit; the shape is split from then
+on only if they were equal (a shape that differs runs whole for good). Bias products, non-contiguous and non-float32 inputs, a second thread that wants the
+helper while it is busy, and a failing helper (any exception: the split is given up for the process) all run `F.linear`. The split works only on threads inside
+`split.active()` (the forecast functions of the entry point), the entry point's reference models and every other user of PyTorch in the process are not
+touched, and `BASIN_CPU_SPLIT=0` turns it off. `load_model(device="cpu")` tries `pytorch-split` first: it times a 512x896x5120 product both ways
+(median of three attempts, at least 1.15x faster and the same bits, else plain PyTorch), builds the model, and runs a start-up check of three requests
+(128 steps with 2 covariates and gaps, 513 steps with 3, 2,100 steps with 5) against plain PyTorch on the same weights, two calls each (the second one uses
+the split) and requires that the split ran. The load takes about 11 s (calibration and check included).
+
+**Result** (1,000 evenly spaced NASA cases, run one after the other on the evening of 2026-12-28, 6 threads, `latency_all.py --config plain` and `--config split`):
+
+| | median | mean | 95th percentile | 64 steps | 128 | 256 | 512 | 1,024 | 2,048 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| plain PyTorch | 272.3 ms | 493.9 | 1,835 | 199.5 | 191.7 | 262.2 | 411.9 | 835.5 | 1,578.6 |
+| `pytorch-split` | **213.1 ms** | 362.5 | 1,328 | 147.3 | 157.8 | 189.0 | 312.4 | 606.9 | 1,117.1 |
+| | -22% | -27% | -28% | -26% | -18% | -28% | -24% | -27% | -29% |
+
+(the morning run of the study gave 268 ms for plain PyTorch: a few percent between days). On the 120 requests of `bench_latency.py`, alternating runs
+of the entry point with and without the split: 235.0 and 223.6 ms against 233.4 and 182.0 ms (40 requests, noisy at the short histories, mean 467/445 against 366/345 ms).
+
+**Checked** (entry point on the CPU, 6 threads, `pytorch-split` chosen): `parity.py --batched` 260 of 260 single requests and 64 of 64 batched calls
+identical to the research code's stored forecasts; `edge_cases.py --repeat 2` all identical; `fuzz.py --n 120 --repeat 2` 120 of 120; `full_eval.py --repeat 3`
+against the live research code on 40 NASA and 40 operational cases (three calls each) identical, scores equal; `cpu_split_test.py` (300 random shapes with and
+without bias, 2-D to 4-D inputs, NaN and infinity values, concurrent callers, a failing helper, calibration): all pass.

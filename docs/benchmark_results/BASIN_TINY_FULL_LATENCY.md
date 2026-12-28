@@ -156,12 +156,39 @@ returned 999, "unknown error", although `nvidia-smi` saw the card), the other co
 never started its container. Together with the two broken community RTX 4090 hosts of the first rental, none of four
 community hosts worked; all three secure-cloud rentals did.
 
+### On a CPU: plain PyTorch, and a second thread team for the largest products
+
+On a CPU Basin-Tiny runs plain PyTorch in float32. On the development desktop (Ryzen 5 7600X3D, WSL2, torch 2.12.0 with MKL, 6 threads) one forecast takes a
+median of 75.0 ms over the 4,985 NASA cases (72.1 ms in the morning of the same day: the machine drifts by a few percent between runs). Matrix products and attention
+are 55 to 65% of that time and run at about half of what the six cores can do (MKL does not fill a core with one thread; with 12 threads the same products run
+1.9 times as fast); the rest is about 1,300 small operations per model call. Histories of 128 steps or fewer take three model calls. Because the thread count
+decides the last bits of a CPU forecast (the research code's too), the process cannot simply use more threads. What does keep every bit is to cut each large product
+(200 MFLOP and more) of a history of 1,024 steps or more in two and run the halves on two thread teams of 6 (`cpu_split.py`, the `pytorch-split` implementation, tried first by
+`load_model` on a CPU and kept when a timing at load shows a gain of at least 15%; `BASIN_CPU_SPLIT=0` turns it off). Shorter histories have no product that large and run plain PyTorch.
+Each product shape is compared once with the whole product.
+
+| All 4,985 NASA cases, 6 threads | Median | Mean | 95th percentile | 1,024 steps | 2,048 steps |
+|---|---:|---:|---:|---:|---:|
+| plain PyTorch, morning study | 72.1 ms | 79.7 | 157.6 | 80.1 | 150.1 |
+| plain PyTorch, evening, before | 75.0 ms | 84.4 | 171.3 | 83.9 | 156.5 |
+| `pytorch-split` | **69.8 ms** | 77.4 | 140.3 | 74.6 | 121.4 |
+| plain PyTorch, evening, after | 72.9 ms | 81.9 | 165.4 | 82.7 | 156.9 |
+
+The median is 3 to 7% lower, and the three plain runs differ by up to 4% among themselves, so that part is small; the long histories gain clearly: 20% at 2,048 steps, 7 to 11% at 1,024, 11 to 18% at the 95th percentile.
+64 to 512 steps are the same as plain PyTorch within the drift between runs.
+Basin-215M, whose products are larger, gains 22% at the median (`BASIN_215M_FULL_LATENCY.md`). Checked on the CPU through the entry point: parity 260 of 260 and 64
+of 64 batched, edge cases, fuzz 200 of 200, and 300 NASA, operational and validation cases (three calls each) identical to the live research code; at 1 and 12 threads
+the module equals the research code as well. What else was measured and rejected (thread counts, oneDNN, pre-packed weights, bf16, parallel model calls) is in
+`src/16_basin_tiny_kernels/FULL_LOG.md`, section "CPU".
+
 ## Reproduce
 
 ```bash
 python src/16_basin_tiny_kernels/make_release.py
 python src/16_basin_tiny_kernels/cross_gpu_check.py make     # reference machine; `check` on the other one
 python src/16_basin_tiny_kernels/modes_test.py
+python src/16_basin_tiny_kernels/cpu_split_test.py                       # the CPU split: exact for every kind of call
+python src/16_basin_tiny_kernels/parity.py --device cpu --threads 6 --batched --module src/16_basin_tiny_kernels/basin_tiny.py
 python src/16_basin_tiny_kernels/cross_gpu_check.py check --save forecasts.npz     # on each GPU; then score_cross_gpu.py on the saved files
 python src/16_basin_tiny_kernels/cold_start.py
 python src/16_basin_tiny_kernels/full_eval.py --device cuda --module src/16_basin_tiny_kernels/basin_tiny.py

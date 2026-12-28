@@ -208,3 +208,54 @@ series of small scale. Since then a forecast is the very bits of plain PyTorch o
 * A new shape costs the two eager runs, the capture and one replay: 100 to 300 ms once. Memory: the graphs and plans of up to 64 shapes (about 556 MiB in the benchmark set); `clear_graphs()` frees them.
 * One model object per thread, as before; the first request of a shape is not fast (it runs eagerly).
 * `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` works (graphs are dropped together); a graph is never destroyed alone while others are in use.
+
+
+## CPU: where the time goes, and what a second thread team gives (`cpu_split.py`, implementation `pytorch-split`)
+
+2026-12-28, Ryzen 5 7600X3D (6 cores / 12 threads) under WSL2, torch 2.12.0 with MKL 2024.0, 6 threads, float32. On a CPU Basin-Tiny is plain PyTorch:
+75.0 ms median over the 4,985 NASA cases (72.1 ms in the morning of the same day: the machine drifts by a few percent between runs).
+
+**Where the time goes.** Time per stage of one forecast (the model's stages timed one after the other; three model calls for 64 steps):
+
+| Request | Total | 12 blocks | Copy/trend head | Decode | Features | Outside the model |
+|---|---:|---:|---:|---:|---:|---:|
+| 64 steps, 3 covariates (3 model calls) | 84.9 ms | 67.7 | 9.2 | 3.9 | 1.3 | 2.5 |
+| 256 steps, 3 covariates | 39.6 ms | 31.2 | 4.9 | 1.4 | 0.7 | 1.2 |
+| 2,048 steps, 5 covariates | 179.5 ms | 150.3 | 22.0 | 1.9 | 2.2 | 2.8 |
+
+Matrix products and attention are 55 to 65% of the time (22 of 38 ms at 256 steps, 133 of 177 ms at 2,048; the profiler gives `aten::mm` 57.5% of all
+operation time over the 120 requests), the rest is about 1,300 small operations and 900 views per model call (4 to 14 us each). The products run at 380
+to 400 GFLOP/s when they have 400 rows or more, at 200 to 330 with fewer, which is about half of what six cores can do: MKL with one thread per core
+does not fill a Zen 4 core, and the same products with 12 threads run at 700 to 760 GFLOP/s.
+
+**What does not help, exactly or at all** (Basin-Tiny, 120 requests, medians): the thread count decides the last bits of a forecast (the research code's too:
+`silu`, `sigmoid` and `softmax` are cut into one chunk per thread and a chunk's vectorised body and scalar tail round differently; MKL's
+products do not depend on it), so only 6 threads give the 6-thread forecast: 1, 2, 3, 4, 5, 6, 8, 12 threads take 120.5, 87.4, 83.3, 75.2, 72.3, **68.3**, 66.5,
+69.1 ms, and with 12 threads the products get 30% faster but the small operations 40% slower (probably the idle workers spinning on the sibling threads), a wash. Switching
+the team size around each product is bit-identical but 5.5x slower (the OpenMP team is resized twice per product), a passive wait policy 3x slower, oneDNN
+products are no faster and differ in 90% of the last bits, MKL's pre-packed weights and its instruction-set switches give the same bits and the same speed.
+Running model call 1 (independent of calls 2 and 3) on a second thread beside calls 2 and 3 changes nothing (64 steps: 79.8 against 80.1 ms): the interpreter
+lock serialises the small operations that are most of the time of a call. bf16 autocast on the CPU has no effect (the model keeps its float32 path there).
+
+**The split.** The one thing that uses the second hardware thread of each core without touching the thread count of the process is the one described
+for Basin-215M above (`src/19_basin_215m_kernels/FULL_LOG.md`): every product of at least 200 MFLOP (Basin-215M: 100) of a history of 1,024 steps or more (shorter ones have no product that large and run plain PyTorch) is cut in two at a multiple of 64 rows or
+columns, one half runs on a helper thread with its own team of 6 threads, each shape is compared once against the whole product, and `load_model` times a
+1,024x384x1984 product both ways first (at least 1.15x, median of three attempts). Basin-Tiny's products are small: below 200 MFLOP the hand-off to the
+helper (50 to 100 us) costs what it saves (a threshold of 20 or 50 MFLOP made 64 to 256 steps 10 to 25% slower, one of 500 MFLOP gave less on the long
+histories). The two copies of `cpu_split.py` (here and in `src/19_basin_215m_kernels`) are identical.
+
+**Result** (all 4,985 NASA cases, plain and split one after the other, 6 threads):
+
+| | median | mean | 95th percentile | 64 steps | 128 | 256 | 512 | 1,024 | 2,048 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| plain PyTorch, morning study | 72.1 ms | 79.7 | 157.6 | 106.0 | 112.5 | 36.8 | 49.5 | 80.1 | 150.1 |
+| plain PyTorch, evening, before | 75.0 ms | 84.4 | 171.3 | 114.5 | 118.3 | 38.9 | 52.9 | 83.9 | 156.5 |
+| `pytorch-split` (as released) | **69.8 ms** | 77.4 | 140.3 | 111.3 | 114.6 | 37.9 | 51.6 | 74.6 | 121.4 |
+| plain PyTorch, evening, after | 72.9 ms | 81.9 | 165.4 | 107.6 | 115.3 | 37.5 | 51.6 | 82.7 | 156.9 |
+
+The three plain runs differ by up to 4% among themselves (the drift of this machine), so the median's 3 to 7% is small; 64 to 512 steps are the same as plain PyTorch within that
+drift (an earlier version that split the products of every history, at 200 MFLOP, was up to 5% slower at 256 and 512 steps, and one with a threshold of 500 MFLOP that splits nothing at those
+lengths was 0.7 to 4% slower than plain there: the machine, not the split). What the split gives Basin-Tiny is the long histories: 2,048 steps 19 to 23% less, 1,024 steps 7 to 11%, the 95th percentile
+11 to 18% (the 30% of the NASA cases with 1,024 steps or more). Exactness (entry point on the CPU, 6 threads, `pytorch-split` chosen): `parity.py --batched` 260 of 260 and 64 of
+64 identical, `edge_cases.py` all identical, `fuzz.py --n 200` 200 of 200, `full_eval.py --repeat 3` against the live research code on 100 NASA, 100
+operational and 100 validation cases (three calls each) identical, and at 1 and 12 threads the module equals the research code (60 NASA and 60 operational cases each).

@@ -254,6 +254,7 @@ EST_SECONDS: dict[str, int] = {
     "chronos3_small__gpu_plain_t214": 420,
     "chronos3_small__gpu_kernel_t212": 420,
     "basin_tiny__cpu_plain": 450,
+    "basin_tiny__cpu_split": 450,
     "timestral_209m__gpu_plain": 450,
     "chronos3_small__gpu_compile": 510,
     "chronos3_base__gpu_compile": 660,
@@ -261,6 +262,7 @@ EST_SECONDS: dict[str, int] = {
     "tsfm1_224m__cpu_plain": 720,
     "tsfm1_28m__cpu_plain": 750,
     "basin_215m__cpu_plain": 750,
+    "basin_215m__cpu_split": 650,
     "chronos3_small__cpu_plain": 750,
     "timestral_209m__cpu_plain": 750,
     "simons_178m__cpu_plain": 750,
@@ -350,6 +352,15 @@ def build_registry():
             note="float32, 6 threads, even subset of the cases",
         )
         if family == "basin":
+            add(
+                key,
+                "cpu",
+                "split",
+                "extra",
+                options={"backend": "pytorch-split"},
+                default=False,
+                note="backend pytorch-split: large products on two thread teams (what load_model picks on a CPU with SMT)",
+            )
             ready = (
                 3 if key == "basin_215m" else 1
             )  # basin_215m.py: a shape takes three requests to be ready

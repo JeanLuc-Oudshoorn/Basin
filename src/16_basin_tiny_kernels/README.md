@@ -10,6 +10,7 @@ same model, in three levels:
   `load_model` / `forecast_one` interface; `import basin_tiny_triton as bt`;
 * `basin_tiny_full.py`: the Triton kernels recorded as CUDA graphs, one per request shape, with the independent parts of the model running at the same time and the
   history and the result moving through page-locked memory without copy-engine transfers (log: `FULL_LOG.md`). The same interface; `import basin_tiny_full as bt`.
+* `cpu_split.py` (the CPU implementation `pytorch-split` of `basin_tiny.py`): the large float32 matrix products of the pure module on two thread teams, same bits (section "CPU" of `FULL_LOG.md`).
 
 **What ships is one model, `basin_tiny.py`**: `load_model(path)` loads a release folder (`config.json` + `model.safetensors`,
 built by `make_release.py`) or the training checkpoint, takes the fastest of the three implementations that loads on this machine
@@ -58,6 +59,7 @@ quantiles = forecast_one(
 | `make_release.py` | Builds the release folder `results/basin_tiny_release/basin-tiny/`: config.json, model.safetensors (checked tensor by tensor against the checkpoint), the four code files, a README. |
 | `cold_start.py` | First start of the release in fresh processes (empty Triton cache, then warm): time to a loaded model, first and later request of every benchmark length, GPU memory, cache size. |
 | `cross_gpu_check.py` | 250 random NASA cases and 250 random operational-benchmark cases: `make` stores them with this machine's forecasts, `check` forecasts them on another machine and compares the released model with the research code there (the guarantee: identical bits) and with the reference machine (identical forecasts, differences in units of the history's standard deviation), and reports how the request shapes ran (`shape_modes`), the graphs and the latency. `score_cross_gpu.py` scores the saved forecasts (nMASE, nCRPS). |
+| `cpu_split.py`, `cpu_split_test.py` | The CPU implementation `pytorch-split`: every large float32 matrix product cut in two and run by two thread teams (a helper thread with its own OpenMP team), each product shape compared once with the whole product, a timing at load to decide whether it pays (`BASIN_CPU_SPLIT=0` turns it off). `cpu_split.py` is the same file as in `src/19_basin_215m_kernels`. `cpu_split_test.py`: 300 random product shapes with and without bias, 2-D to 4-D inputs, NaN and infinity values, concurrent callers, a failing helper. |
 | `modes_test.py` | The exactness rule: shapes forced onto plain PyTorch (`force_pure`, as after a failed shape check), one flipped bit in the kernels' output, and forecasts that are one bit off or that do not repeat themselves in the start-up check: the forecasts must be plain PyTorch's bits in every case, the faulty ones must be found. |
 | `basin_tiny_pytorch.py` | The model and the forecast pipeline in one file. Eager PyTorch only (`torch`, `numpy`), CPU or GPU. |
 | `basin_tiny_triton.py` | The same model with the layers, the copy/trend head, the prelude and the decode as Triton kernels (about 60), GPU only; imports `basin_tiny_pytorch.py` for the pipeline and for the configurations it was not verified for. |

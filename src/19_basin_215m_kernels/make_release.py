@@ -29,6 +29,7 @@ CODE = (
     "tape.py",
     "fuse.py",
     "fuse_group.py",
+    "cpu_split.py",
 )
 
 README = """# Basin-215M
@@ -43,7 +44,7 @@ from basin_215m import load_model
 
 model = load_model("path/to/basin-215m")         # the GPU if there is one, else the CPU
 quantiles = model.forecast(context, covariates)  # (9, 112): quantiles 0.1 ... 0.9
-print(model.backend)                             # the implementation it runs: "full", "triton" or "pytorch"
+print(model.backend)                             # the implementation it runs: "full", "triton", "pytorch" or (CPU) "pytorch-split"
 ```
 
 `context`: 1-D array of the history (NaN = missing). `covariates`: (K, L) array of other series on the same time axis, history only,
@@ -51,7 +52,7 @@ or None.
 
 Requirements: `torch`, `numpy`, `safetensors`. On Linux (and WSL2) with an NVIDIA GPU, torch brings Triton and the model runs
 generated Triton kernels replayed from CUDA graphs (median 13.0 ms per forecast on an RTX 5070, 5.7 ms on an RTX 4090,
-6.2 ms on an RTX 5090); elsewhere it runs plain PyTorch (22.5 ms on the RTX 5070, 254 ms on a 6-core CPU).
+6.2 ms on an RTX 5090); elsewhere it runs plain PyTorch (22.5 ms on the RTX 5070; on a 6-core CPU 213 ms, with its large matrix products on two thread teams: `pytorch-split`, same bits, 272 ms without; `BASIN_CPU_SPLIT=0` turns it off).
 All three implementations give the same forecasts, bit for bit, as plain PyTorch on the device they run on: the matrix products
 are PyTorch's own, and the kernels add only IEEE arithmetic. A check at load time makes sure (six synthetic requests against plain
 PyTorch on the same device; an implementation that differs or does not run is skipped for the next one), and every new request
