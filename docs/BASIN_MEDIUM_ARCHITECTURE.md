@@ -15,7 +15,7 @@
 
 ## 1. Design Philosophy
 
-Basin-215M scales the operational patch-Transformer architecture of [Basin-Tiny](BASIN_TINY_ARCHITECTURE.md) (`29.62M`) up by roughly `7.2×` to **`214.71M` parameters** — targeting maximum accuracy on cyber-physical sensor telemetry while remaining small enough to run without a GPU on a modern desktop CPU (~`0.34 s` per forecast) and fast enough to serve at **`30.0 ms`** in plain PyTorch on a consumer GPU (no custom kernels required).
+Basin-215M scales the operational patch-Transformer architecture of [Basin-Tiny](BASIN_TINY_ARCHITECTURE.md) (`29.83M`) up by roughly `7.2×` to **`214.71M` parameters** — targeting maximum accuracy on cyber-physical sensor telemetry while remaining small enough to run without a GPU on a modern desktop CPU (~`0.34 s` per forecast) and fast enough to serve at **`30.0 ms`** in plain PyTorch on a consumer GPU (no custom kernels required).
 
 Rather than simply widening Basin-Tiny, Basin-215M resolves five structural bottlenecks uncovered by controlled ablations across the validation set and scaling curves:
 1. **Full-Context Bidirectional Global Normalization (`use_bidirectional_global = True`):** Eliminates the `10–14×` causal Welford scale drift that degrades long-context (`L = 512–2,048`) forecasts on shifting operational regimes, placing all encoder patches in one shared global float64 `asinh` coordinate frame with full bidirectional context attention and full-context `SeriesPhase`.
@@ -61,19 +61,19 @@ Industrial sensor recordings span more than 15 orders of magnitude and exhibit h
 
 Exact architectural configuration (`best_head.pt`):
 
-| Hyperparameter | Basin-Tiny (`29.6M`) | **Basin-215M (`214.7M`)** | Purpose in Basin-215M |
+| Hyperparameter | Basin-Tiny (`29.8M`) | **Basin-215M (`214.7M`)** | Purpose in Basin-215M |
 |---|---:|---:|---|
 | `num_layers` | `12` | **`16`** | Deeper temporal and cross-variate representation hierarchy |
 | `d_model` / `num_heads` / `head_dim` | `384` / `6` / `64` | **`896` / `14` / `64`** | `2.33×` wider hidden state at the same efficient `64`-dim head |
 | `d_ff` (SwiGLU) | `992` | **`2,560`** | High-capacity gated feed-forward layers |
-| `patch_size` / `max_context_patches` | `32` / `64` | **`16` / `128`** (`2,048` steps) | `2×` finer temporal resolution across full 2,048-step contexts |
-| `horizon` | `112` (`4 × 32`) | **`112` (`7 × 16`)** | Exact 7-patch horizon alignment |
-| Context attention | Causal prefix | **Full bidirectional encoder** | Eliminates prefix scale drift; decoder attends to full context |
+| `patch_size` / `max_context_patches` | `16` / `128` (`2,048` steps) | **`16` / `128`** (`2,048` steps) | Fine temporal resolution across full 2,048-step contexts |
+| `horizon` | `112` (`7 × 16`) | **`112` (`7 × 16`)** | Exact 7-patch horizon alignment |
+| Context attention | Full bidirectional encoder | **Full bidirectional encoder** | Eliminates prefix scale drift; decoder attends to full context |
 | `rope_partial_factor` / `rope_theta` | `0.5` / `10000.0` | **`0.5` / `10000.0`** | 50% rotated (lag/phase), 50% unrotated (distance-free level matching) |
-| `group_every` | `2` (`6` layers) | **`2` (`8` layers: `1, 3, ..., 15`)** | Interleaved cross-variate attention |
-| Cross-variate self-bias | Uniform | **`logV` (`scale=0.50, floor=0.05`) + per-head `dec_self_bias`** | Soft, depth-adaptive covariate gating (safe on noise, open on coupled signals) |
-| Conv stem / `LastPatchSkip` / `LocalBoundaryHead` | Off | **All On** | Sharp `h = 1..16` boundary precision without short-context upsampling |
-| `use_lag_group_attn` | Off | **Off (pruned)** | Removed dead lag-attention branch for ~12% faster un-graphed inference |
+| `group_every` | `2` (`6` layers: `1, 3, ..., 11`) | **`2` (`8` layers: `1, 3, ..., 15`)** | Interleaved cross-variate attention |
+| Cross-variate self-bias | `logV` + per-head `dec_self_bias` | **`logV` (`scale=0.50, floor=0.05`) + per-head `dec_self_bias`** | Soft, depth-adaptive covariate gating (safe on noise, open on coupled signals) |
+| Conv stem / `LastPatchSkip` / `LocalBoundaryHead` | All On | **All On** | Sharp `h = 1..16` boundary precision without short-context upsampling |
+| `use_lag_group_attn` | Off (pruned) | **Off (pruned)** | Removed dead lag-attention branch for faster un-graphed inference |
 | `apply_v1_self` | `True` | **`True`** | Native `V = 1` gated self-projection on univariate inputs |
 
 - **Time Attention (`FastPartialRoPETimeAttention`):** Pre-norm RMSNorm, QK-RMSNorm, 50% Partial RoPE, `logn` entropy-stabilized query scaling, learnable per-head **Value-Residual skip** from layer 0, and sigmoid output gating (`attended * sigmoid(gate(h_in))`). Encoder tokens attend bidirectionally across the full observed history; decoder tokens attend to all observed encoder tokens and causally across future queries.

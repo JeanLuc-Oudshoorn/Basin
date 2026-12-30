@@ -303,6 +303,8 @@ class _Entry:
         "io_out",
         "ok",
         "n_fill",
+        "modes",
+        "zero",
     )
 
 
@@ -620,6 +622,7 @@ class BasinTinyFull(tri.BasinTinyTriton):
         self.graph_stats = {
             "replays": 0,
             "captures": 0,
+            "plain_captures": 0,
             "fallbacks": 0,
             "dropped": 0,
         }
@@ -793,7 +796,7 @@ class BasinTinyFull(tri.BasinTinyTriton):
         if ent.kind == "one":
 
             def body():
-                if not self.zero_copy:
+                if not ent.zero:
                     ent.io_in.copy_(ent.host_in, non_blocking=True)
                 with amp:
                     q2 = self(ent.io_in, vm2)  # (2, V, 112, 9)
@@ -801,7 +804,7 @@ class BasinTinyFull(tri.BasinTinyTriton):
                 tri._kernel(tri._k_finish, 2, 2, BR=128)(
                     (tri._cdiv(112, 128),), q2, ent.io_out, 1, q2.shape[1], 112
                 )
-                if not self.zero_copy:
+                if not ent.zero:
                     ent.host_out.copy_(ent.io_out, non_blocking=True)
 
             return body
@@ -809,7 +812,7 @@ class BasinTinyFull(tri.BasinTinyTriton):
         w = pt.UPSAMPLE_W
 
         def body():  # the three model calls of a short history: `basin_tiny_pytorch.predict_batch` for one request
-            if not self.zero_copy:
+            if not ent.zero:
                 ent.io_in.copy_(ent.host_in, non_blocking=True)
                 ent.io_up.copy_(ent.host_up, non_blocking=True)
             pack = ent.io_in
@@ -853,7 +856,7 @@ class BasinTinyFull(tri.BasinTinyTriton):
             _kernel(_k_copy, 2, 2, BLK=1024)(
                 (_cdiv(q.numel(), 1024),), q, ent.io_out, q.numel()
             )
-            if not self.zero_copy:
+            if not ent.zero:
                 ent.host_out.copy_(ent.io_out, non_blocking=True)
 
         return body
@@ -867,6 +870,7 @@ class BasinTinyFull(tri.BasinTinyTriton):
             and self.overlap_calls
             and ent.kind == "multi"
             and len(set(shapes)) == len(shapes)
+            and all(mode == "kernels" for mode in ent.modes)
         )  # calls that share a plan share its buffers: they must not run at the same time
         body = self._make_body(ent)
         side = self._side
@@ -880,12 +884,16 @@ class BasinTinyFull(tri.BasinTinyTriton):
                 body()
                 side.synchronize()
                 eager = ent.host_out.clone()
-                # the shape has to be one the Triton kernels cover and whose self-check passed
+                # a call that runs the kernels needs its plan (a call that runs plain PyTorch needs nothing)
                 if not self._shape_ok(ent):
-                    self.graph_failures[key] = "shape not covered by the Triton kernels"
+                    self.graph_failures[key] = "a call has no plan of its kernels"
                     return False
                 # the graph addresses the buffers of the shape plans: the entry holds them (the cache of plans drops old ones)
-                ent.plans = [self._tplans[k] for k in self._call_shapes(ent)]
+                ent.plans = [
+                    self._tplans[k]
+                    for k, mode in zip(self._call_shapes(ent), ent.modes)
+                    if mode == "kernels"
+                ]
                 graph = torch.cuda.CUDAGraph()
                 before = self._cache_sizes()
                 with torch.cuda.graph(graph, pool=self._pool, stream=side):
@@ -960,26 +968,33 @@ class BasinTinyFull(tri.BasinTinyTriton):
 
     def _call_shapes(self, ent: _Entry) -> list[tuple[int, int, int]]:
         """(rows, variates, context patches) of every model call of the request of `ent`."""
-        b, v, n_hist = ent.io_in.shape
+        return self._shapes_of(ent.kind, ent.io_in.shape)
+
+    def _shapes_of(self, kind: str, shape_in) -> list[tuple[int, int, int]]:
+        """(rows, variates, context patches) of every model call of a request of this kind with an input of this shape."""
+        b, v, n_hist = shape_in
         lengths = [n_hist]
-        if ent.kind == "multi":
+        if kind == "multi":
             # the upsampled history, and the history with the first forecast appended, upsampled
             lengths = [n_hist, 2 * n_hist - 1, 2 * (n_hist + 56) - 1]
         hist_max = self.cfg.max_context_patches * self.cfg.patch_size
         p = self.cfg.patch_size
         return [(b, v, -(-min(n, hist_max) // p)) for n in lengths]
 
+    def _modes_of(self, kind: str, shape_in, vm2, device) -> list[str]:
+        """How every model call of a request runs ("kernels", "hybrid" or "pure", see `BasinTinyTriton._mode`; the first request of
+        a shape makes the exactness check of its calls here)."""
+        return [
+            self._mode(b, v, n_enc, vm2, device)
+            for b, v, n_enc in self._shapes_of(kind, shape_in)
+        ]
+
     def _shape_ok(self, ent: _Entry) -> bool:
-        """Whether every model call of this request runs the Triton kernels (not the pure fallback), passed its self-check and
-        has its plan in the cache."""
-        for b, v, n_enc in self._call_shapes(ent):
-            if not self._tri_ok(b, v, n_enc + self.n_out_patches):
-                return False
-            if self.self_check:
-                key = (b, v, n_enc, None if ent.vm2 is None else ent.vm2.tobytes())
-                if self._verified.get(key) is not True:
-                    return False
-            if self._tplans.get((b, v, n_enc)) is None:
+        """Whether every model call of this request that runs the Triton kernels has its plan in the cache. A call that runs the
+        pure PyTorch forward (its shape is not covered, or the kernels do not give plain PyTorch's bits for it on this GPU) is
+        recorded as well: the graph replays the very kernels of that forward."""
+        for (b, v, n_enc), mode in zip(self._call_shapes(ent), ent.modes):
+            if mode == "kernels" and self._tplans.get((b, v, n_enc)) is None:
                 return False
         return True
 
@@ -1128,6 +1143,10 @@ class BasinTinyFull(tri.BasinTinyTriton):
             n_pad = key[1] * self.cfg.patch_size
             shape_in, shape_up = (2, v, n_pad), None
             shape_out = (1, 9, 112)
+        ent.modes = self._modes_of(ent.kind, shape_in, ent.vm2, device)
+        # The kernels read the history from page-locked host memory directly (each value is read once); plain PyTorch reads it many
+        # times, so a request with a call that runs it uses a staging buffer on the device and a transfer of the copy engine.
+        ent.zero = self.zero_copy and all(mode == "kernels" for mode in ent.modes)
         ent.host_in = torch.empty(shape_in, dtype=torch.float32).pin_memory()
         ent.host_in_np = ent.host_in.numpy()
         if shape_up is not None:
@@ -1135,7 +1154,7 @@ class BasinTinyFull(tri.BasinTinyTriton):
             ent.host_up_np = ent.host_up.numpy()
         else:
             ent.host_up = ent.host_up_np = None
-        if self.zero_copy:
+        if ent.zero:
             ent.io_in = _host_alias(ent.host_in, device)
             ent.io_up = (
                 None if ent.host_up is None else _host_alias(ent.host_up, device)
@@ -1148,7 +1167,7 @@ class BasinTinyFull(tri.BasinTinyTriton):
                 else torch.empty(shape_up, dtype=torch.float32, device=device)
             )
         ent.host_out = torch.empty(shape_out, dtype=torch.float32).pin_memory()
-        if self.zero_copy:
+        if ent.zero:
             ent.io_out = _host_alias(ent.host_out, device)
         else:
             ent.io_out = torch.empty(shape_out, dtype=torch.float32, device=device)
@@ -1159,6 +1178,8 @@ class BasinTinyFull(tri.BasinTinyTriton):
             self.graph_stats["fallbacks"] += 1
             return None
         self.graph_stats["captures"] += 1
+        if not all(mode == "kernels" for mode in ent.modes):
+            self.graph_stats["plain_captures"] += 1  # a graph of plain PyTorch calls
         self._store(key, ent)
         out = ent.host_out_np
         return out.copy() if not multi else out.transpose(0, 2, 1).copy()

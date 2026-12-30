@@ -25,6 +25,7 @@ CODE = (
     "basin_tiny_pytorch.py",
     "basin_tiny_triton.py",
     "basin_tiny_full.py",
+    "cpu_split.py",
 )
 
 README = """# Basin-Tiny
@@ -39,7 +40,7 @@ from basin_tiny import load_model
 
 model = load_model("path/to/basin-tiny")         # the GPU if there is one, else the CPU
 quantiles = model.forecast(context, covariates)  # (9, 112): quantiles 0.1 ... 0.9
-print(model.backend)                             # the implementation it runs: "full", "triton" or "pytorch"
+print(model.backend)                             # the implementation it runs: "full", "triton", "pytorch" or (CPU) "pytorch-split"
 ```
 
 `context`: 1-D array of the history (NaN = missing). `covariates`: (K, L) array of other series on the same time axis, history only,
@@ -47,11 +48,14 @@ or None.
 
 Requirements: `torch`, `numpy`, `safetensors`. On Linux (and WSL2) with an NVIDIA GPU, torch brings Triton and the model runs its
 Triton kernels replayed from CUDA graphs (median 1.3 ms per forecast on an RTX 5070); elsewhere it runs plain PyTorch (about 22 ms
-on the same GPU). On the RTX 5070 the kernels were written on, all implementations give the same forecasts, bit for bit; another
-GPU type rounds differently (plain PyTorch included), and there the kernels are used when their forecasts agree with plain
-PyTorch to 3 significant digits for the typical value (`model.exact` says which). A check at load time makes sure.
+on the same GPU). All implementations give the same forecasts as plain PyTorch on the same device, bit for bit, on every GPU
+and on the CPU; there is no tolerance. The kernels were written on an RTX 5070, and another GPU type rounds differently (plain
+PyTorch included), so a check of every new request shape finds out whether the kernels still give plain PyTorch's bits on your
+GPU; a shape for which they do not runs plain PyTorch recorded as a CUDA graph (`model.shape_modes` counts the shapes of each
+kind), about 2 to 4 times slower than the kernels. A check at load time makes sure as well.
 The first start on a machine compiles the GPU kernels, and the first request of every history length records its graph.
-See the docstring of `basin_tiny.py`.
+On a CPU the histories of 1,024 steps or more run with their large matrix products on two thread teams (`pytorch-split`, same bits;
+`BASIN_CPU_SPLIT=0` turns it off). See the docstring of `basin_tiny.py`.
 """
 
 

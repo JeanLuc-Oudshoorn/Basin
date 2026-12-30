@@ -58,3 +58,4 @@ wandb/
 /benchmarks/cloud-monitoring-dataset/
 /benchmarks/micromill-caster/
 /benchmarks/IND-Eval/
+src/19_basin_215m_kernels/_generated/

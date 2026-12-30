@@ -58,6 +58,9 @@ of `mma.sync`). Details, platform measurements and the experiments that did not 
 | Check | What | Result |
 |---|---|---|
 | `full_eval.py` | every NASA forecast (4,985) and every validation forecast (3,058), research code against the full custom version, one request at a time | 4,985 of 4,985 and 3,058 of 3,058 identical (nMASE 0.744815, nCRPS 0.667172 from both) |
+| `full_eval.py --repeat 3 --module basin_tiny.py` (2026-12-28, exact-only code), every one of the 3 calls of a request compared (the first records the graph, the others replay it) | every NASA (4,985), operational (4,330) and validation (3,058) forecast, research code against the released model, in three modes: the kernels as shipped, every request shape forced onto the recorded plain-PyTorch forward (`BASIN_TINY_FORCE_PURE=all`), a third of the shapes forced (`some`) | **identical in every raw bit in all three modes, in all 12,373 cases**; nMASE / nCRPS from both: NASA 0.744815 / 0.667172, operational 0.557269 / 0.480311, validation 0.537262 / 0.487148 |
+| `parity.py --batched`, `edge_cases.py`, `fuzz.py --n 300` through `basin_tiny.py`, in the same three modes | 260 requests and 64 batched calls, the edge cases, 300 random requests | all identical in every mode |
+| `modes_test.py` | shapes forced onto plain PyTorch, one flipped last bit in the kernels' output (must be found by the shape check), a forecast one bit off and one that does not repeat itself (must fail the start-up check) | all passed on the RTX 5070, the RTX 4090 and the RTX 5090 |
 | `parity.py --batched` | 260 requests and 64 batched calls against stored outputs of the research code | 260 of 260 and 64 of 64 identical |
 | `fuzz.py` | whole-model random requests (2 to 2,600 steps, 0 to 7 covariates, gaps, batches, masks) | 3,000 of 3,000 identical on the final commit (seeds 401 to 405; 2,000 more on earlier commits) |
 | request sequences of `fuzz.py` replayed with a loop that stops at the first CUDA error | graphs captured, replayed and dropped (about 200 graphs dropped per sequence) | 4 sequences of 500 requests with 192 graphs dropped each: no CUDA error (also with the default allocator) |
@@ -70,8 +73,7 @@ of `mma.sync`). Details, platform measurements and the experiments that did not 
 Users get one entry point, `basin_tiny.py` (`load_model(path)`, `model.forecast(context, covariates)`), which runs this
 graph version on an NVIDIA GPU under Linux / WSL2 and otherwise the Triton or the plain-PyTorch version. At load time it
 forecasts six synthetic requests with the chosen version and with the plain-PyTorch pipeline and requires the same bits,
-or on another GPU type differences within the tolerance described [below](#on-other-gpu-types-rented-rtx-4090-and-rtx-5090) (else it
-moves on to the next version). Measured on 2026-12-19 (RTX 5070, WSL2):
+on every GPU (else it moves on to the next version; see [below](#on-other-gpu-types-exact-on-every-gpu-rented-rtx-4090-and-rtx-5090) for GPU types the kernels were not written on). Measured on 2026-12-19 (RTX 5070, WSL2):
 
 | | torch 2.12.0 (Triton 3.7) | torch 2.14.1 (Triton 3.8) |
 |---|---|---|
@@ -97,90 +99,97 @@ first start comes from three runs (51 s while a package install ran beside it). 
 and works (first start 11.7 s), but they only fit one GPU architecture and Triton version, so the release does not carry
 them.
 
-### On other GPU types: rented RTX 4090 and RTX 5090
+### On other GPU types: exact on every GPU, rented RTX 4090 and RTX 5090
 
-`cross_gpu_check.py` (2026-12-19, first rental, both checks still demanding the same bits): 250 random NASA cases forecast
-on the RTX 5070 and on a rented RTX 4090 (RunPod secure cloud, EUR-NO-1, driver 595.112.07, compute capability 8.9; same
-torch 2.12.0+cu130 and Triton 3.7.0 as the RTX 5070):
+Since 2026-12-28 Basin-Tiny has **no tolerance**: on every GPU its forecasts are the very bits of plain PyTorch on that GPU,
+which are the research code's. The Triton kernels copy the order in which cuBLAS and PyTorch's reductions add up on the RTX
+5070 (sm120); another GPU type adds up in another order, and plain PyTorch itself gives other bits there. So every request shape
+(batch, variates, patches, variate mask) is checked once, in the first request that has it: the Triton forward has to give the
+bits of the plain PyTorch forward for two synthetic series of that shape on this GPU. A shape for which it does not runs the
+plain PyTorch forward instead, and `basin_tiny_full.py` records that forward as a CUDA graph like any other (the first replay is
+compared with the eager run). A graph of plain PyTorch calls replays the very kernels PyTorch launches, so it cannot change a bit.
+On the RTX 5070 it takes about 3 ms for a history of more than 128 steps and 8 ms for a shorter one (three model calls), against 1 to 2 ms
+for the kernels and 19 and 55 ms for launching the operations one by one. `model.shape_modes` counts the shapes of each kind and
+`model.model.rejected_shapes` lists the shapes on which the kernels failed the check.
 
-| | Result |
-|---|---|
-| Released model against the research code, both on the RTX 4090 | 250 / 250 identical, bit for bit |
-| RTX 4090 against RTX 5070 (released model, and research code alike) | 0 / 250 identical; difference median 0.53%, largest 34% of the history's standard deviation (one value of one case) |
-| Scores of the 250 cases | nMASE 0.60653 (RTX 5070), 0.60650 (RTX 4090); nCRPS 0.55305 and 0.55308; a case's MASE changes by a median 0.03% (largest 3.1%) |
-| Version used on the RTX 4090 | `full` chosen and its load-time check passed, but the Triton per-shape check failed for 39 of 41 shapes, so those ran the plain-PyTorch forward: median 25.0 ms (`pytorch` alone 23.5 ms) |
-| The kernels with the per-shape check switched off | median 1.10 ms; every graph recorded; forecasts differ from the research code on the same RTX 4090 by a median 0.47% of the history's standard deviation (largest 32%), nMASE 0.60648, nCRPS 0.55304 |
+`cross_gpu_check.py` (2026-12-28): 250 random cases of the NASA benchmark and 250 of the operational benchmark (4,330 cases, 16
+datasets) forecast on the RTX 5070 and on rented secure-cloud machines (RunPod; torch 2.12.0+cu130 and Triton 3.7.0 as on the RTX
+5070; RTX 4090 in EU-RO-1, driver 595.112.13, compute capability 8.9; RTX 5090 in EUR-NO-1, driver 595.112.13, 12.0), with the
+research code and with `basin_tiny.load_model`:
 
-So the forecasts are effectively unchanged on another GPU type, but they are bit-identical to the research code only on
-the GPU they ran on; and on the RTX 4090 the exact-rounding check kept the fast kernels off. The kernels copy the order
-of PyTorch's own GPU sums as found on the RTX 5070 (sm120); on sm89 PyTorch's library sums in another order.
+| | RTX 5070 (reference) | RTX 4090 | RTX 5090 |
+|---|---|---|---|
+| Released model against the research code on the same GPU | NASA 250 / 250, operational 250 / 250 identical, bit for bit | 250 / 250, 250 / 250 | 250 / 250, 250 / 250 |
+| Version chosen, load-time check | `full`, passed | `full`, passed | `full`, passed |
+| Request shapes (44) run by the kernels / by plain PyTorch | 44 / 0 | 2 / 42 | 42 / 2 (the 64-step histories' shape: 2 rows, 2 variates, 2 patches) |
+| Graphs | 37 recorded, 1,075 replays, no fallback | 37 (35 of plain PyTorch), 1,075 replays, no fallback | 37 (2 of plain PyTorch), 1,075 replays, no fallback |
+| A second pass over the 500 cases gives the first pass's bits | yes | yes | yes |
+| Median time of one forecast (100 NASA cases) | 1.3 ms (quiet machine, 4,985 cases) | **2.8 ms** | **1.03 ms** |
+| `modes_test.py` | all passed | all passed | all passed |
+| nMASE / nCRPS of the 250 NASA cases (the research code's are the same to every printed digit) | 0.60653 / 0.55305 | 0.60650 / 0.55308 | 0.60647 / 0.55308 |
+| nMASE / nCRPS of the 250 operational cases | 0.57214 / 0.47393 | 0.57221 / 0.47397 | 0.57219 / 0.47395 |
+| Forecasts against the RTX 5070's (the research code's differ from the RTX 5070's by the same amount) | | 0 / 500 identical; NASA median value difference 5.1e-4, 99th percentile 1.2e-2, largest 0.34 of the history's standard deviation | 0 / 500 identical; 4.7e-4, 1.3e-2, 0.37 |
+| A case's MASE against the RTX 5070's (research code) | | NASA median 0.025%, largest 3.1%; operational 0.028%, 1.7% | NASA 0.024%, 2.7%; operational 0.033%, 3.3% |
 
-#### The tolerance: fast kernels on other GPU types
+So on each GPU the released model reproduces the research code on that GPU in every one of the 500 cases, and the GPU types agree with the
+RTX 5070 to the third or fourth digit of the scores only because plain PyTorch itself does: a forecast made on one GPU type is not bit for bit the same
+as the same forecast made on another, whatever the code. The price of exactness is speed where the kernels do not match. On the RTX 4090 (sm89) the
+kernels give plain PyTorch's bits for 2 of the 44 request shapes only, so most requests run recorded plain PyTorch: 2.8 ms, against the 1.16 ms the tolerance
+rule gave there and the 25 ms of launching plain PyTorch operation by operation. On the RTX 5090, which has the same compute capability as the RTX 5070 but
+170 instead of 48 multiprocessors, the kernels match for 42 of 44 shapes (1.03 ms, as before). Why the kernels differ on sm89 was not diagnosed
+(`deep_parity.py` on a 4090 would show the first internal tensor that differs); keeping the kernel stages that are exact on that GPU, per stage, could bring some of
+the speed back. Raw results: `results/basin_tiny_release/rtx5070_exact/`, `rtx4090_exact/` and `rtx5090_exact/` (`check.json`, `forecasts.npz`,
+`modes_test.log`), scored with `score_cross_gpu.py`.
 
-Since exact agreement cannot be had across GPU types (plain PyTorch included), both checks (the load-time check of the
-whole forecast and the per-shape check of the Triton forward) now accept the kernels where the bits differ but the typical
-value agrees to 3 significant digits:
+#### Earlier: the first rentals and a tolerance rule (2026-12-19 to 2026-12-28), withdrawn
 
-    median |kernels - plain PyTorch| / std(history) <= 5e-3   and   99th percentile <= 5e-2
-
-(`TOLERANCE` in `basin_tiny.py` and `basin_tiny_triton.py`; `load_model(..., tolerance=None)` asks for the same bits only,
-`model.exact` reports which happened; the replay of a graph must still repeat its eager run bit for bit). The level comes
-from plain PyTorch itself: moved from the RTX 5070 to the RTX 4090 it differs by a median 5e-4 over the 250 cases, per case
-up to 7e-3 for short histories (whose three model calls feed a forecast back in), and meets the rule in 244 of the 250
-cases. A first try at 1e-3 was too strict: on the RTX 4090 two short-history check requests had medians of 1.7e-3 and
-1.3e-3 and two shapes failed, so the model fell back to plain PyTorch (`rtx4090/diag_tolerance_1e-3.log`).
-
-`tolerance_test.py` adds perturbations to the forecasts on the RTX 5070 to imitate another GPU type: 1e-5 and 2e-3 of the
-history's standard deviation are accepted, 2e-2 and 0.1 rejected, a perturbation that changes from call to call is
-rejected, and tolerance 0 rejects any. On the RTX 5070 itself nothing changes: every check is exact (41 of 41 shapes),
-250 / 250 forecasts identical to before, 1.28 ms.
-
-Second rental (2026-12-19, RTX 4090, RunPod secure cloud EU-CZ-1, driver 595.112.13, torch 2.12.0+cu130, Triton 3.7.0),
-`cross_gpu_check.py check` with the default tolerance:
-
-| | Result |
-|---|---|
-| Version chosen, load-time check | `full`; passed within the tolerance (5 of 6 requests differ; largest median 1.7e-3, largest 99th percentile 1.1e-2) |
-| Per-shape check | 39 of 41 shapes within the tolerance (largest median 1.3e-3, 99th percentile 1.5e-2), 2 exact, none failed |
-| Graphs | 33 recorded, 329 replays, no fallback, no failure |
-| Median time of one forecast (100 cases) | **1.16 ms** (was 25.0 ms with the exact-rounding check) |
-| Against the research code on the same RTX 4090 | 16 / 250 identical; value difference median 4.0e-4, 99th percentile 1.0e-2 of the history's standard deviation (research code RTX 4090 against RTX 5070: 5.1e-4 and 1.2e-2) |
-| Scores of the 250 cases | nMASE 0.60648, nCRPS 0.55304 (RTX 5070: 0.60653, 0.55305); a case's MASE changes by a median 0.02% (largest 2.5%) against the RTX 5070 |
-
-The forecasts are bit for bit those of the earlier run with the per-shape check switched off. Raw results:
-`results/basin_tiny_release/rtx4090/` (`check_tol_4090.log`, `tol_4090.npz`).
-
-#### A rented RTX 5090
-
-Same check (2026-12-19, RTX 5090, RunPod secure cloud EUR-NO-1, driver 595.112.13, compute capability 12.0 like the
-RTX 5070, torch 2.12.0+cu130, Triton 3.7.0), with nothing changed in the code:
-
-| | Result |
-|---|---|
-| Version chosen, load-time check | `full`; passed exactly (6 of 6 requests identical to plain PyTorch on the RTX 5090) |
-| Per-shape check | 39 of 41 shapes exact, 2 within the tolerance (median 1.5e-3, 99th percentile 1.5e-2), none failed |
-| Graphs | 33 recorded, 329 replays, no fallback, no failure |
-| Median time of one forecast (100 cases) | **1.02 ms** |
-| Against the research code on the same RTX 5090 | 247 / 250 identical; the 3 others are all 64-step histories (value difference median 1.7e-4 to 4.3e-4 of the history's standard deviation, largest single value 0.12) |
-| Research code, RTX 5090 against RTX 5070 | 0 / 250 identical (same compute capability, but cuBLAS picks other kernels for a larger GPU); median 4.7e-4, meets the tolerance rule in 245 of 250 cases |
-| Scores of the 250 cases | nMASE 0.60648, nCRPS 0.55307 (research code on the RTX 5090: 0.60647, 0.55308; RTX 5070: 0.60653, 0.55305); a case's MASE changes by a median 0.02% (largest 2.7%) against the RTX 5070 |
-
-The three differing cases move by the same amount when only the research code is moved from the RTX 5070 to the RTX 5090
-(and by up to twice as much when it is moved to the RTX 4090), so they show GPU rounding fed back through the three model
-calls of a short history, not a kernel fault. Raw results: `results/basin_tiny_release/rtx5090/` (`check_tol_5090.log`,
-`tol_5090.npz`).
+The first rental (2026-12-19, RTX 4090 in EUR-NO-1) used the same exact check without the graphs of plain PyTorch: the released model matched the research
+code 250 / 250 on that GPU, but the per-shape check failed for 39 of 41 shapes, so those ran launch by launch (median 25.0 ms, `pytorch` alone 23.5 ms).
+To keep the kernels on other GPU types, both checks were then relaxed to accept differences of up to 5e-3 of the history's standard deviation (median) and 5e-2 (99th
+percentile): the RTX 4090 ran at 1.16 ms and the RTX 5090 at 1.02 ms (247 of 250 cases identical to the research code there). That rule was **withdrawn on
+2026-12-28** because it lets single values of a forecast move by up to 0.32 of the history's standard deviation on the RTX 4090 (the research code itself moves
+by about as much between GPU types, but a few digits can matter for series of small scale); the rule, its test and the `tolerance=` option were removed, and the graphs
+of plain PyTorch above replaced it.
 
 Two RunPod community-cloud RTX 5090 hosts tried first were unusable: on one the CUDA driver did not start (`cuInit`
 returned 999, "unknown error", although `nvidia-smi` saw the card), the other could not reach Docker Hub (DNS failure) and
 never started its container. Together with the two broken community RTX 4090 hosts of the first rental, none of four
 community hosts worked; all three secure-cloud rentals did.
 
+### On a CPU: plain PyTorch, and a second thread team for the largest products
+
+On a CPU Basin-Tiny runs plain PyTorch in float32. On the development desktop (Ryzen 5 7600X3D, WSL2, torch 2.12.0 with MKL, 6 threads) one forecast takes a
+median of 75.0 ms over the 4,985 NASA cases (72.1 ms in the morning of the same day: the machine drifts by a few percent between runs). Matrix products and attention
+are 55 to 65% of that time and run at about half of what the six cores can do (MKL does not fill a core with one thread; with 12 threads the same products run
+1.9 times as fast); the rest is about 1,300 small operations per model call. Histories of 128 steps or fewer take three model calls. Because the thread count
+decides the last bits of a CPU forecast (the research code's too), the process cannot simply use more threads. What does keep every bit is to cut each large product
+(200 MFLOP and more) of a history of 1,024 steps or more in two and run the halves on two thread teams of 6 (`cpu_split.py`, the `pytorch-split` implementation, tried first by
+`load_model` on a CPU and kept when a timing at load shows a gain of at least 15%; `BASIN_CPU_SPLIT=0` turns it off). Shorter histories have no product that large and run plain PyTorch.
+Each product shape is compared once with the whole product.
+
+| All 4,985 NASA cases, 6 threads | Median | Mean | 95th percentile | 1,024 steps | 2,048 steps |
+|---|---:|---:|---:|---:|---:|
+| plain PyTorch, morning study | 72.1 ms | 79.7 | 157.6 | 80.1 | 150.1 |
+| plain PyTorch, evening, before | 75.0 ms | 84.4 | 171.3 | 83.9 | 156.5 |
+| `pytorch-split` | **69.8 ms** | 77.4 | 140.3 | 74.6 | 121.4 |
+| plain PyTorch, evening, after | 72.9 ms | 81.9 | 165.4 | 82.7 | 156.9 |
+
+The median is 3 to 7% lower, and the three plain runs differ by up to 4% among themselves, so that part is small; the long histories gain clearly: 20% at 2,048 steps, 7 to 11% at 1,024, 11 to 18% at the 95th percentile.
+64 to 512 steps are the same as plain PyTorch within the drift between runs.
+Basin-215M, whose products are larger, gains 22% at the median (`BASIN_215M_FULL_LATENCY.md`). Checked on the CPU through the entry point: parity 260 of 260 and 64
+of 64 batched, edge cases, fuzz 200 of 200, and 300 NASA, operational and validation cases (three calls each) identical to the live research code; at 1 and 12 threads
+the module equals the research code as well. What else was measured and rejected (thread counts, oneDNN, pre-packed weights, bf16, parallel model calls) is in
+`src/16_basin_tiny_kernels/FULL_LOG.md`, section "CPU".
+
 ## Reproduce
 
 ```bash
 python src/16_basin_tiny_kernels/make_release.py
 python src/16_basin_tiny_kernels/cross_gpu_check.py make     # reference machine; `check` on the other one
-python src/16_basin_tiny_kernels/tolerance_test.py
+python src/16_basin_tiny_kernels/modes_test.py
+python src/16_basin_tiny_kernels/cpu_split_test.py                       # the CPU split: exact for every kind of call
+python src/16_basin_tiny_kernels/parity.py --device cpu --threads 6 --batched --module src/16_basin_tiny_kernels/basin_tiny.py
+python src/16_basin_tiny_kernels/cross_gpu_check.py check --save forecasts.npz     # on each GPU; then score_cross_gpu.py on the saved files
 python src/16_basin_tiny_kernels/cold_start.py
 python src/16_basin_tiny_kernels/full_eval.py --device cuda --module src/16_basin_tiny_kernels/basin_tiny.py
 python src/16_basin_tiny_kernels/bench_latency.py --device cuda --module src/16_basin_tiny_kernels/basin_tiny_full.py --ref HEAD --ref-file src/16_basin_tiny_kernels/basin_tiny_triton.py --passes 15

@@ -17,6 +17,7 @@ configurations the kernels were not verified for.
 from __future__ import annotations
 
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -109,46 +110,6 @@ def _same_bits(a, b) -> bool:
         return False
     ints = {torch.bfloat16: torch.int16, torch.float32: torch.int32}[a.dtype]
     return bool(torch.equal(a.contiguous().view(ints), b.contiguous().view(ints)))
-
-
-# ---------------------------------------------------------------------------------------------------------
-# Tolerance. The kernels add up in the order of the cuBLAS kernels of the GPU they were written on (RTX 5070), and there they give
-# the bits of plain PyTorch. Another GPU type (an RTX 4090, say) adds up in another order: plain PyTorch itself gives other bits
-# there: plain PyTorch on an RTX 4090 and on an RTX 5070 differs by a median of 5e-4 of the history's standard deviation over 250
-# NASA cases, per case up to 7e-3 for short histories (whose three model calls feed a forecast back in). So where the bits differ,
-# the kernels are accepted when the typical value agrees to 3 significant digits and no more than 1% of the values are far off:
-#     median |fast - pure| / std(history) <= tolerance  and  99th percentile <= TAIL * tolerance.
-# Plain PyTorch between the two GPU types meets this in 244 of the 250 cases. A kernel that computes something else gives
-# differences of the order of the series' spread, far outside it.
-# ---------------------------------------------------------------------------------------------------------
-TOLERANCE = 5e-3
-TAIL = 10
-
-
-def close_enough(median: float, p99: float, tolerance) -> bool:
-    return bool(tolerance) and median <= tolerance and p99 <= TAIL * tolerance
-
-
-def relative_difference(fast, ref, context, var_mask_np):
-    """(median, 99th percentile) of |fast - ref| / std of the history of the variate, over the forecasts (B, V, H, Q) of the
-    variates present; None when the NaN patterns differ."""
-    f, r = fast.double(), ref.double()
-    if f.shape != r.shape or not torch.equal(torch.isnan(f), torch.isnan(r)):
-        return None
-    x = context.double()
-    mean = torch.nanmean(x, dim=-1, keepdim=True)
-    scale = torch.nanmean((x - mean) ** 2, dim=-1).sqrt()  # (B, V)
-    present = torch.isfinite(scale) & (scale > 0)
-    if var_mask_np is not None:
-        present &= torch.from_numpy(np.asarray(var_mask_np, dtype=bool)).to(
-            present.device
-        )
-    d = (f - r).abs() / torch.where(present, scale, 1.0)[:, :, None, None]
-    d = d[present]
-    d = d[torch.isfinite(d)]
-    if d.numel() == 0:
-        return 0.0, 0.0
-    return float(d.median()), float(torch.quantile(d.float(), 0.99))
 
 
 def _romerge_pair(b, k, s, p):
@@ -4900,13 +4861,14 @@ class BasinTinyTriton(pt.BasinTiny):
 
     MAX_ROWS = 1024  # rows of a projection (rows x tokens) the matrix-product kernels were compared with cuBLAS for
     # The first forward of every shape (batch, variates, patches, variate mask) is also run through the pure PyTorch code on two
-    # synthetic series and the results compared bit for bit; a shape that differs runs the pure code from then on. The kernels
-    # add up in the order of the cuBLAS kernels of the GPU they were written on (RTX 5070, torch 2.12, CUDA 13): on another GPU
-    # or library version this finds out whether that still holds. It costs about 50 ms once per shape; set to False to skip it.
+    # synthetic series and the results compared bit for bit; a shape that differs runs the pure code from then on (`_mode`). The
+    # kernels add up in the order of the cuBLAS kernels of the GPU they were written on (RTX 5070, torch 2.12, CUDA 13): on another
+    # GPU or library version this finds out whether that still holds, and there is no tolerance: a forecast is the very bits of
+    # plain PyTorch on this GPU or the shape does not run the kernels. It costs about 50 ms once per shape; False skips it.
     self_check = True
-    # Where the bits differ (another GPU type rounds differently: plain PyTorch itself gives other bits there), a shape still runs
-    # the kernels when the differences are within this tolerance (`close_enough`); None or 0 = only the same bits.
-    tolerance = TOLERANCE
+    # Test hook: which shapes must run the pure PyTorch forward, as if the kernels were not exact for them on this GPU: "all", "some"
+    # (about a third of the shapes, chosen by their numbers) or None (none). The environment variable BASIN_TINY_FORCE_PURE sets it.
+    force_pure = os.environ.get("BASIN_TINY_FORCE_PURE", "").strip().lower() or None
     marks = None  # a list: forward appends (label, time) at the stage boundaries (for the CPU-time breakdown of profile_triton.py)
 
     def _mark(self, label: str):
@@ -4931,12 +4893,10 @@ class BasinTinyTriton(pt.BasinTiny):
             }
             self.ff_w = [FfnWeights(blk.ffn) for blk in self.blocks]
             self._tplans = pt._Cache(16)
-            self._verified = {}
-            self.verify_counts = {}  # "exact" / "close" / "differs" -> number of shapes
-            self.verify_worst = (
-                0.0,
-                0.0,
-            )  # largest (median, p99) of the shapes accepted as "close"
+            self._modes = {}  # (batch, variates, patches, variate mask) -> "kernels" | "hybrid" | "pure"
+            self.mode_counts = {}  # mode -> number of shapes decided
+            self.rejected = {}  # mode -> number of shapes where that mode gave other bits than the pure forward
+            self.rejected_shapes = []  # (mode, batch, variates, patches) of those shapes
             ref = float(self.cfg.logn_ref_time)
             # tensor / python scalar multiplies by the float32 reciprocal of the scalar
             self._inv_ref = float(np.float32(1.0) / np.float32(ref))
@@ -4962,15 +4922,23 @@ class BasinTinyTriton(pt.BasinTiny):
         finally:
             self.tri, self.surgical_copy.__class__ = saved
 
-    def _verify(self, b: int, v: int, n_enc: int, var_mask_np, device) -> tuple:
-        """Compare the Triton forward with the pure forward on two synthetic series of this shape (a wave with noise, a random walk
-        with a padded start), the variates of the mask absent. Returns (usable, "exact" | "close" | "differs", median, p99): the
-        same bits, or (when `tolerance` is set) differences within the tolerance (see `close_enough`); median and p99 are those of
-        |Triton - pure| / standard deviation of the history (0 when exact)."""
+    def _forced_pure(self, b: int, v: int, n_enc: int) -> bool:
+        """The test hook `force_pure`: whether this shape is made to run the pure PyTorch forward."""
+        if self.force_pure == "all":
+            return True
+        return self.force_pure == "some" and (7 * b + 3 * v + n_enc) % 3 == 0
+
+    def _hybrid_forward(self, context, var_mask_np):
+        """The forward of `basin_tiny_pytorch.py` with the Triton stages that need no per-shape layer kernels (the features, the head
+        where it covers the shape): what a shape the layer kernels do not cover runs."""
+        return pt.BasinTiny.forward(self, context, var_mask_np)
+
+    def _synthetic(self, b: int, v: int, n_enc: int, var_mask_np, device):
+        """Two synthetic series batches of this shape (a wave with noise, a random walk with a padded start), the variates of the
+        mask absent."""
         g = torch.Generator(device=device)
         g.manual_seed(8675309 + 1009 * b + 31 * v + n_enc)
         p = self.cfg.patch_size
-        exact, worst = True, (0.0, 0.0)
         for kind, pad in (("wave", 0), ("walk", 11)):
             n = n_enc * p - pad
             t = torch.arange(n, device=device, dtype=torch.float32)
@@ -4985,20 +4953,54 @@ class BasinTinyTriton(pt.BasinTiny):
                     device
                 )
                 ctx = torch.where(absent[:, :, None], torch.nan, ctx)
-            ctx = ctx.contiguous()
-            fast = self._forward_fast(ctx, var_mask_np)
-            ref = self._pure_forward_of(ctx, var_mask_np)
-            if _same_bits(fast, ref):
-                continue
-            exact = False
-            diff = relative_difference(fast, ref, ctx, var_mask_np)
-            if diff is None:  # different NaN pattern
-                return False, "differs", float("inf"), float("inf")
-            worst = (max(worst[0], diff[0]), max(worst[1], diff[1]))
-        if exact:
-            return True, "exact", 0.0, 0.0
-        ok = close_enough(*worst, self.tolerance)
-        return ok, "close" if ok else "differs", *worst
+            yield ctx.contiguous()
+
+    def _mode(self, b: int, v: int, n_enc: int, var_mask_np, device) -> str:
+        """How a model call of this shape runs, decided once per shape:
+
+        "kernels"  the Triton layer kernels and head (`_forward_fast`), for the shapes they cover;
+        "hybrid"   the pure PyTorch forward with the Triton stages of the features and of the head (what a shape the layer kernels
+                   do not cover runs);
+        "pure"     plain PyTorch only (`basin_tiny_pytorch.py`).
+
+        With `self_check` the Triton mode of the shape is used only when it gave the very bits of the pure forward on two synthetic
+        series of this shape on this GPU, else the shape runs "pure": the kernels copy the order of the additions of the GPU they
+        were written on, and another GPU type may add up in another order. There is no tolerance."""
+        key = (b, v, n_enc, None if var_mask_np is None else var_mask_np.tobytes())
+        mode = self._modes.get(key)
+        if mode is not None:
+            return mode
+        triton_mode = (
+            "kernels" if self._tri_ok(b, v, n_enc + self.n_out_patches) else "hybrid"
+        )
+        if self._forced_pure(b, v, n_enc):
+            mode = "pure"
+        elif not self.self_check:
+            mode = triton_mode
+        else:
+            run = (
+                self._forward_fast if triton_mode == "kernels" else self._hybrid_forward
+            )
+            mode = triton_mode
+            with (
+                torch.inference_mode(),
+                torch.amp.autocast("cuda", dtype=torch.bfloat16),
+            ):
+                for ctx in self._synthetic(b, v, n_enc, var_mask_np, device):
+                    if not _same_bits(
+                        run(ctx, var_mask_np), self._pure_forward_of(ctx, var_mask_np)
+                    ):
+                        mode = "pure"
+                        self.rejected[triton_mode] = (
+                            self.rejected.get(triton_mode, 0) + 1
+                        )
+                        self.rejected_shapes.append((triton_mode, b, v, n_enc))
+                        break
+        if len(self._modes) > 4096:
+            self._modes.clear()
+        self._modes[key] = mode
+        self.mode_counts[mode] = self.mode_counts.get(mode, 0) + 1
+        return mode
 
     def forward(
         self, context: torch.Tensor, var_mask_np: np.ndarray | None = None
@@ -5012,32 +5014,12 @@ class BasinTinyTriton(pt.BasinTiny):
             -min(context.shape[-1], cfg.max_context_patches * cfg.patch_size)
             // cfg.patch_size
         )
-        if not self._tri_ok(b, v, n_enc + self.n_out_patches):
-            return super().forward(context, var_mask_np)
-        if self.self_check:
-            key = (
-                b,
-                v,
-                n_enc,
-                None if var_mask_np is None else var_mask_np.tobytes(),
-            )
-            ok = self._verified.get(key)
-            if ok is None:
-                if len(self._verified) > 4096:
-                    self._verified.clear()
-                ok, kind, med, p99 = self._verify(
-                    b, v, n_enc, var_mask_np, context.device
-                )
-                self._verified[key] = ok
-                self.verify_counts[kind] = self.verify_counts.get(kind, 0) + 1
-                if kind == "close":
-                    self.verify_worst = (
-                        max(self.verify_worst[0], med),
-                        max(self.verify_worst[1], p99),
-                    )
-            if not ok:
-                return self._pure_forward_of(context, var_mask_np)
-        return self._forward_fast(context, var_mask_np)
+        mode = self._mode(b, v, n_enc, var_mask_np, context.device)
+        if mode == "kernels":
+            return self._forward_fast(context, var_mask_np)
+        if mode == "hybrid":
+            return self._hybrid_forward(context, var_mask_np)
+        return self._pure_forward_of(context, var_mask_np)
 
     def _forward_fast(self, context: torch.Tensor, var_mask_np) -> torch.Tensor:
         b, v, _ = context.shape
