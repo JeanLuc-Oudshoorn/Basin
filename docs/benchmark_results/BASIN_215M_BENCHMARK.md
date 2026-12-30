@@ -128,7 +128,7 @@ Excluding the two larger models (`>250M`, Chronos-3-base and Simons-297M) to com
 **3.5% lower** than Timestral-209M's (0.7384), **7.0% lower** than Simons-178M's, **7.4% lower** than
 TSFM-1-224M's and **7.8% lower** than TimeH2O-v1's — and it is the best model on **6 of 14** datasets in that
 class. Its nCRPS is 2.6% lower than Chronos-3-small's and 3.4% lower than Timestral-209M's. Compared with
-Basin-Tiny (`0.7449 / 0.6672`), scaling to 214.7M cuts NASA nMASE by 4.3% and nCRPS by 5.1%.
+Basin-Tiny (`0.7264 / 0.6445`), scaling to 214.7M cuts NASA nMASE by a further 1.9% and nCRPS by 1.8%.
 
 How the comparison models were run:
 
@@ -183,10 +183,9 @@ How the comparison models were run:
 
 Where Basin-215M leads, it often leads by a decisive margin: `igbt_aging` (15% below Timestral-209M and 20% below
 Chronos-3-base), `capacitor_stress` (4.7% below Chronos-3-small and 6.1% below Chronos-3-base), `battery_aging`
-(1.3%), `satellite_power` and `femto_bearing`. Basin-215M also closes the historic weaknesses of Basin-Tiny: on
-`mosfet_aging` it sits within 0.0009 of the best nMASE (0.9267 against Timestral-209M's 0.9258) and achieves the
-**best nCRPS of all ten models** (0.8612 against Basin-Tiny's 0.9902); on `battery_hirf` it beats Chronos-3-base,
-Chronos-3-small and Timestral-209M by 2–3%. Where it trails, several gaps are razor-thin (`battery_random_walk`
+(1.3%), `satellite_power` and `femto_bearing`. Basin-215M also excels on `mosfet_aging` — sitting within 0.0009 of the best nMASE (0.9267 against
+Timestral-209M's 0.9258) and achieving the **best nCRPS of all ten models** (0.8612) — and on `battery_hirf`,
+beating Chronos-3-base, Chronos-3-small and Timestral-209M by 2–3%. Where it trails, several gaps are razor-thin (`battery_random_walk`
 +0.0012, `turbofan_flights` +0.0026, `turbofan` +0.0040); the main remaining gaps are on `milling`,
 `lap_joint_cracks`, `composites` and `bearings_ims`.
 
@@ -378,9 +377,9 @@ The fifteen sources fall into two groups that play different roles (described in
   Timestral-209M's and **11.6% lower** than Chronos-3-base's.
 - **Group A:** nMASE **8.1% lower** than Simons-297M and **9.1% lower** than Chronos-3-small; nCRPS **8.0% lower**
   than Simons-297M and **8.4% lower** than Timestral-209M.
-- **Group B:** unlike Basin-Tiny (which sat level with its tiny peers on Group B), Basin-215M beats **every
-  medium- and large-class model on Group B nMASE** (0.8625 against Chronos-3-base 0.8707, Chronos-3-small 0.8712
-  and Timestral-209M 0.8784) and is within 0.0026 of the best Group B nCRPS.
+- **Group B:** Basin-215M beats **every medium- and large-class model on Group B nMASE** (0.8625 against
+  Chronos-3-base 0.8707, Chronos-3-small 0.8712 and Timestral-209M 0.8784) and is within 0.0026 of the best
+  Group B nCRPS.
 
 ### Per source
 
