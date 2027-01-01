@@ -17,7 +17,7 @@
 
 Basin-Tiny is a **`29.83M`-parameter multivariate probabilistic time-series foundation model** built specifically for **sensor measurements of cyber-physical systems** (bearings, CNC and machining tools, batteries, power electronics, thermal and fluid loops, turbines, and structures under fatigue).
 
-Basin-Tiny uses the **exact same unified bidirectional operational patch-Transformer architecture** as [Basin-215M](BASIN_MEDIUM_ARCHITECTURE.md), scaled cleanly down by `7.2×` (`12` layers, `d_model = 384`, `6` heads, `d_ff = 992`) so it fits into a `119 MB` checkpoint and runs comfortably on a desktop CPU (`67.0 ms` median in plain PyTorch) or edge GPU (`26.8 ms` median in plain PyTorch — flat across all history lengths up to `2,048` steps, before custom kernels).
+Basin-Tiny uses the **exact same unified bidirectional operational patch-Transformer architecture** as [Basin-215M](BASIN_MEDIUM_ARCHITECTURE.md), scaled cleanly down by `7.2×` (`12` layers, `d_model = 384`, `6` heads, `d_ff = 992`) so it fits into a `119 MB` checkpoint and runs comfortably on a desktop CPU (`60.4 ms` median in plain PyTorch) or edge GPU (`17.3 ms` in plain eager PyTorch, `4.7 ms` with the same operations replayed from CUDA graphs, `4.1 ms` with custom Triton kernels in CUDA graphs).
 
 Five structural mechanisms give Basin-Tiny the forecasting accuracy of models more than an order of magnitude larger — matching `473M` **Chronos-3-base** (`15.9×` larger) on both held-out benchmarks while beating every other `<= 30M` model by a wide margin:
 1. **Full-Context Bidirectional Global Normalization (`use_bidirectional_global = True`):** Places the entire observed history (up to `2,048` steps) in a single float64 `asinh` coordinate frame with full bidirectional encoder attention and full-context `SeriesPhase`, eliminating causal scale drift on long shifting regimes.
@@ -136,7 +136,34 @@ Measured over 250 evenly spaced cases of NASA (`120` on CPU) and 250 evenly spac
 | **GPU — RTX 5070 (`bf16`, plain PyTorch)** | `29.5 ms` (`28.0–32.6 ms`) | `29.1 ms` (`27.9–30.9 ms`) | `29.0 ms` | `28.7 ms` | `29.6 ms` | `30.0 ms` | `29.7 ms` | `29.2 ms` |
 | **CPU — Ryzen 5 7600X3D (`float32`, 6 threads)** | **`67.0 ms`** (`35.0–271.2 ms`) | `78.0 ms` (`39.0–342.4 ms`) | `48.9 ms` | `47.2 ms` | `66.7 ms` | `89.1 ms` | `148.6 ms` | `236.7 ms` |
 
-*(Per-length medians shown are from NASA. Because Basin-Tiny shares the exact `Basin220M` architecture of Basin-215M, custom Triton kernels, CUDA-graph replay, and CPU two-thread-team matrix splits from [`src/19_basin_215m_kernels/`](../src/19_basin_215m_kernels/) are directly applicable as the next optimization stage.)*
+*(Per-length medians shown are from NASA. These are the research code's times; the optimized implementations of
+[`src/21_basin_tiny_v2_kernels/`](../src/21_basin_tiny_v2_kernels/) take the times below.)*
+
+### Optimized Implementations (Same Forecasts, Bit for Bit)
+
+Basin-Tiny shares the `Basin220M` architecture of Basin-215M, so the inference code of Basin-215M
+([`src/19_basin_215m_kernels/`](../src/19_basin_215m_kernels/)) runs it with four sizes changed. One entry point
+(`basin_tiny.py` in the release folder, `load_model(path)`) picks the fastest implementation the machine can run and checks
+it against plain PyTorch at load time and on every new request shape. Median time of one forecast over all 4,985 NASA cases
+(latency study of 2027-01-01, [LATENCY_COMPARISON.md](benchmark_results/LATENCY_COMPARISON.md); RTX 5070 and Ryzen 5 7600X3D,
+float32, 6 CPU threads, `batch_size = 1`, covariates included):
+
+| Implementation | Median (mean, p95) | `L = 64` | `L = 128` | `L = 256` | `L = 512` | `L = 1,024` | `L = 2,048` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| GPU, `full`: Triton kernels replayed from CUDA graphs | **`3.98 ms`** (`4.9`, `11.7`) | `3.1 ms` | `3.3 ms` | `3.7 ms` | `4.4 ms` | `6.8 ms` | `11.1 ms` |
+| GPU, `graph`: plain PyTorch operations replayed from CUDA graphs (no Triton) | `4.44 ms` (`5.4`, `12.5`) | `3.6 ms` | `3.8 ms` | `4.2 ms` | `4.9 ms` | `7.4 ms` | `11.9 ms` |
+| GPU, `triton`: generated kernels, launched one by one | `10.3 ms` (`10.8`, `14.8`) | `10.0 ms` | `10.0 ms` | `10.3 ms` | `10.3 ms` | `10.6 ms` | `14.2 ms` |
+| GPU, `pytorch`: eager plain PyTorch | `16.6 ms` (`16.6`, `18.2`) | `15.5 ms` | `16.1 ms` | `16.7 ms` | `16.7 ms` | `16.7 ms` | `17.3 ms` |
+| CPU, `pytorch`: plain PyTorch (6 threads) | `54.1 ms` (`82.9`, `266`) | `37.9 ms` | `39.1 ms` | `49.0 ms` | `72.1 ms` | `128.3 ms` | `249.2 ms` |
+
+All 13,306 benchmark cases (NASA `4,985`, operational `4,330`, `val_add_v5` `3,991`) give the research code's forecast in every raw
+bit with every implementation on the GPU (three calls per case, so that the graphs are replayed), and 260 + 64 parity requests,
+fuzzed requests and edge cases on the CPU at 1, 6, 8 and 12 threads. Forecasts of two *different* GPU types differ slightly (cuBLAS
+differs); on any one GPU they are plain PyTorch's. The float32 matrix products are 64–72% of the GPU time of a graph and 57% of a CPU
+forecast and must stay cuBLAS / MKL calls for the bits to stay, which sets the floor (a float32 product kernel of our own that reproduces MKL's summation order exactly was built and runs at MKL's speed
+at these sizes; more CPU threads and extra GPU streams for the layers' small chains were measured too, and only the head's second stream
+in the graphs helped): the median NASA forecast is `12.4 GFLOP` of
+products. What was tried and the arithmetic of the floor: [`src/21_basin_tiny_v2_kernels/FULL_LOG.md`](../src/21_basin_tiny_v2_kernels/FULL_LOG.md).
 
 ---
 

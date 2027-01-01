@@ -1,6 +1,6 @@
 # Time of one forecast: Basin and 13 published models on a desktop GPU and CPU
 
-**Date:** 2026-12-28 · **Code:** `src/20_latency_study/` (harness `latency_all.py`, resumable driver `run_all.sh`, these tables from
+**Date:** 2026-12-28, Basin-Tiny (29.8M, the model of the README now) added 2027-01-01 · **Code:** `src/20_latency_study/` (harness `latency_all.py`, resumable driver `run_all.sh`, these tables from
 `report_tables.py`) · **Raw results:** `results/latency_study/` (git-ignored; one JSON per configuration with the median, mean, percentiles,
 the time of every call, the environment and the state of the machine at start and end)
 
@@ -15,9 +15,9 @@ kernels need torch 2.14.1+cu130 and Triton 3.8.0, a second virtual environment).
 |---|---|---:|---:|---:|---:|---:|
 | **Basin-215M** (214.7M) | Medium | **0.713** | **0.542** | **213 ms** | 21.5 ms | **12.9 ms** |
 | Chronos-3-base (473M) | Large | **0.726** | **0.555** | 2.2 s | 117 ms | 96.3 ms |
+| **Basin-Tiny** (29.8M) | Tiny | **0.726** | **0.555** | 54.1 ms | 16.6 ms | **4.0 ms** |
 | Chronos-3-small (156M) | Medium | 0.732 | 0.563 | 582 ms | 67.5 ms | 56.1 ms |
 | Timestral-209M (209M) | Medium | 0.738 | 0.549 | 334 ms | 50.4 ms | – |
-| **Basin-Tiny** (29.6M) | Tiny | **0.745** | **0.557** | 72.1 ms | 19.9 ms | **1.4 ms** |
 | Timestral-28M (28M) | Tiny | 0.760 | 0.576 | 68.5 ms | 31.7 ms | – |
 | Chronos-3 tiny (25M) | Tiny | 0.764 | 0.586 | 88.7 ms | 31.6 ms | 27.2 ms |
 | Simons-178M (178M) | Medium | 0.767 | 0.574 | **213 ms** | **13.8 ms** | – |
@@ -32,13 +32,14 @@ kernels need torch 2.14.1+cu130 and Triton 3.8.0, a second virtual environment).
 * Median time of one forecast (history in, nine quantiles of the next 112 steps out, batch size 1, covariates for the models that use them). **CPU:** float32, 6
   threads; **GPU, plain PyTorch:** the model as its package ships it; **GPU, custom kernels:** Basin's Triton kernels replayed as CUDA graphs and
   the Triton kernels of the Chronos-3 package (on from torch 2.14). A dash: no such version, or (classical methods) CPU only.
-* Basin-Tiny with its kernels takes **1.4 ms**: 10× faster than the fastest published model on this GPU
-  (Simons-25M, 13.4 ms) and 20× faster than Chronos-3 tiny with its kernels (27.2 ms).
-  In plain PyTorch it takes 19.9 ms, 37% less than Timestral-28M and Chronos-3 tiny, and more than Simons-25M.
+* Basin-Tiny with its kernels takes **4.0 ms**: 3.4× faster than the fastest published model on this GPU
+  (Simons-25M, 13.4 ms) and 6.8× faster than Chronos-3 tiny with its kernels (27.2 ms).
+  The same PyTorch operations replayed from CUDA graphs, with no generated kernel (`graph`), take 4.4 ms. In plain eager PyTorch it takes 16.6 ms, 48% less than Timestral-28M and
+  Chronos-3 tiny, and more than Simons-25M. Basin-Tiny runs in float32 (the precision of its scores); the previous Basin-Tiny ran bf16 and needed 1.4 ms.
 * Basin-215M with its kernels takes **12.9 ms**, as fast as the fastest published model of its size (Simons-178M,
   13.8 ms) and 4 to 13× faster than the other models of its size (50.4 ms to 167 ms); in plain
   PyTorch it takes 21.5 ms.
-* On a CPU Basin-Tiny takes 72.1 ms, third of the five Tiny models (Simons-25M 47.9 ms, Timestral-28M 68.5 ms, TSFM-1-28M 81.4 ms,
+* On a CPU Basin-Tiny takes 54.1 ms, second of the five Tiny models (Simons-25M 47.9 ms, Timestral-28M 68.5 ms, TSFM-1-28M 81.4 ms,
   Chronos-3 tiny 88.7 ms), and Basin-215M 213 ms with its CPU implementation `pytorch-split` (268 ms in plain PyTorch), level with Simons-178M (213 ms), the fastest of the Medium models. Chronos-3-base needs
   2.2 s. Holt-Winters (18.8 ms) and AutoTheta (15.3 ms) are the fastest of all on a CPU, and score worse than the naive forecast on NASA.
 
@@ -55,6 +56,8 @@ The protocol is that of `src/15_basin_tiny/nasa_latency.py` and stage 14 (`src/2
 * Every run over all 4,985 cases was also scored (22 runs): the nMASE of each equals the one in the README to within 0.005, so every model computes what it computes in the benchmark.
 * The machine was otherwise idle (another job on it was paused for the study): the JSON of each run records the load of the host, the GPU load and clocks at start and end; none of the 50 runs started with a loaded host or GPU.
   The study ran one configuration at a time, 11:24 to 14:30 on 2026-12-28.
+* Basin-Tiny (29.8M) was timed on 2027-01-01 (23:27 to 23:48, one configuration at a time, with nothing else of ours running), together with its fastest peer,
+  Simons-25M, so that their ratio comes from one session. In that session Simons-25M, timed again beside Basin-Tiny, read 12.8 ms on the GPU and 44.2 ms on the CPU (-4% and -8% against 2026-12-28), so the machine ran faster (quieter) than on that morning; the tables keep the numbers of 2026-12-28 for every model except Basin-Tiny, which makes the comparison with them a little favourable for Basin-Tiny. Against the Simons-25M of its own session Basin-Tiny took 3.2x less time with its kernels, 2.9x less with its graph of plain operations, and 1.30x / 1.22x as long in eager PyTorch / on the CPU.
 * Nothing was downloaded or uploaded: every model is loaded from the project's cache at its pinned revision.
 
 ## Every configuration that was run
@@ -75,6 +78,16 @@ its fast path that was forced). The nMASE checks and the cases per run are in th
 | Chronos-3-base | GPU | `custom` (default) | 2.14.1 | 1,000 of 4,985 | 96.3 ms | 96.3 ms | 101 ms | package default under torch 2.14: fused rms_norm + Triton qk_finish kernel |
 | Chronos-3-base | GPU | `kernel_t212` (option) | 2.12.0 | 1,000 of 4,985 | 95.4 ms | 95.2 ms | 98.6 ms | torch 2.12 with layers._FUSED forced on: the kernel on, the torch version kept |
 | Chronos-3-base | GPU | `plain_t214` (option) | 2.14.1 | 1,000 of 4,985 | 122 ms | 122 ms | 126 ms | torch 2.14 with CHRONOS3_FUSED=0: the kernel off, the torch version kept |
+| Basin-Tiny | CPU | `plain` (default) | 2.12.0 | 4,985 | 54.1 ms | 82.9 ms | 266 ms | float32, 6 threads (the number of cases is in the cases column: all of them, or an even subset) |
+| Basin-Tiny | GPU | `plain` (default) | 2.12.0 | 4,985 | 16.6 ms | 16.6 ms | 18.2 ms | backend pytorch |
+| Basin-Tiny | GPU | `custom` (default) | 2.12.0 | 4,985 | 4.0 ms | 4.9 ms | 11.7 ms | backend full: Triton kernels replayed from CUDA graphs (what load_model picks) |
+| Basin-Tiny | GPU | `graph` (option) | 2.12.0 | 4,985 | 4.4 ms | 5.4 ms | 12.5 ms | backend graph: the operations of plain PyTorch, replayed from CUDA graphs (no generated kernel) |
+| Basin-Tiny | GPU | `triton` (option) | 2.12.0 | 4,985 | 10.3 ms | 10.8 ms | 14.8 ms | backend triton: generated Triton kernels, launched one by one (no CUDA graphs) |
+| Basin-Tiny | CPU | `plain` (default) | 2.12.0 | 4,985 | 72.1 ms | 79.7 ms | 158 ms | float32, 6 threads, even subset of the cases |
+| Basin-Tiny | CPU | `split` (option) | 2.12.0 | 4,985 | 69.8 ms | 77.4 ms | 140 ms | backend pytorch-split: large products on two thread teams (what load_model picks on a CPU with SMT) |
+| Basin-Tiny | GPU | `plain` (default) | 2.12.0 | 4,985 | 19.9 ms | 32.0 ms | 59.0 ms | backend pytorch |
+| Basin-Tiny | GPU | `custom` (default) | 2.12.0 | 4,985 | 1.4 ms | 1.5 ms | 2.2 ms | backend full: Triton kernels replayed from CUDA graphs (what load_model picks) |
+| Basin-Tiny | GPU | `triton` (option) | 2.12.0 | 4,985 | 2.9 ms | 4.4 ms | 8.2 ms | backend triton: generated Triton kernels, launched one by one (no CUDA graphs) |
 | Chronos-3-small | CPU | `plain` (default) | 2.12.0 | 600 of 4,985 | 582 ms | 809 ms | 2.4 s | float32, 6 threads, even subset of the cases |
 | Chronos-3-small | GPU | `plain` (default) | 2.12.0 | 4,985 | 67.5 ms | 67.5 ms | 71.2 ms | package default under torch 2.12 (no fused path) |
 | Chronos-3-small | GPU | `compile` (option) | 2.12.0 | 1,000 of 4,985 | 26.5 ms | 27.2 ms | 33.9 ms | torch 2.12 + Chronos3Pipeline.compile() (torch.compile of the encoder; one-row batches run eager) |
@@ -83,11 +96,6 @@ its fast path that was forced). The nMASE checks and the cases per run are in th
 | Chronos-3-small | GPU | `plain_t214` (option) | 2.14.1 | 1,000 of 4,985 | 67.6 ms | 67.4 ms | 70.0 ms | torch 2.14 with CHRONOS3_FUSED=0: the kernel off, the torch version kept |
 | Timestral-209M | CPU | `plain` (default) | 2.12.0 | 1,000 of 4,985 | 334 ms | 541 ms | 2.0 s | float32, 6 threads, even subset of the cases |
 | Timestral-209M | GPU | `plain` (default) | 2.12.0 | 4,985 | 50.4 ms | 53.1 ms | 78.9 ms | package default: float32, no custom kernels found |
-| Basin-Tiny | CPU | `plain` (default) | 2.12.0 | 4,985 | 72.1 ms | 79.7 ms | 158 ms | float32, 6 threads, even subset of the cases |
-| Basin-Tiny | CPU | `split` (option) | 2.12.0 | 4,985 | 69.8 ms | 77.4 ms | 140 ms | backend pytorch-split: large products on two thread teams (what load_model picks on a CPU with SMT) |
-| Basin-Tiny | GPU | `plain` (default) | 2.12.0 | 4,985 | 19.9 ms | 32.0 ms | 59.0 ms | backend pytorch |
-| Basin-Tiny | GPU | `custom` (default) | 2.12.0 | 4,985 | 1.4 ms | 1.5 ms | 2.2 ms | backend full: Triton kernels replayed from CUDA graphs (what load_model picks) |
-| Basin-Tiny | GPU | `triton` (option) | 2.12.0 | 4,985 | 2.9 ms | 4.4 ms | 8.2 ms | backend triton: generated Triton kernels, launched one by one (no CUDA graphs) |
 | Timestral-28M | CPU | `plain` (default) | 2.12.0 | 4,985 | 68.5 ms | 97.2 ms | 335 ms | float32, 6 threads, even subset of the cases |
 | Timestral-28M | GPU | `plain` (default) | 2.12.0 | 4,985 | 31.7 ms | 31.8 ms | 34.0 ms | package default: float32, no custom kernels found |
 | Chronos-3 tiny | CPU | `plain` (default) | 2.12.0 | 4,985 | 88.7 ms | 113 ms | 325 ms | float32, 6 threads, even subset of the cases |
@@ -125,11 +133,13 @@ its fast path that was forced). The nMASE checks and the cases per run are in th
 | Basin-215M | `custom` | 9.8 ms | 10.1 ms | 11.1 ms | 18.5 ms | 28.7 ms | 51.6 ms |
 | Chronos-3-base | `plain` | 117 ms | 117 ms | 117 ms | 117 ms | 117 ms | 117 ms |
 | Chronos-3-base | `custom` | 96.0 ms | 96.1 ms | 95.8 ms | 96.5 ms | 96.1 ms | 96.9 ms |
+| Basin-Tiny | `plain` | 15.5 ms | 16.1 ms | 16.7 ms | 16.7 ms | 16.7 ms | 17.3 ms |
+| Basin-Tiny | `custom` | 3.1 ms | 3.3 ms | 3.7 ms | 4.4 ms | 6.8 ms | 11.1 ms |
+| Basin-Tiny | `plain` | 57.0 ms | 57.6 ms | 19.4 ms | 19.4 ms | 19.5 ms | 19.5 ms |
+| Basin-Tiny | `custom` | 2.0 ms | 2.0 ms | 1.0 ms | 1.1 ms | 1.3 ms | 2.0 ms |
 | Chronos-3-small | `plain` | 67.5 ms | 67.3 ms | 67.5 ms | 67.5 ms | 67.6 ms | 67.7 ms |
 | Chronos-3-small | `custom` | 55.8 ms | 56.0 ms | 56.0 ms | 56.1 ms | 56.3 ms | 56.3 ms |
 | Timestral-209M | `plain` | 50.9 ms | 48.7 ms | 50.0 ms | 50.5 ms | 52.3 ms | 71.5 ms |
-| Basin-Tiny | `plain` | 57.0 ms | 57.6 ms | 19.4 ms | 19.4 ms | 19.5 ms | 19.5 ms |
-| Basin-Tiny | `custom` | 2.0 ms | 2.0 ms | 1.0 ms | 1.1 ms | 1.3 ms | 2.0 ms |
 | Timestral-28M | `plain` | 31.4 ms | 30.5 ms | 31.5 ms | 31.8 ms | 32.2 ms | 32.4 ms |
 | Chronos-3 tiny | `plain` | 31.7 ms | 31.6 ms | 31.6 ms | 31.7 ms | 31.7 ms | 31.5 ms |
 | Chronos-3 tiny | `custom` | 27.0 ms | 27.2 ms | 27.3 ms | 27.3 ms | 27.4 ms | 27.1 ms |
@@ -147,7 +157,7 @@ upsampled passes of its scoring recipe), and Basin-215M grows with the history f
 
 | Model (package) | Custom kernels and fast paths found in the package | Precision on the GPU |
 |---|---|---|
-| Basin-Tiny, Basin-215M | own Triton kernels replayed as CUDA graphs (`full`, what `load_model` picks), the same kernels launched one by one (`triton`), plain PyTorch (`pytorch`) | Basin-Tiny bf16 in the linear layers (the precision it was trained and evaluated in), float32 on a CPU; Basin-215M float32 |
+| Basin-Tiny (both versions), Basin-215M | own Triton kernels replayed as CUDA graphs (`full`, what `load_model` picks), the same kernels launched one by one (`triton`), plain PyTorch (`pytorch`); the new Basin-Tiny also `graph` (plain PyTorch operations replayed from CUDA graphs) | float32 (Basin-Tiny 29.8M, Basin-215M); the previous Basin-Tiny: bf16 in the linear layers on a GPU, float32 on a CPU |
 | Chronos-3 tiny, small, base (`chronos-forecasting` 3.0.0) | a Triton kernel (`qk_finish`: RMS norm and rotary embedding of queries and keys in one pass) and a fused RMS norm, switched on by the package from torch 2.14; `Chronos3Pipeline.compile()` (`torch.compile`), off by default | encoder weights in **float16** (the checkpoint's own dtype), the rest float32 |
 | Timestral-28M, 209M (`timestral` 1.0.0) | none | float32 |
 | TSFM-1-28M, 224M (`predictai-tsfm` 1.0.0) | none; `bfloat16` is a supported option | float32, mirror average |
@@ -159,7 +169,7 @@ On a CPU every model runs float32. No package ships flash attention, CUDA graphs
 
 ## Findings
 
-**Basin-Tiny and Basin-215M in plain PyTorch.** Over all 4,985 cases the two take 19.9 ms and 21.5 ms. The README used to give 22.5 ms for both: two measurements,
+**The previous Basin-Tiny and Basin-215M in plain PyTorch.** Over all 4,985 cases the two take 19.9 ms and 21.5 ms. The README used to give 22.5 ms for both: two measurements,
 on different days, of two models that are both bound by the CPU launching their operations one by one. Timed in one process, alternately, on 600 NASA cases, Basin-Tiny took 20.91 ms and Basin-215M 22.41 ms (Basin-215M
 8% slower per case, median of the ratios). One forecast of 256 steps with 3 covariates launches 1568 CUDA kernels for Basin-Tiny and 1546 for Basin-215M, which keep the GPU busy for 2.68 ms and 11.09 ms:
 the launches, not the size of the model (7 times more parameters), set the time. By history length: up to 128 steps Basin-Tiny needs 60.7 ms (three model calls) against 20.9 ms for Basin-215M; from 513 steps on 20.4 ms against
@@ -176,7 +186,11 @@ first call (reported separately in the JSON; 1,000 cases each, nearly every case
 and 14.7 ms. TSFM-1 in bfloat16 is slower than in float32 (57.2 ms against 52.7 ms for 28M, 91.1 ms against 81.2 ms for 224M). TimeH2O-v1's own Triton kernel saves
 21% (167 ms against 212 ms without it); it is still the slowest model on the GPU.
 
-## CPU: Basin with and without a second thread team for the large matrix products
+**Basin-Tiny (29.8M).** Over the 4,985 cases it takes 16.6 ms in eager PyTorch (the research code: 26.8 ms), 10.3 ms with the Triton kernels launched one by one, 4.4 ms when the operations of the plain
+model are replayed from CUDA graphs and 4.0 ms with the Triton kernels in graphs, and 54.1 ms on the CPU (the research code: 67.0 ms). 64 to 72% of the GPU time of a graph is cuBLAS float32 matrix products, which must stay cuBLAS's for the bits to stay. Every forecast of every version
+is the research code's in every raw bit. `src/21_basin_tiny_v2_kernels/FULL_LOG.md` has what was tried, and why ten times the speed of the fastest peer is not reachable with these bits.
+
+## CPU: the previous Basin-Tiny and Basin-215M with and without a second thread team for the large matrix products
 
 On a CPU 60 to 85% of a Basin forecast is matrix products, which MKL runs at about half of what the six cores can do. `cpu_split.py` (the `pytorch-split` implementation, picked by `load_model` on a CPU
 where a timing at load shows a gain) cuts every large product in two and runs the halves on two thread teams of 6 (the second one on a helper thread), with the bits of plain PyTorch (each product shape is compared once with the whole product).
@@ -184,21 +198,22 @@ The runs below were made one after the other on 2026-12-28 (the morning study, t
 
 | Model | Configuration | Cases | Median | Mean | 95th percentile | 64 steps | 128 | 256 | 512 | 1,024 | 2,048 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Basin-Tiny | plain PyTorch, morning (the study) | 4,985 | 72.1 ms | 79.7 ms | 158 ms | 106 ms | 113 ms | 36.8 ms | 49.5 ms | 80.1 ms | 150 ms |
-| Basin-Tiny | plain PyTorch, evening, before | 4,985 | 75.0 ms | 84.4 ms | 171 ms | 115 ms | 118 ms | 38.9 ms | 52.9 ms | 83.9 ms | 156 ms |
-| Basin-Tiny | `pytorch-split`, products >= 200 MFLOP of every history | 4,985 | 74.3 ms | 81.3 ms | 149 ms | 115 ms | 121 ms | 39.9 ms | 55.7 ms | 78.9 ms | 125 ms |
-| Basin-Tiny | `pytorch-split`, products >= 500 MFLOP of every history | 4,985 | 76.7 ms | 85.8 ms | 158 ms | 115 ms | 123 ms | 40.6 ms | 54.6 ms | 85.2 ms | 141 ms |
-| Basin-Tiny | `pytorch-split` as released (products >= 200 MFLOP of histories of 1,024 steps or more) | 4,985 | 69.8 ms | 77.4 ms | 140 ms | 111 ms | 115 ms | 37.9 ms | 51.6 ms | 74.6 ms | 121 ms |
-| Basin-Tiny | plain PyTorch, evening, after | 4,985 | 72.9 ms | 81.9 ms | 165 ms | 108 ms | 115 ms | 37.5 ms | 51.6 ms | 82.7 ms | 157 ms |
+| Basin-Tiny (previous version) | plain PyTorch, morning (the study) | 4,985 | 72.1 ms | 79.7 ms | 158 ms | 106 ms | 113 ms | 36.8 ms | 49.5 ms | 80.1 ms | 150 ms |
+| Basin-Tiny (previous version) | plain PyTorch, evening, before | 4,985 | 75.0 ms | 84.4 ms | 171 ms | 115 ms | 118 ms | 38.9 ms | 52.9 ms | 83.9 ms | 156 ms |
+| Basin-Tiny (previous version) | `pytorch-split`, products >= 200 MFLOP of every history | 4,985 | 74.3 ms | 81.3 ms | 149 ms | 115 ms | 121 ms | 39.9 ms | 55.7 ms | 78.9 ms | 125 ms |
+| Basin-Tiny (previous version) | `pytorch-split`, products >= 500 MFLOP of every history | 4,985 | 76.7 ms | 85.8 ms | 158 ms | 115 ms | 123 ms | 40.6 ms | 54.6 ms | 85.2 ms | 141 ms |
+| Basin-Tiny (previous version) | `pytorch-split` as released (products >= 200 MFLOP of histories of 1,024 steps or more) | 4,985 | 69.8 ms | 77.4 ms | 140 ms | 111 ms | 115 ms | 37.9 ms | 51.6 ms | 74.6 ms | 121 ms |
+| Basin-Tiny (previous version) | plain PyTorch, evening, after | 4,985 | 72.9 ms | 81.9 ms | 165 ms | 108 ms | 115 ms | 37.5 ms | 51.6 ms | 82.7 ms | 157 ms |
+| Basin-Tiny (29.8M) | plain PyTorch (`pytorch`, what `load_model` picks), 2027-01-01 | 4,985 | 54.1 ms | 82.9 ms | 266 ms | 37.9 ms | 39.1 ms | 49.0 ms | 72.1 ms | 128 ms | 249 ms |
 | Basin-215M | plain PyTorch, morning (the study) | 1,000 | 268 ms | 482 ms | 1.8 s | 195 ms | 190 ms | 256 ms | 400 ms | 820 ms | 1.6 s |
 | Basin-215M | plain PyTorch, evening | 1,000 | 272 ms | 494 ms | 1.8 s | 199 ms | 192 ms | 262 ms | 412 ms | 836 ms | 1.6 s |
 | Basin-215M | `pytorch-split` as released (products >= 100 MFLOP) | 1,000 | 213 ms | 363 ms | 1.3 s | 147 ms | 158 ms | 189 ms | 312 ms | 607 ms | 1.1 s |
 
-Basin-215M gains 18 to 29% at every history length (22% at the median). Basin-Tiny's products are smaller: the three plain runs differ by up to 4% among themselves (the drift of the machine), and the split, which the released
+Basin-215M gains 18 to 29% at every history length (22% at the median). The previous Basin-Tiny's products are smaller: the three plain runs differ by up to 4% among themselves (the drift of the machine), and the split, which the released
 Basin-Tiny uses for histories of 1,024 steps or more only, lowers the median by 3 to 7%, the 95th percentile by 11 to 18%, 1,024 steps by 7 to 11% and 2,048 steps by about 20% (10 to 18% on native Windows); shorter histories are the same as plain PyTorch within the drift.
-The README therefore shows Basin-Tiny's plain number and Basin-215M's split number (the split is shown only where it moves the median by more than 5%). On native Windows (torch 2.12.0+cpu, the same CPU) the split
+The README therefore shows the previous Basin-Tiny's plain number and Basin-215M's split number (the split is shown only where it moves the median by more than 5%). On native Windows (torch 2.12.0+cpu, the same CPU) the split
 gave Basin-215M 166 and 180 ms against 232 and 227 ms on 40 requests, with identical bits. The thread count of the process decides the last bits of a CPU forecast (the research code's too), so using more threads for the whole forward is not an exact way to go faster
-(`src/19_basin_215m_kernels/FULL_LOG.md`, section "CPU").
+(`src/19_basin_215m_kernels/FULL_LOG.md`, section "CPU"). The new Basin-Tiny (29.8M) has still smaller products (a few hundred rows of 384 columns); the split of products with at least 512 rows made its median 3% slower and its longest histories 3% faster, so it has no split implementation (`src/21_basin_tiny_v2_kernels/FULL_LOG.md`, section 4).
 
 ## Compared with the numbers the README had before
 
@@ -207,7 +222,8 @@ differ by -13% to +8%:
 
 | | before | now |
 |---|---:|---:|
-| Basin-Tiny, plain / custom kernels / CPU | 22.5 / 1.3 / 70.9 ms | 19.9 ms / 1.4 ms / 72.1 ms |
+| Basin-Tiny (29.8M; the README gave the research code's times, kernels pending), plain / custom kernels / CPU | 26.8 / – / 67.0 ms | 16.6 ms / 4.0 ms / 54.1 ms |
+| Basin-Tiny (previous version, 29.6M), plain / custom kernels / CPU | 22.5 / 1.3 / 70.9 ms | 19.9 ms / 1.4 ms / 72.1 ms |
 | Basin-215M, plain / custom kernels / CPU (plain, split) | 22.5 / 13.0 / 254 ms | 21.5 ms / 12.9 ms / 268 ms, 213 ms |
 | Timestral-28M | 35.6 ms | 31.7 ms |
 | Chronos-3 tiny, plain / Triton kernels | 36.4 / 25.2 ms | 31.6 ms / 27.2 ms |
@@ -215,18 +231,18 @@ differ by -13% to +8%:
 | Simons-25M | 15.2 ms | 13.4 ms |
 | Holt-Winters, AutoTheta (CPU) | 20.1, 16.4 ms | 18.8 ms, 15.3 ms |
 
-The Basin-Tiny code timed here is the exact-only one of 2026-12-28 (`BASIN_TINY_FULL_LATENCY.md`); an A/B of it against the previous commit, three interleaved pairs of runs on the 120-request set, gave 1.43 ms (this code)
+The previous Basin-Tiny's code timed here is the exact-only one of 2026-12-28 (`BASIN_TINY_FULL_LATENCY.md`); an A/B of it against the previous commit, three interleaved pairs of runs on the 120-request set, gave 1.43 ms (this code)
 and 1.44 ms (the previous one), so the 1.4 ms (before: 1.3 ms) is the machine of today, not the code.
 
 ## Caveats
 
-* One machine, one run per configuration, nothing repeated: a difference of a few percent between two configurations is within what a run-to-run difference on this machine can be (Basin-Tiny with its kernels:
+* One machine, one run per configuration, nothing repeated: a difference of a few percent between two configurations is within what a run-to-run difference on this machine can be (the previous Basin-Tiny with its kernels:
   1.39 ms in the study, 1.30 ms on 2026-12-19 with the previous code, 1.43 ms in the A/B).
 * The plain-PyTorch numbers are bound by how fast the CPU issues GPU work (WSL2 under Windows on this desktop); on a slower CPU they are higher (the rented RTX 5090 machine took 26.1 ms for Basin-215M in plain PyTorch against 22.0 ms on this desktop,
   although its GPU is far stronger; see `BASIN_215M_FULL_LATENCY.md`), while the replay of a CUDA graph is GPU-bound.
-* CPU timings drift by a few percent between runs on this machine (Basin-Tiny in plain PyTorch: 72.1 ms in the morning, 75.0 and the same code again 1.5 hours later); the CPU medians are over evenly spaced subsets (250 to 1,500 cases for the slower models, see the table above); a median of 250 to 600 cases carries an error of a few percent. The GPU medians of the four slowest default
+* CPU timings drift by a few percent between runs on this machine (the previous Basin-Tiny in plain PyTorch: 72.1 ms in the morning, 75.0 and the same code again 1.5 hours later); the CPU medians are over evenly spaced subsets (250 to 1,500 cases for the slower models, see the table above); a median of 250 to 600 cases carries an error of a few percent. The GPU medians of the four slowest default
   runs and of all variants are over 1,000 cases.
-* Basin-Tiny's kernels were written on this GPU; on other GPU types some or all request shapes run recorded plain PyTorch (2.8 ms on an RTX 4090, 1.0 ms on an RTX 5090), see `BASIN_TINY_FULL_LATENCY.md`.
+* The previous Basin-Tiny's kernels were written on this GPU; on other GPU types some or all request shapes run recorded plain PyTorch (2.8 ms on an RTX 4090, 1.0 ms on an RTX 5090), see `BASIN_TINY_FULL_LATENCY.md`.
 * The Chronos-3 "custom" numbers are from torch 2.14.1 and Triton 3.8.0, every other number from torch 2.12.0 and Triton 3.7.0.
 
 ## Reproduce

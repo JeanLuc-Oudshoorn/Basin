@@ -17,6 +17,17 @@ OUT = ROOT / "results/latency_study"
 ROWS = [
     ("basin_215m", "**Basin-215M** (214.7M)", "Medium", "0.713", "0.542", True, True),
     ("chronos3_base", "Chronos-3-base (473M)", "Large", "0.726", "0.555", True, True),
+    ("basin_tiny_v2", "**Basin-Tiny** (29.8M)", "Tiny", "0.726", "0.555", True, True),
+    # the first Basin-Tiny (29.6M, superseded): measured on 2026-12-28, kept in the full listing, not in the README table
+    (
+        "basin_tiny",
+        "Basin-Tiny, previous version (29.6M)",
+        "Tiny",
+        "0.745",
+        "0.557",
+        False,
+        False,
+    ),
     (
         "chronos3_small",
         "Chronos-3-small (156M)",
@@ -35,7 +46,6 @@ ROWS = [
         False,
         False,
     ),
-    ("basin_tiny", "**Basin-Tiny** (29.6M)", "Tiny", "0.745", "0.557", True, True),
     ("timestral_28m", "Timestral-28M (28M)", "Tiny", "0.760", "0.576", False, False),
     ("chronos3_tiny", "Chronos-3 tiny (25M)", "Tiny", "0.764", "0.586", False, False),
     ("simons_178m", "Simons-178M (178M)", "Medium", "0.767", "0.574", False, False),
@@ -83,10 +93,14 @@ def column(data, key):
     return cpu, median("gpu", "plain"), median("gpu", "custom")
 
 
+NOT_IN_README = {"basin_tiny"}
+
+
 def readme(data):
-    cols = {key: column(data, key) for key, *_ in ROWS}
+    rows = [r for r in ROWS if r[0] not in NOT_IN_README]
+    cols = {key: column(data, key) for key, *_ in rows}
     best = {}
-    for key, _, group, *_ in ROWS:
+    for key, _, group, *_ in rows:
         for i in range(3):
             v = cols[key][i]
             if v is not None:
@@ -95,12 +109,12 @@ def readme(data):
         "| Model | Group | NASA nMASE (14 datasets) | Operational sensor nMASE (16 datasets) | CPU | GPU, plain PyTorch | GPU, custom kernels |"
     )
     print("|---|---|---:|---:|---:|---:|---:|")
-    for key, label, group, nasa, ops, bn, bo in ROWS:
+    for key, label, group, nasa, ops, bn, bo in rows:
         cells = []
         for i in range(3):
             v = cols[key][i]
             s = ms(v)
-            peers = sum(1 for r in ROWS if r[2] == group and cols[r[0]][i] is not None)
+            peers = sum(1 for r in rows if r[2] == group and cols[r[0]][i] is not None)
             if (
                 v is not None and peers > 1 and v <= best[(group, i)] * 1.01
             ):  # within 1% of the best of the group: a tie

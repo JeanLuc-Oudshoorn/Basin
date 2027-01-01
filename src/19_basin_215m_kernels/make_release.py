@@ -32,7 +32,18 @@ CODE = (
     "cpu_split.py",
 )
 
-README = """# Basin-215M
+README = """---
+pipeline_tag: time-series-forecasting
+tags:
+  - time-series
+  - forecasting
+  - probabilistic-forecasting
+  - foundation-model
+  - pytorch
+# license: (to be set by the repository owner before the upload)
+---
+
+# Basin-215M
 
 A time-series foundation model for operational data (214.7M parameters): quantile forecasts of the next 112 steps from up to
 2,048 steps of history and up to five covariates. The medium model of the Basin family.

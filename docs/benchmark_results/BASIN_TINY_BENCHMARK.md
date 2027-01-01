@@ -202,13 +202,15 @@ and `satellite_power`. On the only three NASA datasets where Chronos-3 tiny edge
 ### Median time of one forecast
 
 Measured on the desktop Basin was developed on (RTX 5070, Ryzen 5 7600X3D, WSL2, one case per call, batch size 1,
-covariates included, history in to quantiles out). Basin-Tiny timings below are for its **un-optimized plain-PyTorch
-research implementation** (`eval_220m_full.py` / `infer_v9.py`, 250 evenly spaced NASA cases on GPU, 120 on CPU);
-peer timings are from the 2026-12-28 latency study ([LATENCY_COMPARISON.md](LATENCY_COMPARISON.md)):
+covariates included, history in to quantiles out). Basin-Tiny timings below are the medians over all 4,985 NASA cases of
+the latency study of 2027-01-01 ([LATENCY_COMPARISON.md](LATENCY_COMPARISON.md)) for the optimized implementations of
+[`src/21_basin_tiny_v2_kernels/`](../../src/21_basin_tiny_v2_kernels/), whose forecasts are the research code's in every raw bit
+(the research code itself takes `26.8 ms` on the GPU and `67.0 ms` on the CPU: 250 and 120 evenly spaced NASA cases); peer timings are
+from the 2026-12-28 study of the same script:
 
 | Model | Runs on | Precision | Plain PyTorch (GPU) | CPU (6 threads, fp32) | Custom kernels (GPU) |
 |---|---|---|---:|---:|---:|
-| **Basin-Tiny** (`29.8M`, single-pass native) | GPU / CPU | float32 | **26.8 ms** | **67.0 ms** | *planned* |
+| **Basin-Tiny** (`29.8M`, single-pass native) | GPU / CPU | float32 | **16.6 ms** (`4.4 ms` replayed from CUDA graphs) | **54.1 ms** | **4.0 ms** |
 | Timestral-28M | GPU / CPU | float32 | 31.7 ms | 68.5 ms | – |
 | Chronos-3 tiny | GPU / CPU | fp16 / fp32 | 31.6 ms | 88.7 ms | 27.2 ms |
 | TSFM-1-28M | GPU / CPU | float32 | 52.7 ms | 81.4 ms | – |
@@ -216,16 +218,18 @@ peer timings are from the 2026-12-28 latency study ([LATENCY_COMPARISON.md](LATE
 | Holt-Winters | CPU (1 core) | float64 | – | 18.8 ms | – |
 | AutoTheta | CPU (1 core) | float64 | – | 15.3 ms | – |
 
-- **Flat single-call GPU speed across every history length:** because Basin-Tiny resolves `L = 64` and `L = 128`
-  natively in one pass with no upsampling rollouts, its plain-PyTorch GPU latency stays flat from `L = 64`
-  (`25.7 ms`) through `L = 2,048` (`26.9 ms`; `25.6–30.0 ms` p05–p95; `29.5 ms` in bf16) — already `15%–49%`
-  faster than plain-PyTorch Timestral-28M (`31.7 ms`), Chronos-3 tiny (`31.6 ms`) and TSFM-1-28M (`52.7 ms`), and
-  already ahead of Timestral-28M (`68.5 ms`), TSFM-1-28M (`81.4 ms`) and Chronos-3 tiny (`88.7 ms`) on a 6-thread
-  CPU (`67.0 ms`).
-- **Custom Triton kernels & CUDA graphs pending:** Basin-Tiny shares the exact same `Basin220M` architecture as
-  Basin-215M (which already has verified bit-identical Triton + CUDA-graph kernels and CPU two-thread-team splits
-  in [`src/19_basin_215m_kernels/`](../../src/19_basin_215m_kernels/)), so dedicated kernel and CPU-split
-  optimization for Basin-Tiny is the next step.
+- **One model call at every history length:** because Basin-Tiny resolves `L = 64` and `L = 128` natively in one pass with no
+  upsampling rollouts, its eager plain-PyTorch GPU latency is flat from `L = 64` (`15.5 ms`) through `L = 2,048` (`17.3 ms`), `16.6 ms`
+  at the median — `48%–69%` less than plain-PyTorch Timestral-28M (`31.7 ms`), Chronos-3 tiny (`31.6 ms`) and TSFM-1-28M (`52.7 ms`)
+  — and ahead of Timestral-28M (`68.5 ms`), TSFM-1-28M (`81.4 ms`) and Chronos-3 tiny (`88.7 ms`) on a 6-thread CPU (`54.1 ms`);
+  Simons-25M (`13.4 ms` on the GPU in plain PyTorch, `47.9 ms` on the CPU) is faster there.
+- **Custom kernels and CUDA graphs:** with Triton kernels replayed from CUDA graphs a forecast takes `4.0 ms` (`3.1 ms` at `L = 64`,
+  `11.1 ms` at `L = 2,048`): `3.4×` faster than the fastest published tiny model on a GPU (Simons-25M, `13.4 ms`) and `6.8×` faster than
+  Chronos-3 tiny with its own kernels (`27.2 ms`). Replaying the plain PyTorch operations (no Triton) takes `4.4 ms` (both graphs run the head's history-only kernels on a second
+  stream beside the layers: -4.5% and -6.6%). Basin-Tiny's
+  scores are float32 scores, so the matrix products stay cuBLAS float32 calls; they are 64–72% of the GPU time. The arithmetic of
+  what a forecast costs, what was tried on the CPU and the GPU, and why neither is ten times faster than the fastest tiny peer:
+  [`src/21_basin_tiny_v2_kernels/FULL_LOG.md`](../../src/21_basin_tiny_v2_kernels/FULL_LOG.md).
 
 ---
 
@@ -484,10 +488,10 @@ faults), used to stress-test covariate handling and near-horizon stability.
   `473M` **Chronos-3-base** on NASA (`0.7264` vs `0.7259`), ties it to four decimal places on the operational
   sensor benchmark (`0.5551` vs `0.5551`) with **2.6% lower nCRPS** (`0.4764` vs `0.4891`), and outperforms every
   published medium-class (`100–250M`) model on NASA.
-- **Fast, flat single-pass inference even before kernel optimization:** in plain PyTorch on an RTX 5070,
-  Basin-Tiny runs in `26.8 ms` median across all history lengths (`L = 64..2,048`) and `67.0 ms` on a 6-thread
-  desktop CPU, already faster than Timestral-28M, Chronos-3 tiny and TSFM-1-28M — with custom Triton kernels and
-  CUDA graphs (shared with Basin-215M's architecture) still to come.
+- **Fast, flat single-pass inference with the research code's exact bits:** on an RTX 5070 Basin-Tiny runs in `16.6 ms`
+  median across all history lengths (`L = 64..2,048`) in plain PyTorch, `4.4 ms` with the same operations replayed from CUDA
+  graphs and `4.0 ms` with its custom Triton kernels, and in `54.1 ms` on a 6-thread desktop CPU; in plain PyTorch it is already
+  faster than Timestral-28M, Chronos-3 tiny and TSFM-1-28M ([`BASIN_TINY_LATENCY.md`](BASIN_TINY_LATENCY.md)).
 
 ## 5. Reproducing
 

@@ -65,8 +65,20 @@ VENV = {
 # ---------------------------------------------------------------------------------------------------------
 # key: (label, parameters in millions, README NASA nMASE, group, family, family arguments)
 MODELS = {
-    "basin_tiny": (
+    "basin_tiny_v2": (
         "Basin-Tiny",
+        29.8,
+        0.726,
+        "Tiny",
+        "basin",
+        {
+            "module": "basin_tiny_v2",
+            "src": "src/21_basin_tiny_v2_kernels",
+            "release": "results/basin_tiny_v2_release/basin-tiny",
+        },
+    ),
+    "basin_tiny": (
+        "Basin-Tiny (previous version)",
         29.6,
         0.745,
         "Tiny",
@@ -184,6 +196,9 @@ MODELS = {
 # README median milliseconds of one forecast by (model, device, role); only to flag a run that is far from what the
 # README says.
 README_MS = {
+    ("basin_tiny_v2", "cuda", "plain"): 16.6,
+    ("basin_tiny_v2", "cuda", "custom"): 4.0,
+    ("basin_tiny_v2", "cpu", "plain"): 54.1,
     ("basin_tiny", "cuda", "plain"): 22.5,
     ("basin_tiny", "cuda", "custom"): 1.3,
     ("basin_tiny", "cpu", "plain"): 70.9,
@@ -204,6 +219,7 @@ README_MS = {
 # showed against the README on the busy machine, with a safety factor of 1.25): check the first full run of the large
 # models and change a number here, or pass --limit, if a run takes much longer. None = all 4,985.
 CPU_CASES = {
+    "basin_tiny_v2": None,
     "basin_tiny": None,
     "basin_215m": 2000,
     "timestral_28m": None,
@@ -226,6 +242,11 @@ CPU_CASES = {
 # other jobs then). Only used to order run_all.sh (fastest first) and for the README; real runs may differ by a factor
 # of 1.5 either way.
 EST_SECONDS: dict[str, int] = {
+    "basin_tiny_v2__gpu_custom": 90,
+    "basin_tiny_v2__gpu_graph": 100,
+    "basin_tiny_v2__gpu_triton": 150,
+    "basin_tiny_v2__gpu_plain": 330,
+    "basin_tiny_v2__cpu_plain": 600,
     "basin_tiny__gpu_custom": 60,
     "basin_tiny__gpu_triton": 90,
     "simons_25m__gpu_plain": 150,
@@ -349,20 +370,21 @@ def build_registry():
             "plain",
             "plain",
             options={"backend": "pytorch"} if family == "basin" else None,
-            note="float32, 6 threads, even subset of the cases",
+            note="float32, 6 threads (the number of cases is in the cases column: all of them, or an even subset)",
         )
         if family == "basin":
-            add(
-                key,
-                "cpu",
-                "split",
-                "extra",
-                options={"backend": "pytorch-split"},
-                default=False,
-                note="backend pytorch-split: large products on two thread teams (what load_model picks on a CPU with SMT)",
-            )
+            if key != "basin_tiny_v2":
+                add(
+                    key,
+                    "cpu",
+                    "split",
+                    "extra",
+                    options={"backend": "pytorch-split"},
+                    default=False,
+                    note="backend pytorch-split: large products on two thread teams (what load_model picks on a CPU with SMT)",
+                )
             ready = (
-                3 if key == "basin_215m" else 1
+                3 if key in ("basin_215m", "basin_tiny_v2") else 1
             )  # basin_215m.py: a shape takes three requests to be ready
             add(
                 key,
@@ -382,6 +404,17 @@ def build_registry():
                 warmup_calls=ready,
                 note="backend triton: generated Triton kernels, launched one by one (no CUDA graphs)",
             )
+            if key == "basin_tiny_v2":
+                add(
+                    key,
+                    "cuda",
+                    "graph",
+                    "extra",
+                    options={"backend": "graph"},
+                    default=False,
+                    warmup_calls=ready,
+                    note="backend graph: the operations of plain PyTorch, replayed from CUDA graphs (no generated kernel)",
+                )
             add(
                 key,
                 "cuda",

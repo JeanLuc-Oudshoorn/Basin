@@ -59,3 +59,4 @@ wandb/
 /benchmarks/micromill-caster/
 /benchmarks/IND-Eval/
 src/19_basin_215m_kernels/_generated/
+src/21_basin_tiny_v2_kernels/_generated/

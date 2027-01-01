@@ -151,7 +151,12 @@ base 1,032 / 1,076; TSFM-1-28M 154 / 178 (bf16 92 / 114), TSFM-1-224M 925 / 1,01
 
 | Model | Configuration | Device | Venv | Cases | Role | Default? | Est. minutes | What it is |
 |---|---|---|---|---:|---|---|---:|---|
-| Basin-Tiny | `basin_tiny__cpu_plain` | CPU | default | 4,985 | plain | default | 8 | float32, 6 threads |
+| Basin-Tiny (29.8M, `basin_tiny_v2`) | `basin_tiny_v2__cpu_plain` | CPU | default | 4,985 | plain | default | 8 | backend pytorch, float32, 6 threads (added 2026-12-31) |
+| Basin-Tiny (29.8M, `basin_tiny_v2`) | `basin_tiny_v2__gpu_plain` | GPU | default | 4,985 | plain | default | 4 | backend pytorch |
+| Basin-Tiny (29.8M, `basin_tiny_v2`) | `basin_tiny_v2__gpu_triton` | GPU | default | 4,985 | extra | extra | 2 | backend triton: Triton kernels launched one by one |
+| Basin-Tiny (29.8M, `basin_tiny_v2`) | `basin_tiny_v2__gpu_graph` | GPU | option | 4,985 | extra | extra | 1 | backend graph: the operations of plain PyTorch replayed from CUDA graphs, no generated kernel |
+| Basin-Tiny (29.8M, `basin_tiny_v2`) | `basin_tiny_v2__gpu_custom` | GPU | default | 4,985 | custom | default | 1 | backend full: Triton kernels replayed from CUDA graphs |
+| Basin-Tiny (previous version, 29.6M) | `basin_tiny__cpu_plain` | CPU | default | 4,985 | plain | default | 8 | float32, 6 threads |
 | Basin-Tiny | `basin_tiny__cpu_split` | CPU | default | 4,985 | extra | extra | 8 | backend pytorch-split: large products of histories of 1,024 steps or more on two thread teams |
 | Basin-Tiny | `basin_tiny__gpu_plain` | GPU | default | 4,985 | plain | default | 4 | backend pytorch |
 | Basin-Tiny | `basin_tiny__gpu_triton` | GPU | default | 4,985 | extra | extra | 2 | backend triton: Triton kernels launched one by one |
@@ -215,3 +220,15 @@ Every run over all 4,985 cases was scored: all 22 reproduce the README's nMASE t
 `report_tables.py` prints its tables.
 
 Not verified: that the timings are reproducible on another day (one run per configuration; Basin-Tiny with its kernels took 1.39 ms in the study, 1.43 ms in an interleaved A/B on the same machine, 1.30 ms on 2026-12-19).
+
+## Basin-Tiny (29.8M) in its own session (2027-01-01)
+
+The new Basin-Tiny (`basin_tiny_v2`) and its fastest peer Simons-25M were run together, 23:28 to 23:48 on 2027-01-01, one configuration after
+the other (`bash src/20_latency_study/run_all.sh --only 'basin_tiny_v2|simons_25m' --force`; all 4,985 NASA cases for each of the 8 configurations,
+the scores reproduce the README's nMASE). `results/latency_study/` keeps the other models' results of 2026-12-28 and Basin-Tiny's of this session;
+Simons-25M's readings of this session are in `results/latency_study/session_20270101/` (beside Basin-Tiny's own), the 2026-12-28 ones are the
+Simons-25M files of the main folder, and earlier runs of the same work are in `results/latency_study/prev_*`. That session ran on a quieter machine than the
+morning of 2026-12-28 (the idle editor that had kept a quarter of a core busy was closed): Simons-25M read 12.8 ms on the GPU (eager) and 44.2 ms on the CPU against 13.4 and 47.9 ms (-4% and -8%). The eager-GPU
+and CPU timings follow the background load of the host and are CPU-bound
+in a way the CUDA-graph timings are not, so the ratios to Simons-25M of the same session are the figures to compare
+(`docs/benchmark_results/BASIN_TINY_LATENCY.md`); an earlier session of the same day, on a busier machine, read Basin-Tiny at 4.11 / 4.71 / 19.2 / 65.1 ms (kept in `session_20270101_midnight/`).

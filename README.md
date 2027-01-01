@@ -18,8 +18,8 @@ sizes tuned for **fast, accurate short- to medium-term forecasts**:
   tiny (`<= 30M`) category — **4.4% to 6.7% lower NASA nMASE than every tiny
   peer (`11 of 14` datasets won)**, performing **on par with the `15.9×`-larger
   Chronos-3-base (`473M`)** across both held-out benchmarks while running in
-  `26.8 ms` on GPU and `67.0 ms` on CPU in plain PyTorch (custom Triton kernels
-  and CUDA graphs next).
+  `4.0 ms` on GPU (custom Triton kernels and CUDA graphs; `16.6 ms` in plain
+  PyTorch) and `54.1 ms` on CPU.
 - **Basin-215M (`214.7M` parameters, Medium):** higher forecasting accuracy
   while remaining CPU-viable (`12.9 ms` per forecast on GPU with its custom
   Triton kernels and CUDA graphs, `213 ms` on CPU) — **comfortably beating
@@ -45,33 +45,43 @@ Basin ships as one model per size, **Basin-Tiny** (29.8M parameters) and
 bidirectional patch-Transformer architecture. **Basin-215M** already ships with
 custom Triton kernels, CUDA-graph replay and two-thread-team CPU matrix splits
 verified bit for bit against plain PyTorch on every GPU we tried (an RTX 5070,
-a rented RTX 4090 and a rented RTX 5090) and on the CPU; **Basin-Tiny**
-currently runs in un-optimized plain PyTorch (single-pass across every history
-length `L = 64..2,048`) while its custom Triton + CUDA-graph kernels — sharing
-the exact same architecture as Basin-215M — are being built next.
+a rented RTX 4090 and a rented RTX 5090) and on the CPU; **Basin-Tiny** (single
+pass across every history length `L = 64..2,048`) ships the same kernels, on the
+RTX 5070, a rented RTX 4090 and a rented RTX 5090 verified bit for bit against plain PyTorch, a version that replays the
+plain PyTorch operations from CUDA graphs (no Triton needed) and plain PyTorch
+for the CPU.
 
 | Your machine | What runs | Basin-Tiny: median time of one forecast* | Basin-215M: median time of one forecast* |
 |---|---|---:|---:|
-| NVIDIA GPU, Linux or WSL2 | custom Triton kernels, replayed as CUDA graphs | *planned (same architecture as Basin-215M)* | 12.9 ms (RTX 5070), 5.7 ms (RTX 4090), 6.2 ms (RTX 5090) |
-| NVIDIA GPU, plain PyTorch | plain PyTorch on the GPU (float32) | 26.8 ms | 21.5 ms |
-| CPU only, any operating system | plain PyTorch (Basin-215M: large matrix products on two thread teams) | 67.0 ms | 213 ms |
+| NVIDIA GPU, Linux or WSL2 | custom Triton kernels, replayed as CUDA graphs | 4.0 ms (RTX 5070), 2.1 ms (RTX 4090), 2.2 ms (RTX 5090) | 12.9 ms (RTX 5070), 5.7 ms (RTX 4090), 5.9 ms (RTX 5090) |
+| NVIDIA GPU with CUDA PyTorch (Triton not needed) | the operations of plain PyTorch, replayed as CUDA graphs | 4.4 ms | – |
+| NVIDIA GPU, plain PyTorch | plain PyTorch on the GPU (float32) | 16.6 ms | 21.5 ms |
+| CPU only, any operating system | plain PyTorch (Basin-215M: large matrix products on two thread teams) | 54.1 ms | 213 ms |
 
-**Even before custom kernel optimization, Basin-Tiny is already faster than
-most tiny-class peers.** Because it resolves every history length (`L = 64` to
-`2,048`) natively in one forward pass, its un-optimized plain-PyTorch GPU
-latency stays flat at `26.8 ms` median (`25.7–27.0 ms` across all lengths) —
-faster than plain-PyTorch Timestral-28M (`31.7 ms`), Chronos-3 tiny (`31.6 ms`)
-and TSFM-1-28M (`52.7 ms`). On a 6-thread desktop CPU it runs in `67.0 ms`
-median, ahead of Timestral-28M (`68.5 ms`), TSFM-1-28M (`81.4 ms`) and
-Chronos-3 tiny (`88.7 ms`) — and more than **30× faster on CPU** than
+**Basin-Tiny is faster than most tiny-class peers, with the research code's exact
+bits.** Because it resolves every history length (`L = 64` to `2,048`) natively
+in one forward pass, its time grows only with the amount of history it is
+given. With its Triton kernels replayed as CUDA graphs it takes `4.0 ms` median
+on an RTX 5070: 3.4× faster than the fastest published tiny model on a GPU
+(Simons-25M, `13.4 ms`) and 6.8× faster than Chronos-3 tiny with its own
+kernels (`27.2 ms`). Replaying the plain PyTorch operations from CUDA graphs,
+with no custom kernel at all, takes `4.4 ms`, and eager plain PyTorch `16.6 ms`
+— faster than plain-PyTorch Timestral-28M (`31.7 ms`), Chronos-3 tiny
+(`31.6 ms`) and TSFM-1-28M (`52.7 ms`). On a 6-thread desktop CPU it runs in
+`54.1 ms` median, ahead of Timestral-28M (`68.5 ms`), TSFM-1-28M (`81.4 ms`)
+and Chronos-3 tiny (`88.7 ms`) — and more than **40× faster on CPU** than
 Chronos-3-base (`2.2 s`) while matching its accuracy (see
-[How is Basin benchmarked?](#how-is-basin-benchmarked)).
+[How is Basin benchmarked?](#how-is-basin-benchmarked)). Simons-25M, whose NASA
+nMASE is 7% higher, is faster in eager plain PyTorch (`13.4 ms`) and on the CPU
+(`47.9 ms`). Basin-Tiny runs in float32 and
+every forecast of every version is the research code's, bit for bit (all 4,985
+NASA, 4,330 operational and 3,991 validation cases were compared).
 
 **Basin-215M is the larger, most accurate model, with custom kernels already
 verified.** On the same 250 random NASA cases it takes a median of 12.8 ms on
 an RTX 5070 with its Triton kernels and CUDA graphs, against 31.9 ms for the
-research code; on a rented RTX 4090 it takes 5.7 ms (33.2 ms for that code)
-and on a rented RTX 5090 6.2 ms (39.7 ms). A GPU is not required: on a 6-core
+research code; on a rented RTX 4090 it takes 5.7 ms (41.3 ms for that code)
+and on a rented RTX 5090 5.9 ms (23.3 ms). A GPU is not required: on a 6-core
 desktop CPU a forecast takes 213 ms (272 ms in plain PyTorch: running the large
 matrix products on a second thread team makes it 22% faster, with the same
 bits). Matrix products are about three quarters of its time on a GPU, and they
@@ -79,12 +89,14 @@ are PyTorch's own calls, so the forecasts stay bit for bit those of plain
 PyTorch.
 
 <sub>*One forecast of the next 112 steps from 64 to 2,048 steps of history with 0 to 5 covariates, history in and
-quantiles out (transfers included), batch size 1. **Basin-Tiny:** un-optimized plain-PyTorch research code in float32,
-median over 250 evenly spaced NASA cases on an RTX 5070 (`26.8 ms`, `25.6–30.0 ms` p05–p95; `26.6 ms` on 250
-operational sensor cases) and 120 evenly spaced NASA cases on a Ryzen 5 7600X3D CPU (float32, 6 threads, `67.0 ms`).
+quantiles out (transfers included), batch size 1. **Basin-Tiny:** median over
+the 4,985 NASA cases on the RTX 5070 (`4.0 ms` Triton kernels in CUDA graphs, `4.4 ms` plain PyTorch operations in CUDA
+graphs, `16.6 ms` eager PyTorch; the research code takes `26.8 ms`) and on the Ryzen 5 7600X3D CPU (float32, 6 threads,
+`54.1 ms` in plain PyTorch; the research code `67.0 ms`).
 **Basin-215M:** RTX 5070 rows show the median over the 4,985 NASA cases under WSL2 (`12.9 ms` custom kernels, `21.5 ms`
-optimized plain PyTorch); RTX 4090 and RTX 5090 rows show the median over 250 random NASA cases on RunPod (`12.8 ms` on
-RTX 5070 for those 250 cases); CPU row shows the median over 1,000 evenly spaced NASA cases on the same Ryzen 5 7600X3D
+optimized plain PyTorch); RTX 4090 and RTX 5090 rows (both models) show the median over the same 250 random NASA cases on RunPod, measured on 2027-01-02
+(the first RunPod run of Basin-215M, on 2026-12-27, read `5.7 ms` and `6.2 ms`; the rented hosts differ in speed, so the research
+code's times there differ a lot from pod to pod; the RTX 5070 reads `12.8 ms` for Basin-215M on those 250 cases); CPU row shows the median over 1,000 evenly spaced NASA cases on the same Ryzen 5 7600X3D
 (`213 ms` with two-thread-team matrix splits, `268–272 ms` in plain PyTorch). Both models run in float32 everywhere.
 How Basin-215M's kernels were built and verified:
 [Basin-215M latency report](docs/benchmark_results/BASIN_215M_FULL_LATENCY.md).</sub>
@@ -128,14 +140,13 @@ quantiles = model.forecast(context, covariates)  # (9, 112): quantiles 0.1 to 0.
 median = quantiles[4]
 ```
 
-Good to know (for the verified `Basin-215M` kernel release; `Basin-Tiny`
-currently runs plain PyTorch until its matching Triton + CUDA-graph kernels are
-packaged):
+Good to know (the numbers are Basin-215M's unless Basin-Tiny is named):
 
 - **Start-up.** Basin-215M loads in about 9 s on our desktop. The very first
   start on a machine with an NVIDIA GPU under Linux or WSL2 takes longer:
   Triton compiles the custom GPU kernels for your GPU, once, and keeps them on
-  disk for every later start (23 to 72 s, depending on the CPU).
+  disk for every later start (23 to 72 s, depending on the CPU). Basin-Tiny
+  takes 27 s to start (65 s the first time) and under a second on a CPU.
 - **First requests of a history length.** Basin-215M runs its first request of
   a history length in plain PyTorch (about 30 ms); its second takes about
   0.4 s, because it builds the kernel plan of that length and records the
@@ -149,6 +160,11 @@ packaged):
   leaves about half of a core idle, and the second team uses it, cutting
   latency by 22% (213 ms instead of 272 ms) with the exact bits of plain
   PyTorch at the same number of threads (`BASIN_CPU_SPLIT=0` turns it off).
+  Basin-Tiny's products are smaller, the split does not pay there (it measured
+  3% slower at the median), so on a CPU it runs plain PyTorch. A matrix-product kernel of our own that
+  reproduces MKL's bits exactly (MKL's summation order was probed and recovered) runs at MKL's speed at these
+  sizes, and more hardware threads were slower or unreliable under WSL2; the
+  [stage log](src/21_basin_tiny_v2_kernels/FULL_LOG.md) has the numbers.
 - **Other GPU types.** Different GPU types round differently, plain PyTorch
   included, so a forecast made on one GPU type differs slightly from the same
   forecast made on another. What Basin-215M guarantees is that on any GPU it
@@ -157,9 +173,11 @@ packaged):
   own calls and the added kernels use IEEE arithmetic). On a rented RTX 4090
   and a rented RTX 5090 (250 random NASA cases each) all three implementations
   gave the research code's forecasts bit for bit, and the fast path ran at
-  5.7 ms and 6.2 ms per forecast.
+  5.7 ms and 5.9 ms per forecast. Basin-Tiny was checked the same way on 2027-01-02: all four
+  implementations (`full`, `graph`, `triton`, `pytorch`) gave the research code's forecasts bit for bit on both cards, and the
+  fast path ran at 2.1 ms (RTX 4090) and 2.2 ms (RTX 5090).
 - **Choosing an implementation yourself.** `load_model(path, backend="pytorch")`
-  (or `"triton"`, `"full"`); `device="cpu"` forces the CPU.
+  (or `"triton"`, `"full"`, and for Basin-Tiny `"graph"`); `device="cpu"` forces the CPU.
 
 ## Why a TSFM only for the operational domain?
 
@@ -284,7 +302,7 @@ the best score in a group.
 |---|---|---:|---:|---:|---:|---:|
 | **Basin-215M** (214.7M) | Medium | **0.713** | **0.542** | **213 ms** | 21.5 ms | **12.9 ms** |
 | Chronos-3-base (473M) | Large | **0.726** | **0.555** | 2.2 s | 117 ms | 96.3 ms |
-| **Basin-Tiny** (29.8M) | Tiny | **0.726** | **0.555** | 67.0 ms | 26.8 ms | *planned* |
+| **Basin-Tiny** (29.8M) | Tiny | **0.726** | **0.555** | 54.1 ms | 16.6 ms | **4.0 ms** |
 | Chronos-3-small (156M) | Medium | 0.732 | 0.563 | 582 ms | 67.5 ms | 56.1 ms |
 | Timestral-209M (209M) | Medium | 0.738 | 0.549 | 334 ms | 50.4 ms | – |
 | Timestral-28M (28M) | Tiny | 0.760 | 0.576 | 68.5 ms | 31.7 ms | – |
@@ -301,53 +319,41 @@ the best score in a group.
 <sub>Median time of one forecast (64 to 2,048 steps of history, 0 to 5 covariates, one case per call, batch size 1,
 history in and quantiles out, covariates given to the models that use them) on the desktop Basin was developed on
 (AMD Ryzen 5 7600X3D, RTX 5070, WSL2, nothing else running). All comparison models and Basin-215M were measured on
-2026-12-28 by one script ([`src/20_latency_study`](src/20_latency_study/README.md)); Basin-Tiny (`29.8M`) was timed
-on 2026-12-30 on the exact same machine using its un-optimized plain-PyTorch research code in float32 (250 evenly
-spaced NASA cases on GPU, 120 on CPU; custom Triton + CUDA-graph kernels for Basin-Tiny are planned next). **CPU:**
+2026-12-28, and Basin-Tiny (`29.8M`) on 2027-01-01 (23:28 to 23:48) on the exact same machine, by one script
+([`src/20_latency_study`](src/20_latency_study/README.md)), Basin-Tiny over all 4,985 NASA cases (its plain-PyTorch
+operations replayed from CUDA graphs, with no custom kernel, take `4.4 ms`). Simons-25M, timed beside Basin-Tiny in that session,
+read `12.8 ms` (GPU, plain PyTorch) and `44.2 ms` (CPU), 4% and 8% below its numbers of 2026-12-28 in the table: the machine
+was quieter than on that morning, so Basin-Tiny's milliseconds are a little favourable next to the table's, and the ratios of one
+session are in [Basin-Tiny latency](docs/benchmark_results/BASIN_TINY_LATENCY.md). **CPU:**
 float32, 6 threads; Basin-215M runs with two-thread-team matrix splits (`213 ms`, vs `268–272 ms` in plain PyTorch);
 Holt-Winters and AutoTheta run on one core. **GPU, plain PyTorch:** each model as its package ships it (Basin-Tiny,
 Basin-215M, Timestral and TSFM-1 in float32; Chronos-3 encoder in float16; Simons bf16 trunk; TimeH2O-v1 with its
-refinement Triton kernel). **GPU, custom kernels:** Basin-215M's Triton kernels replayed as CUDA graphs and
+refinement Triton kernel). **GPU, custom kernels:** Basin-Tiny's and Basin-215M's Triton kernels replayed as CUDA graphs and
 Chronos-3's own Triton kernels (torch 2.14; every other number: torch 2.12). More variants and per-length medians:
-[latency comparison](docs/benchmark_results/LATENCY_COMPARISON.md).</sub>
+[latency comparison](docs/benchmark_results/LATENCY_COMPARISON.md); how Basin-Tiny's implementations were made fast with the research
+code's exact bits: [Basin-Tiny latency](docs/benchmark_results/BASIN_TINY_LATENCY.md).</sub>
 
-**Basin-Tiny (`29.8M`) dominates the Tiny (`<= 30M`) class and punches 16× above
-its weight.** Within the tiny category it opens a commanding margin across every
-held-out metric: **4.4% lower NASA nMASE than Timestral-28M** (`0.7264` vs
-`0.7600`), **4.9% lower than Chronos-3 tiny** (`0.7638`), **6.2% lower than
-TSFM-1-28M** (`0.7747`) and **6.7% lower than Simons-25M** (`0.7786`), winning
-**11 of 14 NASA datasets** (with no other tiny model winning more than 3) and
-beating every tiny peer on NASA nCRPS by **4.1%–7.3%** (`0.6445`). On the
-operational sensor benchmark it leads the tiny class by **3.6%–6.3% on nMASE**
-(`0.5551`, **6 of 16** datasets won) and **3.3%–6.3% on nCRPS** (`0.4764`).
-Even more remarkably, at just `29.8M` parameters, **Basin-Tiny performs on par
-with Chronos-3-base (`473M`, `15.9×` larger)** — within `0.0005` on NASA
-(`0.7264` vs `0.7259`), tied to four decimal places on the operational sensor
-benchmark (`0.5551` vs `0.5551`, with **2.6% better nCRPS**: `0.4764` vs
-`0.4891`) — while outperforming **every published medium-class (`100–250M`)
-model on NASA** (`Chronos-3-small`, `Timestral-209M`, `Simons-178M`,
-`TSFM-1-224M`, `TimeH2O-v1`) as well as `297M` `Simons-297M`. Even in
-un-optimized plain PyTorch it runs at `26.8 ms` on GPU and `67.0 ms` on a
-6-thread CPU — already faster than Timestral-28M, Chronos-3 tiny and TSFM-1-28M,
-and more than **30× faster on CPU** than Chronos-3-base (`2.2 s`).
+Basin-Tiny (29.8M) is the best model of the tiny class (`<= 30M`) on every held-out
+metric. On NASA its nMASE is 4–7% lower than that of the other tiny models, it wins 11
+of the 14 datasets (no other tiny model wins more than 3), and its nCRPS is 4–7% lower.
+On the operational sensor benchmark the margin is 4–6% on nMASE and 3–6% on nCRPS. It
+matches Chronos-3-base (473M, 16 times larger) on both benchmarks, and it beats every
+published medium-class (100–250M) model on NASA, as well as Simons-297M. It is also fast:
+on the GPU it forecasts in a few milliseconds with its custom kernels, and on a 6-thread
+CPU it is faster than Timestral-28M, Chronos-3 tiny and TSFM-1-28M and over 40 times
+faster than Chronos-3-base.
 
-**Basin-215M is the best model overall.** It is first on both nMASE and nCRPS
-on both benchmarks, ahead of every other model including the `2.2×`-larger
-**Chronos-3-base (`473M`)**, and it is the best model on the most datasets on
-both NASA (`5 of 14`) and the operational sensor benchmark (`5 of 16`).
-Excluding the larger (`>250M`) models to compare strictly within the medium
-(`100–250M`) category widens the lead even further (`2.7%` below Chronos-3-small
-and `3.5%` below Timestral-209M on NASA, best on `6 of 14` NASA datasets and
-`6 of 16` operational sensor datasets).
+Basin-215M is the best model overall: first on nMASE and nCRPS on both benchmarks, ahead
+of every other model including the 2.2 times larger Chronos-3-base, and the best on the
+most datasets on both NASA (5 of 14) and the operational benchmark (5 of 16). Within the
+medium category (100–250M) the lead widens (2.7% below Chronos-3-small and 3.5% below
+Timestral-209M on NASA).
 
-**The trade-off is size and speed.** **Basin-Tiny (`29.8M`, `119 MB`)** delivers
-Chronos-3-base-level accuracy in a compact edge/CPU-friendly footprint (`67.0 ms`
-on a 6-thread CPU, `26.8 ms` on GPU in plain PyTorch before custom kernel
-optimization). **Basin-215M (`214.7M`, `859 MB`)** pushes forecasting accuracy
-further still — clearly `#1` overall on both benchmarks — while remaining fast
-with its verified custom Triton + CUDA-graph kernels (`12.9 ms` on RTX 5070,
-`5.7–6.2 ms` on RTX 4090/5090) and viable on a desktop CPU (`213 ms`, matching
-the fastest published model of its size, Simons-178M, `213 ms`).
+The trade-off is size and speed. Basin-Tiny (119 MB) gives Chronos-3-base-level accuracy in
+a footprint that suits edge devices and CPUs. Basin-215M (859 MB) is more accurate still,
+and stays fast with its custom Triton and CUDA-graph kernels, and on a desktop CPU it
+matches the fastest published model of its size (Simons-178M). The exact times are in the
+table above.
 
 The NASA datasets are on average hard to forecast: both classical models,
 Holt-Winters and AutoTheta, score worse than the naive forecast on NASA and
@@ -442,8 +448,8 @@ architectures:
   deployment** matters most. It beats every other tiny-class TSFM by a wide
   margin on both NASA (`11 of 14` datasets won) and the operational sensor
   benchmark (`6 of 16`) — while matching `15.9×`-larger Chronos-3-base (`473M`)
-  at over `30×` faster CPU speed (`67.0 ms` vs `2.2 s`) and `26.8 ms` in plain
-  PyTorch on GPU before custom kernel optimization.
+  at over `40×` faster CPU speed (`54.1 ms` vs `2.2 s`), `16.6 ms` in plain
+  PyTorch on GPU and `4.0 ms` with its custom kernels.
 - **Basin-215M (214.7M parameters, `859 MB`), the mainstream model:** provides
   **the highest forecasting accuracy overall** — clearly beating every other
   medium- and large-class model including the `2.2×`-larger Chronos-3-base
